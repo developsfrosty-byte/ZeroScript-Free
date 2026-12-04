@@ -2390,6 +2390,9 @@ async def main():
         raise
 
     async with server_ctx:
+        on_listening = globals().get("ON_LISTENING")
+        if callable(on_listening):
+            on_listening()
         log(f"listening on ws://{HOST}:{PORT}  - load the extension and open a supported AI chat", "cy")
         asyncio.create_task(_supervised("server_watch", server_watch))
         asyncio.create_task(_boot_and_diagnose())

@@ -10,7 +10,10 @@ docs/
 
 # Local dev / diagnostic tools & user app state
 probe.py
+.env
 app_settings.json
+chat_config.json
+audiolab/
 logs/
 devtools/
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""ZeroScript Desktop App - zero-console bridge, tray, and ASTROX-style dashboard."""
+"""ZeroScript Desktop App - zero-console bridge, tray, and Gradient Glass dashboard."""
 import asyncio
 import json
 import mimetypes
@@ -32,6 +32,7 @@ if sys.stderr is None:
         sys.stderr = open(os.devnull, "w", encoding="utf-8", errors="replace")
 
 import bridge  # noqa: E402
+import macos_extras  # noqa: E402
 import skills_manager  # noqa: E402
 import zeroscript_kit  # noqa: E402
 
@@ -39,7 +40,7 @@ bridge.EMBEDDED_MODE = True
 
 UI_DIR = os.path.join(HERE, "app_ui")
 EXT_DIR = os.path.join(HERE, "zeroscript-extension")
-ICON_PATH = os.path.join(HERE, "assets", "icon.png")
+ICON_PATH = os.path.join(HERE, "assets", "brand.png")
 
 AI_PROVIDERS = [
     {"id": "claude", "name": "Claude", "url": "https://claude.ai/new", "tag": "New · Coding", "category": "Coding", "vision": True, "badge": "CL", "color": "#d97757", "desc": "Anthropic Claude for ultra-clean Luau architecture and multi-step UI edits."},
@@ -54,11 +55,16 @@ AI_PROVIDERS = [
     {"id": "qwen", "name": "Qwen", "url": "https://chat.qwen.ai/", "tag": "Fast", "category": "Fast", "vision": True, "badge": "QW", "color": "#818cf8", "desc": "Alibaba Qwen with high-speed structured Luau & JSON tool output."},
     {"id": "arena", "name": "Arena", "url": "https://arena.ai/text/direct", "tag": "Multi-model", "category": "Multi-model", "vision": True, "badge": "AR", "color": "#f472b6", "desc": "Direct-mode access to top frontier models in one place (all Arena domains supported)."},
     {"id": "meta", "name": "Meta AI", "url": "https://www.meta.ai/", "tag": "Vision", "category": "Vision", "vision": True, "badge": "MA", "color": "#3b82f6", "desc": "Llama playground with image & Studio integration."},
+    {"id": "hunyuan", "name": "Tencent Hunyuan", "url": "https://aistudio.tencent.ai/", "tag": "New · Hy4 Flash", "category": "Coding", "vision": True, "badge": "HY", "color": "#006eff", "desc": "Tencent Hy4 Flash with High reasoning mode and spacious Studio context."},
+    {"id": "duckai", "name": "Duck.ai", "url": "https://duck.ai/", "tag": "Free · No Login", "category": "Multi-model", "vision": True, "badge": "DK", "color": "#de5833", "desc": "Zero-account anonymous access to GPT-6 Luna, Claude Haiku 5.5, Mistral Small 4 & Gemma 4."},
+    {"id": "freebuff", "name": "Freebuff", "url": "https://freebuff.com/app", "tag": "Unlimited Coding", "category": "Coding", "vision": False, "badge": "FB", "color": "#14b8a6", "desc": "100% free coding workspace powered by DeepSeek V4.1 Flash with unlimited session usage."},
+    {"id": "mimo", "name": "Xiaomi MiMo", "url": "https://aistudio.xiaomimimo.com/", "tag": "New · MiMo V2.6", "category": "Fast", "vision": False, "badge": "MM", "color": "#ff6900", "desc": "Xiaomi MiMo-V2.6-Pro & UltraSpeed chat studio with generous everyday capacity."},
 ]
 
 _bridge_loop = None
 _bridge_ready = False
 _http_server = None
+_discord_rpc = None
 _shutdown_requested = threading.Event()
 
 _studio_cache = {"place": None, "app": None, "proc": None, "ts": 0.0}
@@ -267,6 +273,8 @@ def _build_status_payload(force_probe=False):
             "description": (t.get("description") or "").split("\n")[0].strip(),
         })
 
+    settings_obj = skills_manager.load_settings()
+    d_cid = (settings_obj.get("discordClientId") or "").strip() or macos_extras.DEFAULT_DISCORD_CLIENT_ID
     return {
         "ok": True,
         "bridge": {
@@ -279,6 +287,11 @@ def _build_status_payload(force_probe=False):
             "uptime": max(0, int(time.time() - bridge.START_TIME)),
         },
         "studio": st_snap,
+        "discord": {
+            "enabled": settings_obj.get("discordRpc", True) is not False,
+            "configured": bool(d_cid and d_cid.isdigit()),
+            "connected": bool(_discord_rpc and _discord_rpc.connected),
+        },
         "servers": servers,
         "tools": tools,
         "skills": skills_manager.list_summary(),
@@ -293,7 +306,7 @@ def _build_status_payload(force_probe=False):
             "memoryCount": len(zeroscript_kit.memory_list()),
         },
         "providers": AI_PROVIDERS,
-        "settings": skills_manager.load_settings(),
+        "settings": settings_obj,
         "paths": {
             "root": HERE,
             "extension": EXT_DIR,
@@ -306,6 +319,20 @@ def _build_status_payload(force_probe=False):
 
 
 def _find_app_browser():
+    if sys.platform == "darwin":
+        mac_apps = [
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+            os.path.expanduser("~/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+            os.path.expanduser("~/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"),
+            os.path.expanduser("~/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+        ]
+        for path in mac_apps:
+            if os.path.isfile(path):
+                return path
+        return None
     candidates = [
         shutil.which("msedge"),
         os.path.join(os.environ.get("ProgramFiles(x86)", ""), "Microsoft", "Edge", "Application", "msedge.exe"),
@@ -324,10 +351,12 @@ def _find_app_browser():
 def open_app_window(url):
     browser = _find_app_browser()
     if browser:
-        profile_dir = os.path.join(
-            os.environ.get("LOCALAPPDATA") or HERE,
-            "ZeroScriptAppProfile",
+        base_dir = (
+            os.path.expanduser("~/Library/Application Support/ZeroScript")
+            if sys.platform == "darwin"
+            else (os.environ.get("LOCALAPPDATA") or HERE)
         )
+        profile_dir = os.path.join(base_dir, "ZeroScriptAppProfile")
         os.makedirs(profile_dir, exist_ok=True)
         cmd = [
             browser,
@@ -355,6 +384,7 @@ def _open_folder(which):
         "modules": os.path.join(HERE, "luau_modules"),
         "logs": bridge.LOGS_DIR,
         "extension": EXT_DIR,
+        "audiolab": os.path.join(HERE, "audiolab"),
         "root": HERE,
     }
     target = mapping.get(which)
@@ -375,6 +405,11 @@ def _open_folder(which):
 
 def request_shutdown():
     _shutdown_requested.set()
+    if _discord_rpc is not None:
+        try:
+            _discord_rpc.stop()
+        except Exception:
+            pass
     for c in list(bridge.mgr.clients.values()):
         try:
             c.stop()
@@ -440,6 +475,10 @@ class AppHandler(BaseHTTPRequestHandler):
             return self._serve_file(os.path.join(UI_DIR, "index.html"))
         if path == "/styles.css":
             return self._serve_file(os.path.join(UI_DIR, "styles.css"))
+        ui_assets = {"/workspace.js": "workspace.js", "/workspace.css": "workspace.css",
+                     "/brand.png": "brand.png", "/ui-font.woff2": "ui-font.woff2"}
+        if path in ui_assets:
+            return self._serve_file(os.path.join(UI_DIR, ui_assets[path]))
         if path == "/app.js":
             return self._serve_file(os.path.join(UI_DIR, "app.js"))
         if path == "/icon.png":
@@ -650,10 +689,173 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/settings":
             old_gp = skills_manager.load_settings().get("globalPrompt", "")
             cfg = skills_manager.save_settings(body)
+            if _discord_rpc is not None:
+                _discord_rpc.notify()
             if cfg.get("globalPrompt", "") != old_gp:
                 bridge.log("global prompt updated and synced to extensions", "cy")
                 _run_on_bridge_loop(bridge.broadcast_status(), timeout=6.0)
             return self._send_json(200, {"ok": True, "settings": cfg})
+
+        if path == "/api/chat/profiles":
+            try:
+                return self._send_json(200, macos_extras.handle_chat_profiles(HERE, body))
+            except Exception as e:
+                return self._send_json(400, {"ok": False, "error": str(e)})
+
+        if path == "/api/chat/models":
+            try:
+                return self._send_json(200, macos_extras.fetch_models(HERE, body))
+            except Exception as e:
+                return self._send_json(400, {"ok": False, "error": str(e)})
+
+        if path == "/api/chat/turn":
+            try:
+                with _studio_lock:
+                    st = {"place": _studio_cache["place"], "app": _studio_cache["app"]}
+                settings_obj = skills_manager.load_settings()
+                res = macos_extras.send_chat_turn(
+                    HERE,
+                    body,
+                    bridge.mgr.list_tools(),
+                    skills_manager.list_skills(include_content=True),
+                    settings_obj.get("globalPrompt") or "",
+                    st,
+                )
+                return self._send_json(200, res)
+            except Exception as e:
+                return self._send_json(400, {"ok": False, "error": str(e)})
+
+        if path == "/api/chat/tool":
+            name = str(body.get("name") or "").strip()
+            args = body.get("arguments") if isinstance(body.get("arguments"), dict) else {}
+            try:
+                if name in ("list_commands", "list_tools"):
+                    items = [{"name": t.get("name"), "description": t.get("description")} for t in bridge.mgr.list_tools()]
+                    return self._send_json(200, {"ok": True, "text": json.dumps(items)[:18000]})
+                if name == "list_skills":
+                    return self._send_json(200, {"ok": True, "text": json.dumps(skills_manager.list_summary())[:18000]})
+                if name == "list_mcp_servers":
+                    return self._send_json(200, {"ok": True, "text": json.dumps(bridge.mgr.health())[:18000]})
+                if name in ("audit_luau", "analyze_luau"):
+                    res = zeroscript_kit.audit_code(args.get("code") or "", filename=args.get("filename") or "Script.luau", context=args.get("context") or "unknown")
+                    return self._send_json(200, {"ok": bool(res.get("ok", True)), "text": json.dumps(res)[:18000]})
+                if name == "route_skills":
+                    res = zeroscript_kit.route_skills(args.get("query") or "", limit=args.get("limit") or 4)
+                    return self._send_json(200, {"ok": bool(res.get("ok", True)), "text": json.dumps(res)[:18000]})
+                if name == "read_skill":
+                    sk = skills_manager.get_skill(args.get("skill_id") or args.get("name") or "")
+                    return self._send_json(200, {"ok": bool(sk), "text": json.dumps(sk or {})[:18000], "error": None if sk else "Skill not found"})
+                if name == "list_luau_modules":
+                    return self._send_json(200, {"ok": True, "text": json.dumps(zeroscript_kit.list_modules(include_code=False))[:18000]})
+                if name == "get_luau_module":
+                    mod = zeroscript_kit.get_module(args.get("module_id") or args.get("id") or "")
+                    return self._send_json(200, {"ok": bool(mod), "text": json.dumps(mod or {})[:18000], "error": None if mod else "Module not found"})
+                if name == "memory_read":
+                    return self._send_json(200, {"ok": True, "text": json.dumps(zeroscript_kit.memory_list())[:18000]})
+                if name == "memory_write":
+                    ok, entry = zeroscript_kit.memory_put(key=args.get("key"), value=args.get("value"))
+                    return self._send_json(200, {"ok": ok, "text": json.dumps(entry)[:18000]})
+                t0 = time.time()
+                res = bridge.mgr.call(name, args, 120)
+                if _discord_rpc is not None:
+                    _discord_rpc.notify(name)
+                text = (res or {}).get("text") or ""
+                return self._send_json(200, {"ok": True, "text": str(text)[:18000], "elapsedMs": int((time.time() - t0) * 1000)})
+            except Exception as e:
+                return self._send_json(200, {"ok": False, "text": "", "error": str(e)})
+
+        if path == "/api/toolkit/analyze":
+            res = zeroscript_kit.audit_code(
+                body.get("code") or "",
+                filename=body.get("filename") or "Script.luau",
+                context=body.get("context") or "unknown",
+            )
+            return self._send_json(200, res)
+
+        if path == "/api/window":
+            return self._send_json(200, {"ok": True, "maximized": False})
+
+        if path == "/api/audiolab/config":
+            settings_obj = skills_manager.load_settings()
+            if body.get("action") == "save":
+                settings_obj = skills_manager.save_settings({"elevenLabsApiKey": str(body.get("apiKey") or "").strip()})
+            resolved = macos_extras.resolve_elevenlabs_key(HERE, settings_obj)
+            return self._send_json(200, {
+                "ok": True,
+                "hasKey": bool(resolved),
+                "maskedKey": macos_extras.mask_elevenlabs_key(resolved),
+                "history": macos_extras._el_read_library(HERE),
+                "outputDir": macos_extras._el_library_dir(HERE),
+            })
+
+        if path == "/api/audiolab/voices":
+            try:
+                settings_obj = skills_manager.load_settings()
+                key = macos_extras.resolve_elevenlabs_key(HERE, settings_obj, body.get("apiKey"))
+                return self._send_json(200, macos_extras.audiolab_voices_and_sub(key))
+            except Exception as e:
+                return self._send_json(400, {"ok": False, "error": str(e)})
+
+        if path == "/api/audiolab/generate":
+            try:
+                settings_obj = skills_manager.load_settings()
+                key = macos_extras.resolve_elevenlabs_key(HERE, settings_obj, body.get("apiKey"))
+                res = macos_extras.audiolab_generate(HERE, key, body)
+                if _discord_rpc is not None:
+                    _discord_rpc.notify(f"AudioLab {body.get('mode') or 'sfx'}")
+                return self._send_json(200, res)
+            except Exception as e:
+                return self._send_json(400, {"ok": False, "error": str(e)})
+
+        if path == "/api/audiolab/read":
+            import base64
+            tid = body.get("id") or ""
+            lib = macos_extras._el_read_library(HERE)
+            item = next((x for x in lib if x.get("id") == tid), None)
+            if not item:
+                return self._send_json(404, {"ok": False, "error": "Audio item not found"})
+            fname = item.get("fileName") or ""
+            if "/" in fname or "\\" in fname or ".." in fname:
+                return self._send_json(400, {"ok": False, "error": "Invalid filename"})
+            fpath = os.path.join(macos_extras._el_library_dir(HERE), fname)
+            if not os.path.isfile(fpath):
+                return self._send_json(404, {"ok": False, "error": "Audio file missing on disk"})
+            with open(fpath, "rb") as f:
+                raw = f.read()
+            return self._send_json(200, {"ok": True, "item": item, "audioBase64": base64.b64encode(raw).decode("ascii"), "mimeType": "audio/mpeg"})
+
+        if path == "/api/audiolab/delete":
+            tid = body.get("id") or ""
+            lib = macos_extras._el_read_library(HERE)
+            kept = []
+            for x in lib:
+                if x.get("id") == tid:
+                    fname = x.get("fileName") or ""
+                    if fname and "/" not in fname and "\\" not in fname and ".." not in fname:
+                        try:
+                            os.remove(os.path.join(macos_extras._el_library_dir(HERE), fname))
+                        except Exception:
+                            pass
+                else:
+                    kept.append(x)
+            macos_extras._el_write_library(HERE, kept)
+            return self._send_json(200, {"ok": True, "history": kept})
+
+        if path == "/api/audiolab/open_folder":
+            ok, err = _open_folder("audiolab")
+            return self._send_json(200 if ok else 400, {"ok": ok, "error": err})
+
+        if path == "/api/audiolab/import_studio":
+            try:
+                res = macos_extras.audiolab_import_studio(
+                    HERE,
+                    str(body.get("id") or ""),
+                    bridge.mgr.call,
+                    looped=bool(body.get("loop")),
+                )
+                return self._send_json(200, res)
+            except Exception as e:
+                return self._send_json(400, {"ok": False, "error": str(e)})
 
         if path == "/api/open_url":
             url = str(body.get("url") or "").strip()
@@ -688,25 +890,51 @@ def create_http_server(host="127.0.0.1", port=17614):
     return _SingleHTTPServer((host, port), AppHandler)
 
 
+_bridge_thread = None
+_bridge_start_lock = threading.Lock()
+
+
 def _start_bridge_thread():
-    global _bridge_loop, _bridge_ready
+    """Own one recoverable embedded bridge worker for either app launcher."""
+    global _bridge_thread
+    with _bridge_start_lock:
+        if _bridge_thread is not None and _bridge_thread.is_alive():
+            return
 
-    def _worker():
-        global _bridge_loop, _bridge_ready
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        _bridge_loop = loop
-        _bridge_ready = True
-        try:
-            loop.run_until_complete(bridge.main())
-        except Exception as e:
-            bridge.log(f"bridge thread stopped: {e}", "rd")
-        finally:
-            _bridge_ready = False
-            loop.close()
+        def _worker():
+            global _bridge_loop, _bridge_ready
+            import socket
+            while not _shutdown_requested.is_set():
+                # Do not terminate or steal a standalone bridge's active session.
+                with socket.socket() as probe:
+                    probe.settimeout(0.5)
+                    occupied = probe.connect_ex((bridge.HOST, bridge.PORT)) == 0
+                if occupied:
+                    _shutdown_requested.wait(2)
+                    continue
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+                _bridge_loop = loop
+                def listening():
+                    global _bridge_ready
+                    _bridge_ready = True
+                bridge.ON_LISTENING = listening
+                try:
+                    loop.run_until_complete(bridge.main())
+                except Exception as exc:
+                    bridge.log(f"embedded bridge retry: {exc}", "rd")
+                finally:
+                    _bridge_ready = False
+                    for task in asyncio.all_tasks(loop):
+                        task.cancel()
+                    loop.run_until_complete(asyncio.gather(*asyncio.all_tasks(loop), return_exceptions=True))
+                    loop.run_until_complete(loop.shutdown_asyncgens())
+                    loop.close()
+                    _bridge_loop = None
+                _shutdown_requested.wait(2)
 
-    t = threading.Thread(target=_worker, daemon=True)
-    t.start()
+        _bridge_thread = threading.Thread(target=_worker, name="ZeroScript embedded bridge", daemon=True)
+        _bridge_thread.start()
 
 
 def _existing_instance_alive(port):
@@ -831,6 +1059,10 @@ def main():
 
     _start_bridge_thread()
     threading.Thread(target=_http_server.serve_forever, daemon=True).start()
+    global _discord_rpc
+    _discord_rpc = macos_extras.DiscordRpcWorker(HERE, lambda: _build_status_payload(force_probe=False))
+    if sys.platform != "win32":
+        threading.Thread(target=_discord_rpc.run_forever, name="ZeroScript Discord RPC", daemon=True).start()
 
     if settings.get("autoOpenWindow", True) and "--no-window" not in sys.argv:
         threading.Timer(0.35, lambda: open_app_window(app_url)).start()

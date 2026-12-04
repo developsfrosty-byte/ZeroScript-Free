@@ -1,0 +1,1504 @@
+use crate::mcp::Client;
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, HashSet, VecDeque},
+    ffi::OsString,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering},
+        Arc, OnceLock,
+    },
+    time::{Duration, UNIX_EPOCH},
+};
+use tokio::{
+    net::TcpListener,
+    sync::{mpsc, Mutex, RwLock},
+    time::timeout,
+};
+
+pub struct Server {
+    worker: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    config: Value,
+    client: Mutex<Option<Client>>,
+    tools: RwLock<Vec<Value>>,
+    error: RwLock<Option<String>>,
+}
+fn catalog() -> &'static Value {
+    static CATALOG: OnceLock<Value> = OnceLock::new();
+    CATALOG.get_or_init(|| {
+        serde_json::from_str(include_str!("../catalog.json")).unwrap_or(json!({}))
+    })
+}
+
+type SkillStamp = Vec<(OsString, u64, u128)>;
+
+pub struct Service {
+    pub root: PathBuf,
+    started: std::time::Instant,
+    start_epoch: u64,
+    servers: RwLock<BTreeMap<String, Arc<Server>>>,
+    online: AtomicBool,
+    port: AtomicU16,
+    studio: RwLock<Value>,
+    connections: AtomicUsize,
+    activity: Mutex<VecDeque<Value>>,
+    last_tool: Mutex<Option<(String, std::time::Instant)>>,
+    settings_lock: Mutex<()>,
+    memory_lock: std::sync::Mutex<()>,
+    skills_cache: std::sync::Mutex<Option<(SkillStamp, Vec<Value>)>>,
+    discord_notify: Arc<tokio::sync::Notify>,
+    discord: crate::discord::Client,
+    error: RwLock<Option<String>>,
+}
+impl Service {
+    pub fn new(root: PathBuf) -> Self {
+        let start_epoch = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        Self {
+            root,
+            started: std::time::Instant::now(),
+            start_epoch,
+            servers: RwLock::new(BTreeMap::new()),
+            online: AtomicBool::new(false),
+            port: AtomicU16::new(17613),
+            studio: RwLock::new(json!({"app":null,"place":null})),
+            connections: AtomicUsize::new(0),
+            activity: Mutex::new(VecDeque::new()),
+            last_tool: Mutex::new(None),
+            settings_lock: Mutex::new(()),
+            memory_lock: std::sync::Mutex::new(()),
+            skills_cache: std::sync::Mutex::new(None),
+            discord_notify: Arc::new(tokio::sync::Notify::new()),
+            discord: crate::discord::Client::default(),
+            error: RwLock::new(None),
+        }
+    }
+    pub async fn run(self: Arc<Self>) {
+        let preferred = std::env::var("ZS_BRIDGE_PORT")
+            .ok()
+            .and_then(|p| p.parse::<u16>().ok());
+        let candidates: Vec<u16> = if let Some(p) = preferred {
+            vec![p]
+        } else {
+            vec![17613, 17614, 17615, 17616, 17617, 17618]
+        };
+        let (listener, port) = loop {
+            let mut last_err = None;
+            let mut bound = None;
+            for &candidate in &candidates {
+                match TcpListener::bind(("127.0.0.1", candidate)).await {
+                    Ok(listener) => {
+                        bound = Some((listener, candidate));
+                        break;
+                    }
+                    Err(error) => {
+                        last_err = Some((candidate, error));
+                    }
+                }
+            }
+            if let Some(pair) = bound {
+                break pair;
+            }
+            if let Some((candidate, error)) = last_err {
+                *self.error.write().await = Some(format!(
+                    "Waiting for bridge port {candidate}: {error}. Close the conflicting process or previous ZeroScript bridge; this app reconnects automatically."
+                ));
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        };
+        self.port.store(port, Ordering::Relaxed);
+        self.online.store(true, Ordering::Relaxed);
+        *self.error.write().await = None;
+        tokio::spawn(self.clone().discord_loop());
+        let config = read_json(self.root.join("config.json"));
+        if let Some(servers) = config["mcpServers"].as_object() {
+            for (id, config) in servers {
+                let server = Arc::new(Server {
+                    worker: std::sync::Mutex::new(None),
+                    config: config.clone(),
+                    client: Mutex::new(None),
+                    tools: RwLock::new(vec![]),
+                    error: RwLock::new(None),
+                });
+                self.servers
+                    .write()
+                    .await
+                    .insert(id.clone(), server.clone());
+                self.spawn_server(server);
+            }
+        }
+        loop {
+            match listener.accept().await {
+                Ok((stream, _)) => {
+                    let service = self.clone();
+                    tokio::spawn(async move {
+                        let Ok(socket) = tokio_tungstenite::accept_async(stream).await else {
+                            return;
+                        };
+                        service.connections.fetch_add(1, Ordering::Relaxed);
+                        let (mut sink, mut source) = socket.split();
+                        let (tx, mut rx) = mpsc::channel::<Value>(64);
+                        let writer = tokio::spawn(async move {
+                            while let Some(message) = rx.recv().await {
+                                if sink
+                                    .send(tokio_tungstenite::tungstenite::Message::Text(
+                                        message.to_string().into(),
+                                    ))
+                                    .await
+                                    .is_err()
+                                {
+                                    break;
+                                }
+                            }
+                        });
+                        let mut initial = service.bridge_status("connected", Value::Null).await;
+                        initial["port"] = json!(port);
+                        let _ = tx.send(initial).await;
+                        let publisher_service = service.clone();
+                        let publisher_tx = tx.clone();
+                        let publisher = tokio::spawn(async move {
+                            loop {
+                                tokio::time::sleep(Duration::from_secs(2)).await;
+                                let mut status = publisher_service
+                                    .bridge_status("mcp_status", Value::Null)
+                                    .await;
+                                status["alive"] = status["mcp_alive"].clone();
+                                if publisher_tx.send(status).await.is_err() {
+                                    break;
+                                }
+                            }
+                        });
+                        while let Some(Ok(message)) = source.next().await {
+                            if message.is_close() {
+                                break;
+                            }
+                            if !message.is_text() {
+                                continue;
+                            }
+                            let Ok(request) = serde_json::from_str::<Value>(
+                                message.to_text().unwrap_or_default(),
+                            ) else {
+                                continue;
+                            };
+                            let service = service.clone();
+                            let tx = tx.clone();
+                            tokio::spawn(async move {
+                                let id = request["id"].clone();
+                                let kind = request["type"].as_str().unwrap_or("");
+                                let response = match kind {
+                                    "ping" => json!({"type":"pong","id":id}),
+                                    "studio_status" => {
+                                        service.bridge_status("studio_status", id).await
+                                    }
+                                    "list_tools" => service.bridge_status("tools", id).await,
+                                    "list_skills" => {
+                                        json!({"type":"skills","id":id,"skills":service.skills()})
+                                    }
+                                    "read_skill" => {
+                                        let key = request["skill_id"]
+                                            .as_str()
+                                            .or(request["name"].as_str())
+                                            .unwrap_or("");
+                                        let skill = service
+                                            .skills()
+                                            .into_iter()
+                                            .find(|s| s["id"] == key || s["name"] == key);
+                                        json!({"type":"skill_content","id":id,"ok":skill.is_some(),"skill":skill,"error":if skill.is_none(){Some("Skill not found")}else{None}})
+                                    }
+                                    "call_tool" => {
+                                        let mut result = service
+                                            .call(
+                                                request["name"].as_str().unwrap_or(""),
+                                                request["arguments"].clone(),
+                                                request["timeout"].as_u64().unwrap_or(120000),
+                                            )
+                                            .await;
+                                        result["type"] = json!("tool_result");
+                                        result["id"] = id;
+                                        result
+                                    }
+                                    "zs_kit" => {
+                                        let mut result = service.kit(
+                                            request["action"].as_str().unwrap_or(""),
+                                            &request["params"],
+                                        );
+                                        result["type"] = json!("zs_kit_result");
+                                        result["id"] = id;
+                                        result
+                                    }
+                                    "add_server" | "remove_server" => {
+                                        let result = service.request(kind, request.clone()).await;
+                                        match result {
+                                            Ok(_) => {
+                                                json!({"type":"server_changed","id":id,"ok":true,"restarting":false})
+                                            }
+                                            Err(error) => {
+                                                json!({"type":"server_changed","id":id,"ok":false,"error":error})
+                                            }
+                                        }
+                                    }
+                                    "get_logs" => {
+                                        json!({"type":"logs","id":id,"logs":&*service.activity.lock().await})
+                                    }
+                                    "restart_mcp" => {
+                                        let result =
+                                            service.restart(request["server"].as_str()).await;
+                                        let mut response =
+                                            service.bridge_status("mcp_status", id).await;
+                                        response["ok"] = json!(result.is_ok());
+                                        response["alive"] = response["mcp_alive"].clone();
+                                        response["error"] = json!(result.err());
+                                        response
+                                    }
+                                    _ => {
+                                        json!({"type":"error","id":id,"ok":false,"error":format!("Unsupported bridge request: {kind}")})
+                                    }
+                                };
+                                let _ = tx.send(response).await;
+                            });
+                        }
+                        service.connections.fetch_sub(1, Ordering::Relaxed);
+                        publisher.abort();
+                        writer.abort();
+                    });
+                }
+                Err(_) => tokio::time::sleep(Duration::from_millis(300)).await,
+            }
+        }
+    }
+    fn spawn_server(self: &Arc<Self>, server: Arc<Server>) {
+        let service = self.clone();
+        let tracking = server.clone();
+        let worker = tokio::spawn(async move {
+            loop {
+                let dead = {
+                    let mut client = server.client.lock().await;
+                    match client.as_mut() {
+                        Some(c) => c.child.try_wait().ok().flatten().is_some(),
+                        None => true,
+                    }
+                };
+                if dead {
+                    *server.client.lock().await = None;
+                    *server.tools.write().await = vec![];
+                    match timeout(
+                        Duration::from_secs(60),
+                        Client::launch(&service.root, &server.config),
+                    )
+                    .await
+                    {
+                        Ok(Ok(client)) => {
+                            *server.tools.write().await = client.tools.clone();
+                            *server.client.lock().await = Some(client);
+                            *server.error.write().await = None;
+                        }
+                        result => {
+                            *server.tools.write().await = vec![];
+                            *server.error.write().await = Some(match result {
+                                Ok(Err(e)) => e,
+                                _ => "MCP initialization timed out".into(),
+                            });
+                        }
+                    }
+                }
+                if let Ok(mut holder) = server.client.try_lock() {
+                    if let Some(client) = holder.as_mut() {
+                        if let Ok(Ok(result)) =
+                            timeout(Duration::from_secs(4), client.rpc("tools/list", json!({})))
+                                .await
+                        {
+                            client.tools = result["tools"].as_array().cloned().unwrap_or_default();
+                            *server.tools.write().await = client.tools.clone();
+                        }
+                    }
+                }
+                service.probe_studio().await;
+                tokio::time::sleep(Duration::from_secs(3)).await;
+            }
+        });
+        *tracking.worker.lock().expect("Worker lock poisoned") = Some(worker);
+    }
+    async fn discord_loop(self: Arc<Self>) {
+        let mut last_sig = String::new();
+        let mut last_push = std::time::Instant::now() - Duration::from_secs(60);
+        loop {
+            let settings = read_json(self.root.join("app_settings.json"));
+            let enabled = settings["discordRpc"].as_bool().unwrap_or(true);
+            let raw_id = settings["discordClientId"].as_str().unwrap_or("").trim();
+            let client_id = if raw_id.is_empty() {
+                crate::discord::DEFAULT_CLIENT_ID
+            } else {
+                raw_id
+            }
+            .to_string();
+            let valid_id = !client_id.is_empty() && client_id.chars().all(|c| c.is_ascii_digit());
+            if !enabled || !valid_id {
+                self.discord.clear().await;
+                last_sig.clear();
+            } else {
+                let studio = self.studio.read().await.clone();
+                let studio_app = studio["app"].as_bool().unwrap_or(false);
+                let studio_place = studio["place"].as_bool().unwrap_or(false);
+                let tools_count = self.tools().await.len();
+                let skills_count = self.skill_summary().len();
+                let clients = self.connections.load(Ordering::Relaxed);
+                let recent_tool = {
+                    let guard = self.last_tool.lock().await;
+                    guard.as_ref().and_then(|(name, at)| {
+                        if at.elapsed() < Duration::from_secs(60) {
+                            Some(name.clone())
+                        } else {
+                            None
+                        }
+                    })
+                };
+                let raw_logo = settings["discordLogo"].as_str().unwrap_or("").trim();
+                let logo = if raw_logo.is_empty() {
+                    crate::discord::DEFAULT_LOGO
+                } else {
+                    raw_logo
+                };
+                let sig = format!(
+                    "{client_id}|{studio_app}|{studio_place}|{tools_count}|{skills_count}|{clients}|{logo}|{}",
+                    recent_tool.as_deref().unwrap_or("")
+                );
+                if sig != last_sig || last_push.elapsed() >= Duration::from_secs(20) {
+                    let payload = crate::discord::build_activity(
+                        std::process::id(),
+                        self.start_epoch,
+                        studio_app,
+                        studio_place,
+                        tools_count,
+                        skills_count,
+                        clients,
+                        recent_tool.as_deref(),
+                        logo,
+                        0,
+                    );
+                    if self.discord.sync(client_id, payload).await {
+                        last_sig = sig;
+                        last_push = std::time::Instant::now();
+                    } else {
+                        last_sig.clear();
+                    }
+                }
+            }
+            let _ = tokio::time::timeout(Duration::from_secs(5), self.discord_notify.notified()).await;
+        }
+    }
+
+    pub async fn shutdown(&self) {
+        self.discord.clear().await;
+        for server in self.servers.read().await.values() {
+            if let Some(worker) = server.worker.lock().expect("Worker lock poisoned").take() {
+                worker.abort();
+            }
+            if let Some(mut client) = server.client.lock().await.take() {
+                let _ = client.child.kill().await;
+            }
+        }
+    }
+    async fn probe_studio(&self) {
+        let Some(server) = self.servers.read().await.get("roblox").cloned() else {
+            return;
+        };
+        let Ok(mut holder) = server.client.try_lock() else {
+            return;
+        };
+        let Some(client) = holder.as_mut() else {
+            return;
+        };
+        if client.tools.is_empty() {
+            *self.studio.write().await = json!({"app":false,"place":false});
+            return;
+        }
+        if !client
+            .tools
+            .iter()
+            .any(|t| t["name"] == "list_roblox_studios")
+        {
+            return;
+        }
+        let response = timeout(
+            Duration::from_secs(4),
+            client.rpc(
+                "tools/call",
+                json!({"name":"list_roblox_studios","arguments":{}}),
+            ),
+        )
+        .await;
+        if let Ok(Ok(result)) = response {
+            let text = result["content"]
+                .as_array()
+                .map(|c| {
+                    c.iter()
+                        .filter_map(|v| v["text"].as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .unwrap_or_default();
+            if let Ok(data) = serde_json::from_str::<Value>(&text) {
+                if data["studios"]
+                    .as_array()
+                    .map(|s| s.is_empty())
+                    .unwrap_or(true)
+                {
+                    *self.studio.write().await = json!({"app":false,"place":false});
+                    return;
+                }
+                let mut place = Value::Null;
+                if client.tools.iter().any(|t| t["name"] == "get_studio_state") {
+                    if let Ok(Ok(result)) = timeout(
+                        Duration::from_secs(4),
+                        client.rpc(
+                            "tools/call",
+                            json!({"name":"get_studio_state","arguments":{}}),
+                        ),
+                    )
+                    .await
+                    {
+                        let text = result["content"].to_string().to_lowercase();
+                        place = json!(![
+                            "doesn't have a place opened",
+                            "does not have a place",
+                            "previously active studio has disconnected",
+                            "unable to find an active studio"
+                        ]
+                        .iter()
+                        .any(|m| text.contains(m)));
+                    }
+                }
+                *self.studio.write().await = json!({"app":true,"place":place});
+            }
+        }
+    }
+    async fn tools(&self) -> Vec<Value> {
+        let mut tools = vec![];
+        let mut seen = HashSet::new();
+        let servers = self.servers.read().await;
+        let mut entries: Vec<_> = servers.iter().collect();
+        entries.sort_by_key(|(id, _)| if id.as_str() == "roblox" { 0 } else { 1 });
+        for (id, server) in entries {
+            for tool in server.tools.read().await.iter() {
+                if !tool.is_object() || tool["name"].as_str().map(str::is_empty).unwrap_or(true) {
+                    continue;
+                }
+                let mut tool = tool.clone();
+                let name = tool["name"].as_str().unwrap_or("").to_string();
+                if !seen.insert(name.clone()) {
+                    tool["name"] = json!(format!("{id}/{name}"))
+                }
+                tool["server"] = json!(id);
+                tools.push(tool)
+            }
+        }
+        tools
+    }
+    async fn health(&self) -> Vec<Value> {
+        let mut out = vec![];
+        for (id, server) in self.servers.read().await.iter() {
+            let tools = server.tools.read().await.len();
+            let alive = server
+                .client
+                .try_lock()
+                .map(|c| c.is_some())
+                .unwrap_or(tools > 0);
+            let error = server.error.read().await.clone();
+            out.push(json!({"id":id,"alive":alive,"tools":tools,"error":error,"startError":error,"command":server.config["command"],"args":server.config["args"]}));
+        }
+        out
+    }
+    async fn bridge_status(&self, kind: &str, id: Value) -> Value {
+        let studio = self.studio.read().await.clone();
+        let health = self.health().await;
+        let alive = health.iter().any(|s| s["alive"] == true);
+        json!({"type":kind,"id":id,"ok":true,"app":"zeroscript","port":self.port.load(Ordering::Relaxed),"mcp_alive":alive,"studio":studio["place"],"studio_app":studio["app"],"studio_proc":null,"servers":health,"tools":self.tools().await,"skills":self.skill_summary(),"globalPrompt":read_json(self.root.join("app_settings.json"))["globalPrompt"].as_str().unwrap_or("")})
+    }
+    async fn call(&self, name: &str, args: Value, millis: u64) -> Value {
+        let tools = self.tools().await;
+        let Some(tool) = tools.iter().find(|t| t["name"] == name) else {
+            return json!({"ok":false,"error":format!("Unknown tool: {name}")});
+        };
+        let id = tool["server"].as_str().unwrap_or("");
+        let server = self.servers.read().await.get(id).cloned();
+        let Some(server) = server else {
+            return json!({"ok":false,"error":"Server unavailable"});
+        };
+        let native = name.strip_prefix(&format!("{id}/")).unwrap_or(name);
+        let begin = std::time::Instant::now();
+        let result=timeout(Duration::from_millis(millis.clamp(1000,600000)),async {let mut holder=server.client.lock().await;let client=holder.as_mut().ok_or("MCP server unavailable".to_string())?;client.rpc("tools/call",json!({"name":native,"arguments":if args.is_object(){args.clone()}else{json!({})}})).await}).await;
+        let output = match result {
+            Ok(Ok(result)) => {
+                let content = result["content"].as_array().cloned().unwrap_or_default();
+                let text = content
+                    .iter()
+                    .filter_map(|c| c["text"].as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let images = content
+                    .iter()
+                    .filter(|c| c["type"] == "image")
+                    .map(|c| json!({"data":c["data"],"mimeType":c["mimeType"]}))
+                    .collect::<Vec<_>>();
+                json!({"ok":result["isError"]!=true,"error":if result["isError"]==true {Some(text.clone())} else {None},"text":text,"images":images})
+            }
+            Ok(Err(error)) => json!({"ok":false,"error":error}),
+            Err(_) => {
+                *server.client.lock().await = None;
+                *server.tools.write().await = vec![];
+                json!({"ok":false,"error":"MCP call timed out; server will reconnect"})
+            }
+        };
+        let mut activity = self.activity.lock().await;
+        let summary = json!({"ok":output["ok"],"text":output["text"].as_str().unwrap_or("").chars().take(8192).collect::<String>(),"error":output["error"].as_str().unwrap_or("").chars().take(8192).collect::<String>(),"imageCount":output["images"].as_array().map(Vec::len).unwrap_or(0)});
+        let arguments = if args.to_string().len() > 16384 {
+            json!({"truncated":true,"preview":args.to_string().chars().take(8192).collect::<String>()})
+        } else {
+            args
+        };
+        activity.push_back(json!({"name":name,"arguments":arguments,"ok":output["ok"],"result":summary,"durationMs":begin.elapsed().as_millis()}));
+        if activity.len() > 300 {
+            activity.pop_front();
+        }
+        drop(activity);
+        *self.last_tool.lock().await = Some((name.to_string(), std::time::Instant::now()));
+        self.discord_notify.notify_one();
+        output
+    }
+    async fn restart(&self, id: Option<&str>) -> Result<(), String> {
+        for (name, s) in self.servers.read().await.iter() {
+            if id.is_none() || id == Some(name.as_str()) {
+                *s.client.lock().await = None;
+                *s.tools.write().await = vec![];
+            }
+        }
+        Ok(())
+    }
+    fn skill_summary(&self) -> Vec<Value> {
+        let mut skills = self.skills();
+        for skill in &mut skills {
+            if let Some(object) = skill.as_object_mut() {
+                object.remove("content");
+            }
+        }
+        skills
+    }
+    fn skills(&self) -> Vec<Value> {
+        let Ok(files) = std::fs::read_dir(self.root.join("skills")) else {
+            return vec![];
+        };
+        let mut entries = vec![];
+        let mut stamp: SkillStamp = vec![];
+        for file in files.flatten() {
+            let path = file.path();
+            if path.extension().and_then(|s| s.to_str()) != Some("md") {
+                continue;
+            }
+            let meta = file.metadata().ok();
+            let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+            let mtime = meta
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            stamp.push((file.file_name(), len, mtime));
+            entries.push(path);
+        }
+        stamp.sort();
+        if let Some((cached_stamp, cached_skills)) =
+            self.skills_cache.lock().expect("Skills cache poisoned").as_ref()
+        {
+            if cached_stamp == &stamp {
+                return cached_skills.clone();
+            }
+        }
+        let mut out = vec![];
+        for path in entries {
+            let Ok(source) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let source = source.replace("\r\n", "\n");
+            let mut skill = json!({"id":path.file_stem().unwrap_or_default().to_string_lossy(),"name":path.file_stem().unwrap_or_default().to_string_lossy(),"enabled":true,"mode":"auto","category":"Custom"});
+            let mut body = source.as_str();
+            if let Some(tail) = source.strip_prefix("---\n") {
+                if let Some((meta, content)) = tail.split_once("\n---\n") {
+                    body = content;
+                    for line in meta.lines() {
+                        if let Some((key, value)) = line.split_once(':') {
+                            let raw = value.trim();
+                            let text = raw.trim_matches('"').trim_matches('\'');
+                            skill[key.trim()] = serde_json::from_str::<Value>(raw)
+                                .ok()
+                                .filter(|v| v.is_string() || v.is_boolean())
+                                .unwrap_or_else(|| json!(text));
+                        }
+                    }
+                }
+            }
+            skill["content"] = json!(body);
+            skill["chars"] = json!(body.len());
+            out.push(skill);
+        }
+        out.sort_by_key(|s| s["name"].as_str().unwrap_or("").to_string());
+        *self.skills_cache.lock().expect("Skills cache poisoned") = Some((stamp, out.clone()));
+        out
+    }
+    fn kit(&self, action: &str, params: &Value) -> Value {
+        let catalog = catalog();
+        if action == "audit_luau" {
+            let data = crate::audit::audit(
+                params["code"].as_str().unwrap_or(""),
+                params["filename"].as_str().unwrap_or("Script.luau"),
+                params["context"].as_str().unwrap_or("unknown"),
+            );
+            return json!({"ok":data["ok"],"text":data.to_string(),"data":data});
+        }
+        if action == "analyze_luau" {
+            let data = crate::audit::analyze(
+                params["code"].as_str().unwrap_or(""),
+                params["filename"].as_str().unwrap_or("Script.luau"),
+                params["context"].as_str().unwrap_or("unknown"),
+                params["runtime_error"].as_str().unwrap_or(params["error"].as_str().unwrap_or("")),
+            );
+            return json!({"ok":data["ok"],"text":data.to_string(),"data":data});
+        }
+        if action.starts_with("memory_") {
+            let _guard = self.memory_lock.lock().expect("Memory lock poisoned");
+            return match crate::store::memory(&self.root, action, params) {
+                Ok(data) => json!({"ok":true,"text":data.to_string(),"data":data}),
+                Err(error) => json!({"ok":false,"error":error}),
+            };
+        }
+        let data = match action {
+            "list_luau_modules" => catalog["modules"].clone(),
+            "get_luau_module" => {
+                let id = params["module_id"]
+                    .as_str()
+                    .or(params["id"].as_str())
+                    .unwrap_or("");
+                catalog["modules"]
+                    .as_array()
+                    .and_then(|a| a.iter().find(|m| m["id"] == id))
+                    .cloned()
+                    .unwrap_or(Value::Null)
+            }
+            "diagnose_bug" => catalog["diagnosis"].clone(),
+            "route_skills" => {
+                let query = params["query"].as_str().unwrap_or("").to_lowercase();
+                let mut ranked: Vec<_> = self
+                    .skills()
+                    .into_iter()
+                    .filter(|s| s["enabled"] != false)
+                    .map(|s| {
+                        let text = s.to_string().to_lowercase();
+                        let score = query
+                            .split_whitespace()
+                            .filter(|w| text.contains(w))
+                            .count();
+                        (score, s)
+                    })
+                    .collect();
+                ranked.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+                json!({"skills":ranked.into_iter().take(params["limit"].as_u64().unwrap_or(4).clamp(1,12)as usize).map(|(_,s)|s).collect::<Vec<_>>(),"styles":[],"modules":[]})
+            }
+            "get_style_guide" => catalog["styleGuide"].clone(),
+            "read_skill" => {
+                let id = params["skill_id"]
+                    .as_str()
+                    .or(params["name"].as_str())
+                    .unwrap_or("");
+                self.skills()
+                    .into_iter()
+                    .find(|s| s["id"] == id || s["name"] == id)
+                    .unwrap_or(Value::Null)
+            }
+            _ => {
+                return json!({"ok":false,"error":format!("Toolkit action '{action}' has not been migrated to the native engine yet")})
+            }
+        };
+        if data.is_null() {
+            json!({"ok":false,"error":"Item not found"})
+        } else {
+            json!({"ok":true,"text":data.to_string(),"data":data})
+        }
+    }
+
+    async fn desktop_api(self: &Arc<Self>, request: Value) -> Result<Value, String> {
+        let path = request["path"].as_str().unwrap_or("");
+        let body = request["body"].clone();
+        let catalog = catalog();
+        match path {
+            "/api/status" | "/api/refresh" => {
+                let status = Box::pin(self.request("status", json!({}))).await?;
+                let activity = self.activity.lock().await;
+                let total = activity.len();
+                let ok = activity.iter().filter(|a| a["ok"] == true).count();
+                let settings = status["settings"].clone();
+                let raw_discord_id = settings["discordClientId"].as_str().unwrap_or("").trim();
+                let discord_id = if raw_discord_id.is_empty() {
+                    crate::discord::DEFAULT_CLIENT_ID
+                } else {
+                    raw_discord_id
+                };
+                let discord_enabled = settings["discordRpc"].as_bool().unwrap_or(true);
+                let memory = crate::store::memory(&self.root, "memory_read", &json!({"limit":50}))
+                    .unwrap_or(json!([]));
+                Ok(
+                    json!({"ok":true,"bridge":{"online":status["online"],"host":"127.0.0.1","port":self.port.load(Ordering::Relaxed),"clients":status["clients"],"version":"1.9.2","extensionVersion":"1.9.2","uptime":self.started.elapsed().as_secs()},"studio":self.studio.read().await.clone(),"discord":{"enabled":discord_enabled,"configured":!discord_id.is_empty() && discord_id.chars().all(|c| c.is_ascii_digit()),"connected":self.discord.is_connected()},"servers":status["servers"],"tools":status["tools"],"skills":self.skill_summary(),"presets":catalog["presets"],"starterPrompts":catalog["starterPrompts"],"providers":catalog["providers"],"settings":settings,"activityStats":{"total":total,"ok":ok,"errors":total-ok,"avgMs":0},"toolkit":{"gates":60,"modules":19,"genres":12,"recovery":12,"memoryCount":memory.as_array().map(Vec::len).unwrap_or(0)},"paths":{"root":self.root,"extension":self.root.join("zeroscript-extension"),"skills":self.root.join("skills"),"modules":self.root.join("luau_modules"),"logs":self.root.join("logs")},"trayAvailable":true}),
+                )
+            }
+            "/api/skills" => Ok(json!({"ok":true,"skills":self.skills()})),
+            "/api/settings" => {
+                let settings = if body.as_object().map(|o| !o.is_empty()).unwrap_or(false) {
+                    Box::pin(self.request("settings", body)).await?
+                } else {
+                    read_json(self.root.join("app_settings.json"))
+                };
+                Ok(json!({"ok":true,"settings":settings}))
+            }
+
+            "/api/activity/clear" => {
+                self.activity.lock().await.clear();
+                Ok(json!({"ok":true,"items":[],"stats":{"total":0,"ok":0,"errors":0,"avgMs":0}}))
+            }
+            "/api/skills/save" | "/api/skills/delete" => {
+                let _guard = self.settings_lock.lock().await;
+                let name = body["name"].as_str().unwrap_or("").trim();
+                let generated = name
+                    .to_lowercase()
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                    .collect::<String>();
+                let id = body["id"].as_str().unwrap_or(generated.trim_matches('-'));
+                if id.is_empty()
+                    || id.len() > 80
+                    || !id
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                {
+                    return Err("Invalid skill id".into());
+                }
+                let target = self.root.join("skills").join(format!("{id}.md"));
+                let existing = self.skills().into_iter().find(|s| s["id"] == id);
+                if path.ends_with("delete") {
+                    if existing
+                        .as_ref()
+                        .map(|s| s["builtin"] == true)
+                        .unwrap_or(false)
+                    {
+                        return Err("Built-in skills cannot be deleted".into());
+                    }
+                    std::fs::remove_file(target).map_err(|e| e.to_string())?;
+                } else {
+                    if name.is_empty() {
+                        return Err("Skill name required".into());
+                    }
+                    let content = body["content"].as_str().ok_or("Skill content required")?;
+                    if content.len() > 256 * 1024 {
+                        return Err("Skill exceeds 256 KiB".into());
+                    }
+                    let enabled = body["enabled"].as_bool().unwrap_or_else(|| {
+                        existing
+                            .as_ref()
+                            .map(|s| s["enabled"] != false)
+                            .unwrap_or(true)
+                    });
+                    let builtin = existing
+                        .as_ref()
+                        .map(|s| s["builtin"] == true)
+                        .unwrap_or(false);
+                    let record = json!({"id":id,"name":name,"category":body["category"].as_str().unwrap_or("Custom"),"tagline":body["tagline"].as_str().unwrap_or(""),"mode":body["mode"].as_str().unwrap_or("auto"),"enabled":enabled,"builtin":builtin});
+                    let mut text = String::from("---\n");
+                    for key in [
+                        "id", "name", "category", "tagline", "mode", "enabled", "builtin",
+                    ] {
+                        text.push_str(&format!("{key}: {}\n", record[key]));
+                    }
+                    text.push_str("---\n");
+                    text.push_str(content);
+                    std::fs::create_dir_all(self.root.join("skills")).map_err(|e| e.to_string())?;
+                    let temporary = target.with_extension("md.tmp");
+                    std::fs::write(&temporary, text).map_err(|e| e.to_string())?;
+                    std::fs::rename(temporary, target).map_err(|e| e.to_string())?;
+                }
+                Ok(json!({"ok":true,"skills":self.skills()}))
+            }
+            "/api/prompts/save" | "/api/prompts/delete" => {
+                let _guard = self.settings_lock.lock().await;
+                let target = self.root.join("app_settings.json");
+                let mut settings = read_json(target.clone());
+                if !settings.is_object() {
+                    settings = json!({})
+                }
+                let title = body["title"].as_str().unwrap_or("").trim();
+                let generated = title
+                    .to_lowercase()
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                    .collect::<String>();
+                let id = body["id"].as_str().unwrap_or(generated.trim_matches('-'));
+                let mut prompts = settings["customPrompts"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                if path.ends_with("delete") {
+                    prompts.retain(|p| p["id"] != id)
+                } else {
+                    let text = body["text"].as_str().unwrap_or("").trim();
+                    if title.is_empty() || text.is_empty() {
+                        return Err("Prompt title and text are required".into());
+                    }
+                    if title.chars().count() > 80 || text.chars().count() > 4000 {
+                        return Err("Prompt exceeds the title or content limit".into());
+                    }
+                    let record = json!({"id":id,"title":title,"text":text,"category":body["category"].as_str().unwrap_or("Custom")});
+                    if let Some(index) = prompts.iter().position(|p| p["id"] == id) {
+                        prompts[index] = record
+                    } else {
+                        prompts.insert(0, record)
+                    }
+                }
+                settings["customPrompts"] = json!(prompts);
+                atomic_json(target, &settings)?;
+                Ok(json!({"ok":true,"settings":settings,"customPrompts":prompts}))
+            }
+            "/api/skills/toggle" => {
+                let skills = Box::pin(self.request("toggle_skill", body)).await?;
+                Ok(json!({"ok":true,"skills":skills}))
+            }
+            "/api/skills/preset" => {
+                let id = body["preset"].as_str().unwrap_or("");
+                let preset = catalog["presets"]
+                    .as_array()
+                    .and_then(|a| a.iter().find(|p| p["id"] == id))
+                    .ok_or("Preset not found")?;
+                let wanted = preset["skills"].as_array().cloned().unwrap_or_default();
+                for skill in self.skills() {
+                    if skill["builtin"] == true {
+                        Box::pin(self.request(
+                            "toggle_skill",
+                            json!({"id":skill["id"],"enabled":wanted.contains(&skill["id"])}),
+                        ))
+                        .await?;
+                    }
+                }
+                Ok(json!({"ok":true,"skills":self.skills(),"preset":preset}))
+            }
+            "/api/logs" => {
+                let rows=self.activity.lock().await.iter().map(|a|json!({"ts":"","msg":format!("{}: {}",a["name"].as_str().unwrap_or("tool"),if a["ok"]==true{"completed"}else{"failed"})})).collect::<Vec<_>>();
+                Ok(json!({"ok":true,"logs":rows}))
+            }
+            "/api/activity" => {
+                let activity = self.activity.lock().await;
+                let count = activity.len();
+                let ok = activity.iter().filter(|a| a["ok"] == true).count();
+                let items=activity.iter().enumerate().map(|(id,a)|json!({"id":id,"tool":a["name"],"server":"MCP","ok":a["ok"],"elapsedMs":a["durationMs"],"ms":a["durationMs"],"durationMs":a["durationMs"],"args":a["arguments"].to_string(),"preview":a["result"]["text"],"result":a["result"],"ts":""})).collect::<Vec<_>>();
+                Ok(
+                    json!({"ok":true,"items":items,"stats":{"total":count,"ok":ok,"errors":count-ok,"avgMs":0}}),
+                )
+            }
+            "/api/toolkit/summary" => {
+                let style = &catalog["styleGuide"];
+                Ok(
+                    json!({"ok":true,"gates":catalog["gates"],"demoLuau":catalog["demoLuau"],"modules":catalog["modules"],"styles":style["vocabulary"],"genres":style["genres"],"antiSlop":style["antiSlop"],"recovery":catalog["diagnosis"]["recovery"],"memory":crate::store::memory(&self.root,"memory_read",&json!({"limit":50})).unwrap_or(json!([]))}),
+                )
+            }
+            "/api/toolkit/modules" => Ok(json!({"ok":true,"modules":catalog["modules"]})),
+            "/api/toolkit/route" => {
+                let mut result = self.kit("route_skills", &body)["data"].clone();
+                result["ok"] = json!(true);
+                Ok(result)
+            }
+            "/api/toolkit/audit" => {
+                if body["mode"] == "directory" || body["directory"].is_string() {
+                    return Err("Directory audit is not yet available in the native backend".into());
+                }
+                let result = crate::audit::audit(
+                    body["code"].as_str().unwrap_or(""),
+                    body["filename"].as_str().unwrap_or("Script.luau"),
+                    body["context"].as_str().unwrap_or("unknown"),
+                );
+                Ok(result)
+            }
+            "/api/toolkit/analyze" => {
+                let result = crate::audit::analyze(
+                    body["code"].as_str().unwrap_or(""),
+                    body["filename"].as_str().unwrap_or("Script.luau"),
+                    body["context"].as_str().unwrap_or("unknown"),
+                    body["runtimeError"]
+                        .as_str()
+                        .or(body["runtime_error"].as_str())
+                        .or(body["error"].as_str())
+                        .unwrap_or(""),
+                );
+                Ok(result)
+            }
+            "/api/toolkit/memory" => Ok(
+                json!({"ok":true,"records":crate::store::memory(&self.root,"memory_read",&body)?}),
+            ),
+            "/api/toolkit/memory/save" => {
+                let _guard = self.memory_lock.lock().expect("Memory lock poisoned");
+                let record = crate::store::memory(&self.root, "memory_write", &body)?;
+                Ok(
+                    json!({"ok":true,"record":record,"records":crate::store::memory(&self.root,"memory_read",&json!({"limit":50}))?}),
+                )
+            }
+            "/api/toolkit/memory/delete" => {
+                let _guard = self.memory_lock.lock().expect("Memory lock poisoned");
+                crate::store::memory(&self.root, "memory_delete", &body)?;
+                Ok(
+                    json!({"ok":true,"records":crate::store::memory(&self.root,"memory_read",&json!({"limit":50}))?}),
+                )
+            }
+            "/api/restart_mcp" => {
+                Box::pin(self.request("restart", body)).await?;
+                self.desktop_api_status().await
+            }
+            "/api/servers/add" => {
+                let mut payload = body;
+                if let Some(raw) = payload["args"].as_str() {
+                    payload["args"] = json!(desktop_arguments(raw)?);
+                }
+                Box::pin(self.request("add_server", payload)).await?;
+                self.desktop_api_status().await
+            }
+            "/api/servers/remove" => {
+                Box::pin(self.request("remove_server", body)).await?;
+                self.desktop_api_status().await
+            }
+            "/api/open_url" => Box::pin(self.request("open_url", body)).await,
+            "/api/open_folder" => {
+                let folder = match body["folder"].as_str().unwrap_or("root") {
+                    "root" => self.root.clone(),
+                    "extension" => self.root.join("zeroscript-extension"),
+                    "skills" => self.root.join("skills"),
+                    "modules" => self.root.join("luau_modules"),
+                    "logs" => self.root.join("logs"),
+                    "audiolab" => crate::audiolab::library_dir(&self.root),
+                    _ => return Err("Unknown project folder".into()),
+                };
+                std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+                open_with_os(folder.as_os_str())?;
+                Ok(json!({"ok":true}))
+            }
+            "/api/diagnostics" => {
+                let online = self.online.load(Ordering::Relaxed);
+                let health = self.health().await;
+                Ok(
+                    json!({"ok":true,"checks":[{"title":"Local bridge","status":if online{"ok"}else{"warn"},"detail":if online{"Native Tokio bridge is listening"}else{"Waiting for the bridge port"}},{"title":"MCP servers","status":if health.iter().any(|s|s["alive"]==true){"ok"}else{"warn"},"detail":json!(health).to_string()},{"title":"Local toolkit","status":"ok","detail":"Skill library, Luau modules and style references available"}]}),
+                )
+            }
+            "/api/chat/profiles" => {
+                let _guard = self.settings_lock.lock().await;
+                let file = self.root.join("chat_config.json");
+                let mut cfg = read_json(file.clone());
+                if !cfg.is_object() {
+                    cfg = json!({"profiles":[],"activeProfileId":"","activeModel":"","studioEnabled":true});
+                }
+                let mut profiles = cfg["profiles"].as_array().cloned().unwrap_or_default();
+                let action = body["action"].as_str().unwrap_or("get");
+                match action {
+                    "save" => {
+                        let p = &body["profile"];
+                        let name = p["name"].as_str().unwrap_or("Custom Provider").trim();
+                        if name.is_empty() {
+                            return Err("Provider name is required".into());
+                        }
+                        let kind = p["kind"].as_str().unwrap_or("openai").trim();
+                        let base_url = p["baseUrl"].as_str().unwrap_or("").trim();
+                        if !(base_url.starts_with("https://") || base_url.starts_with("http://")) {
+                            return Err("Endpoint / Base URL must start with https:// or http://".into());
+                        }
+                        let api_key = p["apiKey"].as_str().unwrap_or("").trim();
+                        let mut models: Vec<String> = p["models"]
+                            .as_array()
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let default_model = p["defaultModel"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                            .or_else(|| models.first().cloned())
+                            .unwrap_or_default();
+                        if !default_model.is_empty() && !models.contains(&default_model) {
+                            models.insert(0, default_model.clone());
+                        }
+                        if models.is_empty() {
+                            return Err("Add or fetch at least one model".into());
+                        }
+                        let raw_id = p["id"].as_str().unwrap_or("").trim();
+                        let id = if raw_id.is_empty() {
+                            let slug: String = name.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+                            format!("{}-{}", slug.trim_matches('-'), UNIX_EPOCH.elapsed().map(|d| d.as_millis() % 100000).unwrap_or(1))
+                        } else {
+                            raw_id.to_string()
+                        };
+                        let rec = json!({
+                            "id": id,
+                            "name": name,
+                            "kind": kind,
+                            "baseUrl": base_url,
+                            "apiKey": api_key,
+                            "models": models,
+                            "defaultModel": default_model
+                        });
+                        if let Some(pos) = profiles.iter().position(|x| x["id"] == rec["id"]) {
+                            profiles[pos] = rec.clone();
+                        } else {
+                            profiles.push(rec.clone());
+                        }
+                        cfg["profiles"] = json!(profiles);
+                        if body["select"] != false || cfg["activeProfileId"].as_str().unwrap_or("").is_empty() {
+                            cfg["activeProfileId"] = rec["id"].clone();
+                            cfg["activeModel"] = json!(default_model);
+                        }
+                        atomic_json(file, &cfg)?;
+                    }
+                    "delete" => {
+                        let id = body["id"].as_str().unwrap_or("");
+                        profiles.retain(|p| p["id"] != id);
+                        cfg["profiles"] = json!(profiles);
+                        if cfg["activeProfileId"] == id {
+                            if let Some(first) = profiles.first() {
+                                cfg["activeProfileId"] = first["id"].clone();
+                                cfg["activeModel"] = first["defaultModel"].clone();
+                            } else {
+                                cfg["activeProfileId"] = json!("");
+                                cfg["activeModel"] = json!("");
+                            }
+                        }
+                        atomic_json(file, &cfg)?;
+                    }
+                    "select" => {
+                        cfg["activeProfileId"] = json!(body["profileId"].as_str().unwrap_or(""));
+                        cfg["activeModel"] = json!(body["model"].as_str().unwrap_or(""));
+                        atomic_json(file, &cfg)?;
+                    }
+                    "studio" => {
+                        cfg["studioEnabled"] = json!(body["enabled"] != false);
+                        atomic_json(file, &cfg)?;
+                    }
+                    _ => {}
+                }
+                Ok(json!({
+                    "ok": true,
+                    "profiles": cfg["profiles"],
+                    "activeProfileId": cfg["activeProfileId"].as_str().unwrap_or(""),
+                    "activeModel": cfg["activeModel"].as_str().unwrap_or(""),
+                    "studioEnabled": cfg["studioEnabled"] != false
+                }))
+            }
+            "/api/chat/models" => {
+                let mut kind = body["kind"].as_str().unwrap_or("openai").to_string();
+                let mut base_url = body["baseUrl"].as_str().unwrap_or("").to_string();
+                let mut api_key = body["apiKey"].as_str().unwrap_or("").to_string();
+                if let Some(pid) = body["profileId"].as_str().filter(|s| !s.is_empty()) {
+                    let cfg = read_json(self.root.join("chat_config.json"));
+                    if let Some(p) = cfg["profiles"].as_array().and_then(|a| a.iter().find(|x| x["id"] == pid)) {
+                        if base_url.is_empty() {
+                            kind = p["kind"].as_str().unwrap_or(&kind).to_string();
+                            base_url = p["baseUrl"].as_str().unwrap_or("").to_string();
+                        }
+                        if api_key.is_empty() {
+                            api_key = p["apiKey"].as_str().unwrap_or("").to_string();
+                        }
+                    }
+                }
+                let models = crate::chat::fetch_models(&kind, &base_url, &api_key).await?;
+                Ok(json!({"ok": true, "models": models}))
+            }
+            "/api/chat/turn" => {
+                let cfg = read_json(self.root.join("chat_config.json"));
+                let pid = body["profileId"].as_str().unwrap_or(cfg["activeProfileId"].as_str().unwrap_or(""));
+                let saved = cfg["profiles"].as_array().and_then(|a| a.iter().find(|x| x["id"] == pid));
+                let kind = body["kind"].as_str().or_else(|| saved.and_then(|p| p["kind"].as_str())).unwrap_or("openai");
+                let base_url = body["baseUrl"].as_str().or_else(|| saved.and_then(|p| p["baseUrl"].as_str())).unwrap_or("");
+                let api_key = body["apiKey"].as_str().or_else(|| saved.and_then(|p| p["apiKey"].as_str())).unwrap_or("");
+                let model = body["model"]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| saved.and_then(|p| p["defaultModel"].as_str()))
+                    .unwrap_or(cfg["activeModel"].as_str().unwrap_or(""));
+                let use_tools = body["useTools"].as_bool().unwrap_or(true);
+
+                let studio = self.studio.read().await.clone();
+                let studio_app = studio["app"].as_bool().unwrap_or(false);
+                let studio_place = studio["place"].as_bool().unwrap_or(false);
+                let mcp_tools = self.tools().await;
+                let skills = self.skills();
+                let settings = read_json(self.root.join("app_settings.json"));
+                let global_prompt = settings["globalPrompt"].as_str().unwrap_or("");
+                let sys = crate::chat::build_system_prompt(studio_app, studio_place, mcp_tools.len(), &skills, global_prompt, use_tools);
+                let tool_specs = if use_tools {
+                    crate::chat::build_tool_specs(&mcp_tools)
+                } else {
+                    vec![]
+                };
+                let messages = body["messages"].as_array().cloned().unwrap_or_default();
+                crate::chat::send_turn(kind, base_url, api_key, model, &sys, &messages, &tool_specs).await
+            }
+            "/api/chat/tool" => {
+                let name = body["name"].as_str().unwrap_or("").trim();
+                let args = if body["arguments"].is_object() { body["arguments"].clone() } else { json!({}) };
+                let res = match name {
+                    "list_commands" | "list_tools" => {
+                        let tools = self.tools().await;
+                        let list: Vec<_> = tools.iter().map(|t| json!({"name":t["name"],"description":t["description"]})).collect();
+                        json!({"ok": true, "text": json!(list).to_string()})
+                    }
+                    "list_skills" => json!({"ok": true, "text": json!(self.skill_summary()).to_string()}),
+                    "list_mcp_servers" => json!({"ok": true, "text": json!(self.health().await).to_string()}),
+                    "audit_luau" | "analyze_luau" | "list_luau_modules" | "get_luau_module" | "diagnose_bug" | "route_skills" | "get_style_guide" | "read_skill" | "memory_read" | "memory_write" | "memory_delete" => {
+                        self.kit(name, &args)
+                    }
+                    _ => self.call(name, args, 120000).await,
+                };
+                let ok = res["ok"] == true;
+                let raw = if ok {
+                    res["text"].as_str().unwrap_or("").to_string()
+                } else {
+                    res["error"].as_str().or_else(|| res["text"].as_str()).unwrap_or("Command failed").to_string()
+                };
+                let clipped: String = raw.chars().take(18000).collect();
+                Ok(json!({ "ok": ok, "text": clipped, "error": res["error"] }))
+            }
+            "/api/audiolab/config" => {
+                let mut settings = read_json(self.root.join("app_settings.json"));
+                if body["action"].as_str() == Some("save") {
+                    let next_key = body["apiKey"].as_str().unwrap_or("").trim().to_string();
+                    settings = Box::pin(self.request("settings", json!({ "elevenLabsApiKey": next_key }))).await?;
+                }
+                let resolved = crate::audiolab::resolve_api_key(&self.root, &settings, None);
+                Ok(json!({
+                    "ok": true,
+                    "hasKey": !resolved.is_empty(),
+                    "maskedKey": crate::audiolab::mask_key(&resolved),
+                    "history": crate::audiolab::read_library(&self.root),
+                    "outputDir": crate::audiolab::library_dir(&self.root).to_string_lossy()
+                }))
+            }
+            "/api/audiolab/voices" => {
+                let settings = read_json(self.root.join("app_settings.json"));
+                let key = crate::audiolab::resolve_api_key(&self.root, &settings, body["apiKey"].as_str());
+                crate::audiolab::fetch_voices_and_sub(&key).await
+            }
+            "/api/audiolab/generate" => {
+                let settings = read_json(self.root.join("app_settings.json"));
+                let key = crate::audiolab::resolve_api_key(&self.root, &settings, body["apiKey"].as_str());
+                let res = crate::audiolab::generate_audio(&self.root, &key, &body).await?;
+                let mode = body["mode"].as_str().unwrap_or("sfx");
+                *self.last_tool.lock().await = Some((format!("AudioLab {mode}"), std::time::Instant::now()));
+                self.discord_notify.notify_one();
+                Ok(res)
+            }
+            "/api/audiolab/read" => {
+                let id = body["id"].as_str().unwrap_or("");
+                let lib = crate::audiolab::read_library(&self.root);
+                let item = lib.into_iter().find(|x| x["id"] == id).ok_or("Audio item not found")?;
+                let fname = item["fileName"].as_str().ok_or("Missing filename")?;
+                if fname.contains(['/', '\\']) || fname.contains("..") {
+                    return Err("Invalid filename".into());
+                }
+                let path = crate::audiolab::library_dir(&self.root).join(fname);
+                let bytes = std::fs::read(&path).map_err(|_| "Audio file missing on disk".to_string())?;
+                Ok(json!({
+                    "ok": true,
+                    "item": item,
+                    "audioBase64": crate::audiolab::base64_encode(&bytes),
+                    "mimeType": "audio/mpeg"
+                }))
+            }
+            "/api/audiolab/delete" => {
+                let id = body["id"].as_str().unwrap_or("");
+                let mut lib = crate::audiolab::read_library(&self.root);
+                if let Some(pos) = lib.iter().position(|x| x["id"] == id) {
+                    let removed = lib.remove(pos);
+                    if let Some(fname) = removed["fileName"].as_str().filter(|s| !s.contains(['/', '\\']) && !s.contains("..")) {
+                        let _ = std::fs::remove_file(crate::audiolab::library_dir(&self.root).join(fname));
+                    }
+                    crate::audiolab::write_library(&self.root, &lib)?;
+                }
+                Ok(json!({ "ok": true, "history": lib }))
+            }
+            "/api/audiolab/open_folder" => {
+                let dir = crate::audiolab::library_dir(&self.root);
+                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                open_with_os(dir.as_os_str())?;
+                Ok(json!({ "ok": true }))
+            }
+            "/api/audiolab/import_studio" => {
+                let id = body["id"].as_str().unwrap_or("");
+                let lib = crate::audiolab::read_library(&self.root);
+                let item = lib.into_iter().find(|x| x["id"] == id).ok_or("Audio item not found")?;
+                let fname = item["fileName"].as_str().ok_or("Missing filename")?;
+                let title = item["title"].as_str().unwrap_or("ZeroScriptSound");
+                let looped = body["loop"].as_bool().unwrap_or(false);
+
+                let studios_res = self.call("list_roblox_studios", json!({}), 10000).await;
+                if studios_res["ok"] != true {
+                    return Err(studios_res["error"].as_str().unwrap_or("Roblox Studio MCP unavailable").to_string());
+                }
+                let studios_val = serde_json::from_str::<Value>(studios_res["text"].as_str().unwrap_or("{}")).unwrap_or_default();
+                let first_studio = studios_val["studios"].as_array().and_then(|a| a.first()).ok_or("Open a place in Roblox Studio first")?;
+                let studio_id = first_studio["id"].as_str().ok_or("No active Roblox Studio instance found")?;
+                let studio_name = first_studio["name"].as_str().unwrap_or("Roblox Studio").to_string();
+
+                let sounds_dir = crate::mcp::find_studio_sounds_dir()?;
+                let sound_id = crate::audiolab::stage_to_studio_sounds(&self.root, fname, &sounds_dir)?;
+                let code = crate::audiolab::build_import_luau(id, title, &sound_id, looped);
+
+                let exec_res = self.call(
+                    "execute_luau",
+                    json!({
+                        "studio_id": studio_id,
+                        "datamodel_type": "Edit",
+                        "code": code
+                    }),
+                    20000,
+                ).await;
+                if exec_res["ok"] != true {
+                    return Err(exec_res["error"].as_str().or(exec_res["text"].as_str()).unwrap_or("Failed executing import in Studio").to_string());
+                }
+                let parsed = serde_json::from_str::<Value>(exec_res["text"].as_str().unwrap_or("{}")).unwrap_or_default();
+                Ok(json!({
+                    "ok": true,
+                    "studioName": studio_name,
+                    "soundId": parsed["soundId"].as_str().unwrap_or(&sound_id),
+                    "fullName": parsed["fullName"].as_str().unwrap_or("SoundService.ZeroScriptAudio"),
+                    "isLoaded": parsed["isLoaded"].as_bool().unwrap_or(true),
+                    "timeLength": parsed["timeLength"].as_f64().unwrap_or(0.0)
+                }))
+            }
+            _ => Err(format!("Native endpoint not yet implemented: {path}")),
+        }
+    }
+    async fn desktop_api_status(self: &Arc<Self>) -> Result<Value, String> {
+        Box::pin(self.desktop_api(json!({"path":"/api/status","body":{}}))).await
+    }
+    pub async fn request(self: &Arc<Self>, action: &str, params: Value) -> Result<Value, String> {
+        match action {
+            "api" => self.desktop_api(params).await,
+            "status" => Ok(
+                json!({"ok":true,"online":self.online.load(Ordering::Relaxed),"clients":self.connections.load(Ordering::Relaxed),"servers":self.health().await,"tools":self.tools().await,"error":self.error.read().await.clone(),"root":self.root.to_string_lossy(),"settings":read_json(self.root.join("app_settings.json"))}),
+            ),
+            "skills" => Ok(json!(self.skills())),
+            "activity" => Ok(json!(&*self.activity.lock().await)),
+            "catalog" => Ok(catalog().clone()),
+            "settings" => {
+                let _lock = self.settings_lock.lock().await;
+                let file = self.root.join("app_settings.json");
+                let mut settings = read_json(file.clone());
+                if !settings.is_object() {
+                    settings = json!({})
+                }
+                let values = params.as_object().ok_or("Expected settings object")?;
+                for (k, v) in values {
+                    settings[k] = v.clone();
+                }
+                atomic_json(file, &settings)?;
+                self.discord_notify.notify_one();
+                Ok(settings)
+            }
+            "open_url" => {
+                let url = params["url"].as_str().ok_or("Missing URL")?;
+                if !url.starts_with("https://") || url.contains(['\r', '\n', '"']) {
+                    return Err("Only HTTPS URLs are supported".into());
+                }
+                open_with_os(std::ffi::OsStr::new(url))?;
+                Ok(json!({"ok":true}))
+            }
+            "add_server" | "remove_server" => {
+                let _guard = self.settings_lock.lock().await;
+                let id = params["server_id"]
+                    .as_str()
+                    .or(params["id"].as_str())
+                    .ok_or("Server id is required")?;
+                if id == "roblox" {
+                    return Err("The primary Roblox server cannot be modified or removed".into());
+                }
+                if id.is_empty()
+                    || id.len() > 64
+                    || !id
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                {
+                    return Err("Invalid server id".into());
+                }
+                let path = self.root.join("config.json");
+                let mut config = read_json(path.clone());
+                if !config.is_object() || !config["mcpServers"].is_object() {
+                    return Err("Invalid MCP configuration".into());
+                }
+                if action == "remove_server" {
+                    config["mcpServers"]
+                        .as_object_mut()
+                        .ok_or("Invalid MCP config")?
+                        .remove(id)
+                        .ok_or("Server not found")?;
+                    atomic_json(path, &config)?;
+                    if let Some(server) = self.servers.write().await.remove(id) {
+                        if let Some(worker) =
+                            server.worker.lock().expect("Worker lock poisoned").take()
+                        {
+                            worker.abort();
+                        }
+                        if let Some(mut client) = server.client.lock().await.take() {
+                            let _ = client.child.kill().await;
+                        }
+                    }
+                } else {
+                    if self.servers.read().await.contains_key(id) {
+                        return Err("Server id already exists".into());
+                    }
+                    let command = params["command"]
+                        .as_str()
+                        .filter(|c| !c.trim().is_empty())
+                        .ok_or("MCP command required")?;
+                    let args = params.get("args").cloned().unwrap_or(json!([]));
+                    if !args.is_array() {
+                        return Err("MCP args must be an array of strings".into());
+                    }
+                    let record = json!({"command":command,"args":args,"env":params.get("env").cloned().unwrap_or(json!({}))});
+                    config["mcpServers"][id] = record.clone();
+                    atomic_json(path, &config)?;
+                    let server = Arc::new(Server {
+                        worker: std::sync::Mutex::new(None),
+                        config: record,
+                        client: Mutex::new(None),
+                        tools: RwLock::new(vec![]),
+                        error: RwLock::new(None),
+                    });
+                    self.servers
+                        .write()
+                        .await
+                        .insert(id.to_string(), server.clone());
+                    self.spawn_server(server);
+                }
+                Ok(json!({"ok":true}))
+            }
+            "toggle_skill" => {
+                let _guard = self.settings_lock.lock().await;
+                let id = params["id"].as_str().ok_or("Skill id required")?;
+                if !id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                {
+                    return Err("Invalid skill id".into());
+                }
+                let path = self.root.join("skills").join(format!("{id}.md"));
+                let source = std::fs::read_to_string(&path)
+                    .map_err(|e| e.to_string())?
+                    .replace("\r\n", "\n");
+                let (front, body) = source
+                    .strip_prefix("---\n")
+                    .and_then(|s| s.split_once("\n---\n"))
+                    .ok_or("Skill frontmatter missing")?;
+                let enabled = params["enabled"]
+                    .as_bool()
+                    .ok_or("Enabled must be a boolean")?;
+                let mut lines: Vec<String> = front
+                    .lines()
+                    .filter(|line| !line.trim_start().starts_with("enabled:"))
+                    .map(str::to_string)
+                    .collect();
+                lines.push(format!("enabled: {enabled}"));
+                let temporary = path.with_extension("md.tmp");
+                std::fs::write(
+                    &temporary,
+                    format!("---\n{}\n---\n{body}", lines.join("\n")),
+                )
+                .map_err(|e| e.to_string())?;
+                std::fs::rename(temporary, path).map_err(|e| e.to_string())?;
+                Ok(json!(self.skills()))
+            }
+            "restart" => {
+                self.restart(params["server"].as_str()).await?;
+                Ok(json!({"ok":true}))
+            }
+            "call_tool" => Ok(self
+                .call(
+                    params["name"].as_str().unwrap_or(""),
+                    params["arguments"].clone(),
+                    120000,
+                )
+                .await),
+            "kit" => Ok(self.kit(params["action"].as_str().unwrap_or(""), &params["params"])),
+            _ => Err(format!("Unknown action: {action}")),
+        }
+    }
+}
+fn open_with_os(target: &std::ffi::OsStr) -> Result<(), String> {
+    let bin = if cfg!(windows) {
+        "explorer.exe"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let mut command = tokio::process::Command::new(bin);
+    command.arg(target);
+    #[cfg(windows)]
+    command.creation_flags(0x08000000);
+    command.spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
+fn read_json(path: PathBuf) -> Value {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(json!({}))
+}
+fn atomic_json(path: PathBuf, value: &Value) -> Result<(), String> {
+    let temp = path.with_extension("json.tmp");
+    std::fs::write(
+        &temp,
+        serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    std::fs::rename(temp, path).map_err(|e| e.to_string())
+}
+
+fn desktop_arguments(source: &str) -> Result<Vec<String>, String> {
+    if source.trim().starts_with('[') {
+        return serde_json::from_str(source).map_err(|e| e.to_string());
+    }
+    let mut output = vec![];
+    let mut token = String::new();
+    let mut quote = None;
+    let mut started = false;
+    for c in source.chars() {
+        if let Some(active) = quote {
+            if c == active {
+                quote = None
+            } else {
+                token.push(c)
+            }
+        } else if c == '"' || c == '\'' {
+            quote = Some(c);
+            started = true
+        } else if c.is_whitespace() {
+            if started {
+                output.push(std::mem::take(&mut token));
+                started = false
+            }
+        } else {
+            token.push(c);
+            started = true
+        }
+    }
+    if quote.is_some() {
+        return Err("Unclosed quote in MCP arguments".into());
+    }
+    if started {
+        output.push(token)
+    }
+    Ok(output)
+}

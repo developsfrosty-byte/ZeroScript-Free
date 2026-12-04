@@ -1,7 +1,8 @@
-# Anti-slop production rubric
+# Anti-Slop Production Rubric (ZeroScript)
 
-Do not simply veto a style choice. Identify visible defect, intended effect, cause and smallest meaningful fix. Automatic checks use `anti_slop.py`, `visual_review.py`, motion contacts, layout checks and source scanners; none certify aesthetics. 
-
-UI: panel hierarchy and geometry must reflect actual reference; if every panel is round and gradient-heavy, redesign primary/secondary surfaces, not color. Text clipped → identify constraints and reflow. Icon family mismatch → consistent stroke, perspective and size. Modeling: silhouette weak → adjust primary mass before details; floating piece → inspect local attachment and pivot; high part count → remove invisible details and simplify collision. Animation: robotic → set key poses, arcs, rhythm and timing; foot sliding → fix root/stride/contact; random rotation → determine actual joint axes. VFX: effect hides target → reduce opaque layer, shrink silhouette and separate telegraph from impact. World: repetitive/empty → landmark, route, deliberate density and readable affordance; not random props. Code: giant mixed script → separate state, rendering and adapters; no blanket exception suppression; verify same behavior and remote authority. 
-
-At review, record severity, observed evidence, exact responsible component, repair, identical-condition retest. Fix critical correctness first, then visual hierarchy, then detail. Use only the scope authorized by user. Reject unresolved critical gates rather than average them into a pretty score.
+1. **No Roblox Terrain By Default:** Never use `workspace.Terrain` (`FillBlock`, `FillBall`, `WriteVoxels`, Terrain water) unless the user EXPLICITLY asks for Roblox Terrain. Build all ground, plateaus, hills, water planes, and props cleanly out of anchored `Part` / `WedgePart` / `MeshPart` geometry.
+2. **No Roblox Materials By Default:** Never assign noisy built-in Roblox `Enum.Material` overrides (`Wood`, `Cobblestone`, `Slate`, `Granite`, `Brick`, `Concrete`, `Pebble`, `Grass`, `Foil`, etc.) unless the user EXPLICITLY asks to use Roblox Materials. Default cleanly to `Enum.Material.SmoothPlastic` with deliberate `Color3` value contrast, bevels, and lighting.
+3. **3D Silhouettes & Grounding:** No flat cube buildings or floating props; anchor static parts cleanly and align bottom pivots flush with floors.
+4. **UI & Typography:** No clipped text (`StudioProbe` `TextFits == true`), no sub-44px mobile touch targets, no overlapping controls.
+5. **Animations & VFX:** Never flat linear 2-frame robot snaps; pair anticipation/active/impact beats with pooled local VFX (`BoundedPool`).
+6. **Zero-Trust Code:** Every server Remote validates `player:IsA("Player")`, `typeof`/`Finite` bounds, and `TokenBucket` rate limits; verify every script with `analyze_luau`.
