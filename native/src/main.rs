@@ -133,12 +133,18 @@ fn project_root() -> PathBuf {
         return PathBuf::from(root);
     }
     let exe = std::env::current_exe().unwrap_or_default();
-    for base in [
+    let mut candidates = vec![
         exe.parent().map(PathBuf::from).unwrap_or_default(),
         PathBuf::from(env!("CARGO_MANIFEST_DIR")),
-    ] {
+    ];
+    if let Some(profile) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+        let home = PathBuf::from(profile);
+        candidates.push(home.join("ZeroScript-Free"));
+        candidates.push(home.join("Desktop").join("ZeroScript-Free"));
+    }
+    for base in candidates {
         for dir in base.ancestors() {
-            if dir.join("config.json").is_file() {
+            if dir.join("config.json").is_file() && dir.join("skills").is_dir() {
                 return dir.to_path_buf();
             }
             let res = dir.join("Resources");
@@ -222,11 +228,11 @@ fn main() {
             app.manage(workspace::WorkspaceState::new(root));
             tauri::async_runtime::spawn(service.clone().run());
 
-            // Create frameless main window and mount the primary UI child webview.
+            // Create frameless main window sized cleanly for 1080p/laptop DPI scaling.
             let win = WindowBuilder::new(app, "main")
                 .title("ZeroScript Studio")
-                .inner_size(1400.0, 880.0)
-                .min_inner_size(960.0, 640.0)
+                .inner_size(1180.0, 760.0)
+                .min_inner_size(860.0, 560.0)
                 .decorations(false)
                 .resizable(true)
                 .center()
@@ -237,7 +243,7 @@ fn main() {
             win.add_child(
                 ui_builder,
                 LogicalPosition::new(0.0, 0.0),
-                LogicalSize::new(1400.0, 880.0),
+                LogicalSize::new(1180.0, 760.0),
             )?;
 
             // Periodically push Studio/Bridge status to all open in-app AI provider webviews.

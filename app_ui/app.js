@@ -301,19 +301,22 @@
       state.status = data;
       const dot = $("#header-dot");
       const txt = $("#header-pill-txt");
-      const studioPlace = data.studio === true || data.studioPlace === true;
-      const online = data.online !== false && data.bridgeOnline !== false;
+      const studioObj = data.studio && typeof data.studio === "object" ? data.studio : {};
+      const studioPlace = data.studio === true || studioObj.place === true || data.studioPlace === true;
+      const placeName = data.placeName || studioObj.placeName || "";
+      const bridgeObj = data.bridge && typeof data.bridge === "object" ? data.bridge : {};
+      const online = bridgeObj.online !== false && data.online !== false && data.bridgeOnline !== false;
 
       dot.className = "status-dot " + (studioPlace ? "on" : online ? "warn" : "off");
       txt.textContent = studioPlace
-        ? `Studio Ready${data.placeName ? " · " + data.placeName : ""}`
+        ? `Studio Ready${placeName ? " · " + placeName : ""}`
         : online
           ? "Bridge Online · Open Studio"
           : "Bridge Offline";
 
       $("#kpi-studio").textContent = studioPlace ? "Connected" : "Waiting";
       $("#kpi-studio-sub").textContent = studioPlace
-        ? (data.placeName || "Active Place linked via MCP")
+        ? (placeName || "Active Place linked via MCP")
         : "Open Studio & Enable MCP Server";
 
       const toolsCount = Array.isArray(data.tools) ? data.tools.length : Number(data.toolsCount || data.tools || 0);
@@ -322,13 +325,21 @@
       $("#kpi-tools").textContent = String(toolsCount);
       $("#kpi-servers-sub").textContent = `${aliveServers}/${servers.length || 1} MCP servers online`;
 
-      const skillsCount = Number(data.enabledSkills ?? data.skillsCount ?? (Array.isArray(data.skills) ? data.skills.filter((s) => s.enabled !== false).length : 0));
+      const skillsArr = Array.isArray(data.skills) ? data.skills : [];
+      const skillsCount = Number(
+        data.enabledSkills ??
+          data.skillsCount ??
+          skillsArr.filter((s) => s && s.enabled !== false).length
+      );
       $("#kpi-skills").textContent = String(skillsCount);
       $("#nav-skills-badge").textContent = String(skillsCount);
 
       const act = Array.isArray(data.activity) ? data.activity : [];
-      $("#kpi-calls").textContent = String(data.activityCount ?? act.length);
-      $("#nav-activity-badge").textContent = String(data.activityCount ?? act.length);
+      const totalCalls = Number(
+        (data.activityStats && data.activityStats.total) ?? data.activityCount ?? act.length
+      );
+      $("#kpi-calls").textContent = String(totalCalls);
+      $("#nav-activity-badge").textContent = String(totalCalls);
 
       renderOverviewMiniActivity(act.slice(-5).reverse());
       syncScultaStatus(servers);
@@ -410,6 +421,10 @@
       return ((s.name || "") + " " + (s.id || "") + " " + (s.category || "") + " " + (s.tagline || "")).toLowerCase().includes(q);
     });
     const grid = $("#skills-grid");
+    if (!list.length) {
+      grid.innerHTML = `<div class="card" style="grid-column:1/-1;"><div class="muted">${state.skills.length ? "No skills match your search filter." : "No skills found in the current folder. Keep ZeroScript.exe inside your ZeroScript-Free folder next to the skills/ folder."}</div></div>`;
+      return;
+    }
     grid.innerHTML = list
       .map(
         (s) => `
@@ -918,10 +933,17 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
       $("#sidebar").classList.toggle("collapsed");
       setTimeout(syncWorkspaceBounds, 180);
     });
-    $("#btn-quit-app").addEventListener("click", () => {
-      if (IS_TAURI) tauriInvoke("window_control", { action: "quit" }).catch(() => {});
-      else api("/api/quit", {}).catch(() => {});
-    });
+    const shutdownApp = async () => {
+      toast("Shutting down ZeroScript…");
+      if (IS_TAURI) {
+        await tauriInvoke("window_control", { action: "quit" }).catch(() => {});
+      } else {
+        await api("/api/quit", {}).catch(() => {});
+        setTimeout(() => { try { window.close(); } catch {} }, 250);
+      }
+    };
+    $("#btn-quit-app").addEventListener("click", shutdownApp);
+    if ($("#btn-tb-shutdown")) $("#btn-tb-shutdown").addEventListener("click", shutdownApp);
 
     $("#header-pill").addEventListener("click", () => { refreshStatus(); toast("Refreshed Studio status"); });
     $("#btn-refresh-overview").addEventListener("click", () => { refreshStatus(); toast("Refreshed"); });
