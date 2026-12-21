@@ -83,6 +83,19 @@
     return PROVIDERS.find((p) => p.id === id);
   }
 
+  function providerLogoUrl(id) {
+    return (window.ZS_LOGOS && window.ZS_LOGOS[id]) || "";
+  }
+
+  function providerIconHtml(p, size = 36) {
+    const logo = providerLogoUrl(p.id);
+    const darkInvert = (p.id === "chatgpt" || p.id === "grok" || p.id === "mimo") && document.documentElement.dataset.theme === "light";
+    if (logo) {
+      return `<span class="prov-badge" style="width:${size}px;height:${size}px;background:${p.color}22;border-color:${p.color}55;"><img src="${logo}" alt="${esc(p.name)}" style="width:${Math.round(size * 0.62)}px;height:${Math.round(size * 0.62)}px;${darkInvert ? "filter:invert(1);" : ""}" /></span>`;
+    }
+    return `<span class="prov-badge" style="width:${size}px;height:${size}px;background:${p.color}">${esc(p.badge)}</span>`;
+  }
+
   // ── Window Controls & Drag ──────────────────────────────────────────
   function initWindowChrome() {
     if (!IS_TAURI) {
@@ -144,7 +157,10 @@
     $("#ws-launcher").classList.add("hidden");
     $("#ws-browser").classList.remove("hidden");
     $("#ws-active-name").textContent = prov.name;
-    $("#ws-active-color").style.background = prov.color;
+    const logo = providerLogoUrl(prov.id);
+    $("#ws-active-icon").innerHTML = logo
+      ? `<img src="${logo}" alt="${esc(prov.name)}" />`
+      : `<span class="tb-tab-dot" style="background:${prov.color}"></span>`;
     renderTitlebarTabs();
 
     requestAnimationFrame(async () => {
@@ -190,7 +206,9 @@
       if (!p) continue;
       const btn = document.createElement("div");
       btn.className = "tb-tab" + (state.view === "workspace" && state.activeTab === id ? " active" : "");
-      btn.innerHTML = `<span class="tb-tab-dot" style="background:${p.color}"></span><span>${esc(p.name)}</span><span class="tb-tab-x" data-close="${p.id}" title="Close tab">×</span>`;
+      const logo = providerLogoUrl(p.id);
+      const iconPart = logo ? `<img class="tb-tab-logo" src="${logo}" alt="" />` : `<span class="tb-tab-dot" style="background:${p.color}"></span>`;
+      btn.innerHTML = `${iconPart}<span>${esc(p.name)}</span><span class="tb-tab-x" data-close="${p.id}" title="Close tab">×</span>`;
       btn.addEventListener("click", (e) => {
         if (e.target.dataset.close) {
           e.stopPropagation();
@@ -226,10 +244,10 @@
         (p) => `
       <div class="prov-card" data-prov="${p.id}">
         <div class="prov-top">
-          <span class="prov-badge" style="background:${p.color}">${esc(p.badge)}</span>
+          ${providerIconHtml(p, 36)}
           <div class="prov-meta">
             <div class="prov-name">${esc(p.name)}</div>
-            <div class="prov-tag">${esc(p.tag)} · ${p.vision ? "Vision" : "Text"}</div>
+            <div class="prov-tag">${esc(p.tag)}${p.tag.toLowerCase() === "vision" ? "" : (p.vision ? " · Vision" : " · Text")}</div>
           </div>
         </div>
         <div class="prov-desc">${esc(p.desc)}</div>
@@ -267,7 +285,7 @@
     renderTitlebarTabs();
 
     if (view === "skills") loadSkills();
-    if (view === "toolkit") { loadModules(); loadMemory(); renderVfxCode(); }
+    if (view === "toolkit") { loadModules(); loadMemory(); renderVfxCode(); renderScultaCode(); syncScultaStatus(); }
     if (view === "audiolab") loadAudioLab();
     if (view === "activity") loadActivityAndLogs();
     if (view === "connections") loadConnections();
@@ -312,6 +330,7 @@
       $("#nav-activity-badge").textContent = String(data.activityCount ?? act.length);
 
       renderOverviewMiniActivity(act.slice(-5).reverse());
+      syncScultaStatus(servers);
     } catch (e) {
       $("#header-dot").className = "status-dot off";
       $("#header-pill-txt").textContent = "Bridge Offline";
@@ -326,7 +345,7 @@
       .map(
         (p) => `
       <button class="quick-ai-btn" data-launch="${p.id}" type="button">
-        <span class="prov-badge" style="background:${p.color};width:28px;height:28px;font-size:11px;">${esc(p.badge)}</span>
+        ${providerIconHtml(p, 30)}
         <div>
           <div style="font-weight:600;font-size:12.5px;">${esc(p.name)}</div>
           <div style="font-size:11px;color:var(--text-3);">${esc(p.tag)}</div>
@@ -446,6 +465,86 @@
     $("#sk-content").value = skill ? skill.content || "" : "# New Skill\n\n- Rules and patterns here.\n";
     $("#btn-delete-skill").classList.toggle("hidden", !skill || skill.builtin);
     openModal($("#skill-modal"));
+  }
+
+  // ── Sculta 3D Builds (Blender Replacement) ──────────────────────────
+  const SCULTA_RECIPES = {
+    crate: `# Low-Poly Sci-Fi Supply Crate (Roblox ~4x4x4 studs)
+box 4 4 4
+| bevel outer_rim 0.25
+| inset sides 0.35
+| extrude inner_faces -0.2
+| export exports/sculta/scifi_crate.glb`,
+    wall: `# Modular Castle Battlement Wall (12w x 10h x 2d studs)
+box 12 10 2
+| bevel top_rim 0.15
+| array_cut top 4 1.6 1.8
+| export exports/sculta/castle_wall.glb`,
+    sword: `# Stylized Fantasy Greatsword
+box 0.7 7.5 0.22
+| taper top 0.15
+| bevel edges 0.08
+| union (box 2.6 0.45 0.55 @ 0 -3.8 0 | bevel outer_rim 0.1)
+| union (cylinder 0.18 1.8 @ 0 -4.9 0)
+| export exports/sculta/greatsword.glb`,
+    pillar: `# Architectural Temple Pillar (base + fluted shaft + capital)
+cylinder 1.4 14 12
+| union (box 3.6 1.2 3.6 @ 0 -7 0 | bevel top_rim 0.2)
+| union (box 3.6 1.2 3.6 @ 0 7 0 | bevel bottom_rim 0.2)
+| export exports/sculta/temple_pillar.glb`,
+    turret: `# Heavy Mech Defense Turret
+cylinder 2.4 1.4 12
+| union (box 2.8 1.8 3.2 @ 0 1.4 0 | bevel outer_rim 0.25)
+| union (cylinder 0.28 4.2 @ -0.6 1.5 2.4 rot 90 0 0)
+| union (cylinder 0.28 4.2 @ 0.6 1.5 2.4 rot 90 0 0)
+| export exports/sculta/mech_turret.glb`,
+  };
+
+  function renderScultaCode() {
+    const sel = $("#sculta-preset");
+    if (!sel) return;
+    $("#sculta-code").textContent = SCULTA_RECIPES[sel.value] || SCULTA_RECIPES.crate;
+  }
+
+  function syncScultaStatus(serversList) {
+    const servers = serversList || (state.status && state.status.servers) || [];
+    const sc = servers.find((s) => s.id === "sculta");
+    const badge = $("#sculta-status-badge");
+    const btnConn = $("#btn-sculta-connect");
+    const btnRm = $("#btn-sculta-remove");
+    if (!badge) return;
+    if (sc && sc.alive) {
+      badge.textContent = `ONLINE (${sc.tools || 0} tools)`;
+      badge.style.color = "var(--green)";
+      btnConn.textContent = "Connected ✓";
+      btnRm.classList.remove("hidden");
+    } else if (sc) {
+      badge.textContent = "Starting / Offline";
+      badge.style.color = "var(--amber)";
+      btnConn.textContent = "Reconnect Sculta";
+      btnRm.classList.remove("hidden");
+    } else {
+      badge.textContent = "Not Installed";
+      badge.style.color = "var(--text-3)";
+      btnConn.textContent = "Connect Sculta 3D MCP";
+      btnRm.classList.add("hidden");
+    }
+  }
+
+  async function connectScultaMcp() {
+    toast("Connecting Sculta 3D MCP (npx sculta-3d)…");
+    const r = await api("/api/servers/add", {
+      id: "sculta",
+      command: "npx",
+      args: ["-y", "-p", "sculta-3d", "sculta-mcp"],
+    });
+    if (r.ok || (r.error && String(r.error).includes("exists"))) {
+      toast("Sculta 3D MCP connected! All 17 AIs can now build 3D meshes.");
+    } else {
+      toast(r.error || "Could not add Sculta MCP (ensure Node.js 18+ is installed)");
+    }
+    refreshStatus();
+    loadConnections();
   }
 
   // ── Toolkit & VFX ───────────────────────────────────────────────────
@@ -706,7 +805,11 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
 
   // ── Settings ────────────────────────────────────────────────────────
   function applyTheme(theme, accent) {
-    if (theme) document.documentElement.dataset.theme = theme;
+    if (theme) {
+      document.documentElement.dataset.theme = theme;
+      renderProviderGrid();
+      renderOverviewQuickAI();
+    }
     if (accent) document.documentElement.dataset.accent = accent;
     $$("[data-theme-val]").forEach((b) => b.classList.toggle("active", b.dataset.themeVal === document.documentElement.dataset.theme));
     $$("[data-accent-val]").forEach((b) => b.classList.toggle("active", b.dataset.accentVal === document.documentElement.dataset.accent));
@@ -837,6 +940,28 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
       await closeModal($("#skill-modal"));
       toast("Skill deleted");
       loadSkills();
+    });
+
+    // Sculta 3D MCP
+    $("#sculta-preset").addEventListener("change", renderScultaCode);
+    $("#btn-sculta-connect").addEventListener("click", connectScultaMcp);
+    $("#btn-conn-add-sculta").addEventListener("click", connectScultaMcp);
+    $("#btn-sculta-remove").addEventListener("click", async () => {
+      await api("/api/servers/remove", { id: "sculta" });
+      toast("Removed Sculta 3D MCP");
+      refreshStatus();
+      loadConnections();
+    });
+    $("#btn-sculta-copy-pipe").addEventListener("click", () => {
+      navigator.clipboard.writeText($("#sculta-code").textContent || "");
+      toast("Copied Sculta-Pipe recipe");
+    });
+    $("#btn-sculta-copy-prompt").addEventListener("click", () => {
+      const name = $("#sculta-preset").selectedOptions[0].textContent;
+      const pipe = $("#sculta-code").textContent || "";
+      const prompt = `Use the connected Sculta 3D MCP server to generate a clean, watertight Roblox-ready 3D mesh for "${name}" starting from this Sculta-Pipe recipe, export it as .glb, and give me the Roblox Studio MeshPart setup:\n\n\`\`\`\n${pipe}\n\`\`\``;
+      navigator.clipboard.writeText(prompt);
+      toast("Copied AI build prompt — paste into any AI tab!");
     });
 
     // Toolkit tabs

@@ -38,6 +38,46 @@
   --border-strong: rgba(148, 163, 184, 0.24);
 }
 
+[data-theme="doomsday"] {
+  --bg: #070b08;
+  --chrome: rgba(8, 13, 10, 0.86);
+  --surface: rgba(12, 18, 14, 0.78);
+  --surface-2: rgba(18, 27, 21, 0.82);
+  --surface-hover: rgba(26, 40, 31, 0.88);
+  --border: rgba(74, 222, 128, 0.16);
+  --border-strong: rgba(74, 222, 128, 0.34);
+  --text: #ecfdf5;
+  --text-2: #a7c4b5;
+  --text-3: #6c8f7d;
+  --accent: #22c55e;
+  --accent-soft: rgba(34, 197, 94, 0.18);
+  --accent-border: rgba(34, 197, 94, 0.5);
+}
+
+[data-theme="doomsday"] body,
+[data-theme="doomsday"] .app-frame {
+  background:
+    linear-gradient(180deg, rgba(6, 10, 8, 0.72), rgba(5, 9, 7, 0.88)),
+    url("doomsday-background.webp") center / cover no-repeat fixed;
+}
+
+[data-theme="doomsday"] .stage {
+  background: transparent;
+}
+
+[data-theme="doomsday"] .titlebar,
+[data-theme="doomsday"] .rail,
+[data-theme="doomsday"] .card,
+[data-theme="doomsday"] .kpi-card,
+[data-theme="doomsday"] .prov-card,
+[data-theme="doomsday"] .skill-card,
+[data-theme="doomsday"] .ws-hero,
+[data-theme="doomsday"] .palette-box,
+[data-theme="doomsday"] .modal-card {
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
 [data-theme="light"] {
   --bg: #f6f7fb;
   --chrome: #ffffff;
@@ -318,10 +358,20 @@ html, body {
 }
 .prov-top { display: flex; align-items: center; gap: 10px; }
 .prov-badge {
-  width: 34px; height: 34px; border-radius: 8px; flex-shrink: 0;
+  width: 36px; height: 36px; border-radius: 9px; flex-shrink: 0;
   display: grid; place-items: center; font-weight: 800; font-size: 12px;
   color: #fff; letter-spacing: 0.02em;
+  background: var(--surface-2); border: 1px solid var(--border-strong);
+  overflow: hidden;
 }
+.prov-badge img { width: 22px; height: 22px; object-fit: contain; display: block; }
+.tb-tab-logo { width: 14px; height: 14px; object-fit: contain; display: block; flex-shrink: 0; }
+.ws-active-icon {
+  width: 22px; height: 22px; border-radius: 6px;
+  display: inline-grid; place-items: center;
+  background: var(--surface-2); border: 1px solid var(--border);
+}
+.ws-active-icon img { width: 15px; height: 15px; object-fit: contain; display: block; }
 .prov-meta { flex: 1; min-width: 0; }
 .prov-name { font-weight: 600; font-size: 13.5px; }
 .prov-tag { font-size: 11px; color: var(--text-3); }

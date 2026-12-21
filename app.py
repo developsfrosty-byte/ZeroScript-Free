@@ -503,6 +503,7 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/styles.css":
             return self._serve_file(os.path.join(UI_DIR, "styles.css"))
         ui_assets = {"/workspace.js": "workspace.js", "/workspace.css": "workspace.css",
+                     "/logos.js": "logos.js",
                      "/brand.png": "brand.png", "/ui-font.woff2": "ui-font.woff2",
                      "/doomsday-background.webp": "doomsday-background.webp",
                      "/tour.js": "tour.js", "/tour.css": "tour.css",
