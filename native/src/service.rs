@@ -1458,8 +1458,8 @@ impl Service {
     }
 
     pub async fn handle_provider_message(self: &Arc<Self>, msg: Value) -> Value {
-        let kind = msg["type"].as_str().unwrap_or("");
-        match kind {
+        let kind = msg["type"].as_str().unwrap_or("").to_string();
+        match kind.as_str() {
             "status" => self.provider_status_event().await,
             "list_tools" => {
                 let tools = self.tools().await;
@@ -1477,7 +1477,7 @@ impl Service {
                 let alive = health.iter().any(|s| s["alive"] == true);
                 json!({ "ok": result.is_ok(), "alive": alive, "error": result.err() })
             }
-            "add_server" | "remove_server" => match self.request(kind, msg).await {
+            "add_server" | "remove_server" => match self.request(&kind, msg).await {
                 Ok(_) => json!({ "ok": true, "restarting": false }),
                 Err(error) => json!({ "ok": false, "error": error }),
             },
