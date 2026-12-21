@@ -3,6 +3,9 @@
 import json
 import os
 import re
+import threading
+import tempfile
+from functools import wraps
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILLS_DIR = os.path.join(HERE, "skills")
@@ -42,7 +45,7 @@ VALID_CATEGORIES = (
     "Custom",
 )
 VALID_MODES = ("auto", "always")
-VALID_ACCENTS = ("indigo", "cyan", "emerald", "amber", "crimson", "prism")
+VALID_ACCENTS = ("doomsday", "indigo", "cyan", "emerald", "amber", "crimson", "prism")
 VALID_GLASS_STYLES = ("liquid", "frosted", "crystal")
 VALID_BACKDROPS = ("sunset", "aurora", "ocean", "midnight")
 
@@ -352,10 +355,18 @@ def _serialize_skill(skill):
 
 
 def _atomic_write(path, text):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-        f.write(text)
-    os.replace(tmp, path)
+    # A second editor must not truncate another writer's staging file.
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def list_skills(include_content=True):
@@ -543,11 +554,12 @@ def default_settings():
         "minimizeToTray": True,
         "autoOpenWindow": True,
         "appPort": int(os.environ.get("ZS_APP_PORT", "17614")),
-        "accentTheme": "indigo",
+        "accentTheme": "doomsday",
         "liquidGlass": True,
         "liquidBackdrop": "sunset",
         "glassStyle": "liquid",
         "ambientMotion": True,
+        "soundEnabled": True,
         "favoriteProviders": ["claude", "deepseek", "gemini"],
         "globalPrompt": "",
         "customPrompts": [],
@@ -566,15 +578,32 @@ def _clean_prompts(raw):
         text = str(item.get("text") or "").replace("\r\n", "\n").strip()[:4000]
         if not title or not text:
             continue
-        pid = _slugify(item.get("id") or title)
+        base = pid = _slugify(item.get("id") or title)
+        n = 1
         while pid in seen:
-            pid = f"{pid[:58]}-x"
+            suffix = "-x" if n == 1 else f"-x{n}"
+            pid = base[:64 - len(suffix)].rstrip("-") + suffix
+            n += 1
         seen.add(pid)
         cat = str(item.get("category") or "Custom").strip()[:32] or "Custom"
         out.append({"id": pid, "title": title, "category": cat, "text": text})
     return out
 
 
+# Both the dashboard and the bridge save partial updates. Serialize the
+# entire read/modify/write, including nested prompt edits, not only the rename.
+_settings_lock = threading.RLock()
+
+
+def _settings_transaction(fn):
+    @wraps(fn)
+    def locked(*args, **kwargs):
+        with _settings_lock:
+            return fn(*args, **kwargs)
+    return locked
+
+
+@_settings_transaction
 def load_settings():
     cfg = default_settings()
     if os.path.isfile(SETTINGS_PATH):
@@ -600,6 +629,8 @@ def load_settings():
                     cfg["glassStyle"] = saved["glassStyle"].strip().lower()
                 if isinstance(saved.get("ambientMotion"), bool):
                     cfg["ambientMotion"] = saved["ambientMotion"]
+                if isinstance(saved.get("soundEnabled"), bool):
+                    cfg["soundEnabled"] = saved["soundEnabled"]
                 if isinstance(saved.get("favoriteProviders"), list):
                     cfg["favoriteProviders"] = [
                         _slugify(x) for x in saved["favoriteProviders"][:12] if isinstance(x, str) and x.strip()
@@ -613,6 +644,7 @@ def load_settings():
     return cfg
 
 
+@_settings_transaction
 def save_settings(patch):
     cfg = load_settings()
     if isinstance(patch, dict):
@@ -647,6 +679,8 @@ def save_settings(patch):
                 cfg["glassStyle"] = gs
         if "ambientMotion" in patch:
             cfg["ambientMotion"] = _parse_bool(patch["ambientMotion"], default=cfg["ambientMotion"])
+        if "soundEnabled" in patch:
+            cfg["soundEnabled"] = _parse_bool(patch["soundEnabled"], default=cfg["soundEnabled"])
         if "favoriteProviders" in patch and isinstance(patch["favoriteProviders"], list):
             cfg["favoriteProviders"] = [
                 _slugify(x) for x in patch["favoriteProviders"][:12] if isinstance(x, str) and x.strip()
@@ -659,6 +693,7 @@ def save_settings(patch):
     return cfg
 
 
+@_settings_transaction
 def save_custom_prompt(data):
     if not isinstance(data, dict):
         return False, "invalid prompt payload"
@@ -677,12 +712,17 @@ def save_custom_prompt(data):
     if idx is not None:
         prompts[idx] = entry
     else:
+        if len(prompts) >= 64:
+            return False, "Prompt library is full (64). Delete a prompt before adding another."
         prompts.insert(0, entry)
     saved = save_settings({"customPrompts": prompts})
     return True, saved["customPrompts"]
 
 
+@_settings_transaction
 def delete_custom_prompt(prompt_id):
+    if not str(prompt_id or "").strip():
+        return False, "prompt id is required"
     pid = _slugify(prompt_id)
     cfg = load_settings()
     prompts = [p for p in (cfg.get("customPrompts") or []) if p["id"] != pid]

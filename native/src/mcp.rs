@@ -63,7 +63,7 @@ impl Client {
             sequence: 0,
             tools: vec![],
         };
-        client.rpc("initialize",json!({"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ZeroScript","version":"1.9.2"}})).await?;
+        client.rpc("initialize",json!({"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ZeroScript","version":"1.9.5"}})).await?;
         client
             .write(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
             .await?;

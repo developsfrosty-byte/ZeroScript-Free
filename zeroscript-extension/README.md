@@ -1,8 +1,10 @@
-# ZeroScript Free - AI Roblox Studio Agent (ChatGPT, DeepSeek, Gemini, Kimi, GLM, Qwen, Arena, Meta AI)
+# ZeroScript Free - AI Roblox Studio Agent (17 AI providers)
 
-Control Roblox Studio with AI, for free. ZeroScript turns a normal AI chat (ChatGPT, DeepSeek, Google Gemini, Kimi, GLM, Qwen, Arena, or Meta AI) into an agent that builds and scripts your Roblox game for you: just describe what you want, and it reads/edits scripts, runs Luau, inspects the game tree, and generates assets directly in Roblox Studio. No API key, no terminal, no coding required.
+Control Roblox Studio with AI, for free. ZeroScript supports Claude, ChatGPT, DeepSeek, Google Gemini, Google AI Studio, Grok, Mistral Le Chat, Kimi, GLM, Qwen, Arena, Meta AI, Tencent Hunyuan, Duck.ai, DeepAI Chat, Freebuff, and Xiaomi MiMo. It reads and edits scripts, runs Luau, inspects the game tree, and generates assets directly in Roblox Studio.
 
-It's a Chrome/Edge browser extension plus a small local bridge that connects the chat to Roblox Studio through the official MCP server. **DeepSeek is the recommended provider.** ChatGPT, Gemini, Kimi, GLM, Qwen, Arena and Meta AI also work. On ChatGPT, screenshots and image input are disabled on purpose (its free tier caps files/images on a separate quota from messages, so vision would only work part of the day); ChatGPT also summarises its own context in long sessions, so ZeroScript re-states its operating instructions periodically (shown as a "Reminder" chip) to stop it forgetting it can run commands. Gemini and Kimi can be less stable: Gemini tends to stop using the Roblox tools in long sessions, and Kimi sometimes reaches for its own native tools instead of the Roblox commands. On Arena, keep the mode dropdown on **Direct** (ZeroScript only supports Direct mode).
+It's a Chrome/Edge browser extension plus a small local bridge that connects the chat to Roblox Studio through the official MCP server. On ChatGPT, screenshots and image input are disabled on purpose because its free tier limits files separately from messages. On Arena, keep the mode dropdown on **Direct** (ZeroScript only supports Direct mode).
+
+**DeepAI Chat**: Reload the unpacked extension and open [DeepSeek V4.1 Flash](https://deepai.org/chat/deepseek-v4.1-flash) in a fresh tab. Check the model name, leave the composer empty, then click **Start Roblox agent**. Text only. DeepAI may require sign-in or apply limits; no fallback model is selected automatically. Start a new chat after a blocked startup. Keep this tab visible while working. The extension will send the startup prompt and tool results to DeepAI when the agent is active.
 
 ## Setup
 
@@ -17,8 +19,8 @@ It's a Chrome/Edge browser extension plus a small local bridge that connects the
 1. **Download the Bridge** from the [GitHub releases page](https://github.com/sebattfg/ZeroScript-Free)
 2. **Open Roblox Studio** and load a Place
 3. **Enable the MCP server in Roblox Studio** (first time only): click **Assistant AI** in the top bar, then **...** > **Manage MCP Servers** > **Enable Studio as MCP Server**
-4. **Run the Bridge** - double-click `start.bat` (Windows) or `MacOS_Start.command` (macOS); a small window opens, the Bridge is running. On macOS, the first launch shows a Gatekeeper warning (normal for any downloaded script): click **Done**, then **System Settings > Privacy & Security**, scroll down, and click **Open Anyway**.
-5. **Go to https://chat.deepseek.com** (recommended), https://chatgpt.com, https://gemini.google.com, https://www.kimi.com, https://chat.z.ai, https://chat.qwen.ai, https://arena.ai, or https://www.meta.ai, open a new chat (only works on these exact addresses; on Arena use Direct mode)
+4. **Run the Bridge** - open `ZeroScript.exe` (Windows) or `MacOS_Start.command` (macOS). The Windows desktop app starts the bridge in the background without a terminal. On macOS, the first launch shows a Gatekeeper warning (normal for any downloaded script): click **Done**, then **System Settings > Privacy & Security**, scroll down, and click **Open Anyway**.
+5. Open a supported provider: https://claude.ai, https://chatgpt.com, https://chat.deepseek.com, https://gemini.google.com, https://aistudio.google.com, https://grok.com, https://chat.mistral.ai, https://kimi.ai, https://chat.z.ai, https://chat.qwen.ai, https://arena.ai, https://meta.ai, https://aistudio.tencent.ai, https://yuanbao.tencent.com, https://duck.ai, https://deepai.org/chat/deepseek-v4.1-flash, https://freebuff.com, or https://aistudio.xiaomimimo.com. On Arena use Direct mode.
 6. Click **Start session** in the ZeroScript panel
 7. Type what you want to build
 

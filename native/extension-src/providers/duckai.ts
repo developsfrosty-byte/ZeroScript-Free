@@ -88,6 +88,8 @@ const ZSProvider = (() => {
       'button[type="submit"][aria-label="Ask"]',
       'button[type="submit"][aria-label*="Send" i]',
       'form button[aria-label="Send"]',
+      'form[data-chat-footer="true"] button[type="submit"]',
+      'button[type="submit"]',
     ];
     for (const sel of sels) {
       for (const b of scope.querySelectorAll(sel)) {

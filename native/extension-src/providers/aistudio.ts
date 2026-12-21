@@ -866,7 +866,7 @@ const ZSProvider = (() => {
     reliableCounts: true,
     init({ diag: d } = {}) {
       if (d) diag = d;
-      try { document.documentElement.setAttribute("data-zs-aistudio-ver", "2026-11-25_v1.9.2"); } catch {}
+      try { document.documentElement.setAttribute("data-zs-aistudio-ver", "2026-11-25_v1.9.5"); } catch {}
     },
     allItems, isUserItem, isAssistantItem, itemText, classifyText,
     assistantCount, userCount, lastAssistant, lastAssistantId, readAssistant,

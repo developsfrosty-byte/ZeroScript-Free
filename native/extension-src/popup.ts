@@ -14,11 +14,13 @@ const SUPPORTED_HOSTS = [
   "www.meta.ai", "meta.ai",
   "aistudio.tencent.ai", "yuanbao.tencent.com",
   "duck.ai",
+  "deepai.org",
   "freebuff.com",
   "aistudio.xiaomimimo.com",
 ];
 const DEFAULT_AI_URL = "https://chat.deepseek.com/";
 
+function isChatTab(str){try{const u=new URL(str);return u.protocol==="https:"&&SUPPORTED_HOSTS.includes(u.hostname)&&(u.hostname!=="deepai.org"||/^\/chat\/deepseek-v4\.1-flash\/?$/.test(u.pathname));}catch{return false;}}
 document.getElementById("ver").textContent = `v${chrome.runtime.getManifest().version}`;
 
 function render(s) {
@@ -65,8 +67,8 @@ document.getElementById("settings").addEventListener("click", () => {
   // panel on an already-open supported AI tab first, so opening it doesn't
   // require a conversation to already be started there.
   chrome.tabs.query({}, (tabs) => {
-    const active = tabs.find((t) => t.active && t.url && SUPPORTED_HOSTS.some((h) => t.url.includes(h)));
-    const anySupported = active || tabs.find((t) => t.url && SUPPORTED_HOSTS.some((h) => t.url.includes(h)));
+    const active = tabs.find((t) => t.active && t.url && isChatTab(t.url));
+    const anySupported = active || tabs.find((t) => t.url && isChatTab(t.url));
     if (anySupported) {
       chrome.tabs.sendMessage(anySupported.id, { type: "zs-open-menu" });
       chrome.tabs.update(anySupported.id, { active: true });

@@ -747,7 +747,7 @@ impl Service {
                 let memory = crate::store::memory(&self.root, "memory_read", &json!({"limit":50}))
                     .unwrap_or(json!([]));
                 Ok(
-                    json!({"ok":true,"bridge":{"online":status["online"],"host":"127.0.0.1","port":self.port.load(Ordering::Relaxed),"clients":status["clients"],"version":"1.9.2","extensionVersion":"1.9.2","uptime":self.started.elapsed().as_secs()},"studio":self.studio.read().await.clone(),"discord":{"enabled":discord_enabled,"configured":!discord_id.is_empty() && discord_id.chars().all(|c| c.is_ascii_digit()),"connected":self.discord.is_connected()},"servers":status["servers"],"tools":status["tools"],"skills":self.skill_summary(),"presets":catalog["presets"],"starterPrompts":catalog["starterPrompts"],"providers":catalog["providers"],"settings":settings,"activityStats":{"total":total,"ok":ok,"errors":total-ok,"avgMs":0},"toolkit":{"gates":60,"modules":19,"genres":12,"recovery":12,"memoryCount":memory.as_array().map(Vec::len).unwrap_or(0)},"paths":{"root":self.root,"extension":self.root.join("zeroscript-extension"),"skills":self.root.join("skills"),"modules":self.root.join("luau_modules"),"logs":self.root.join("logs")},"trayAvailable":true}),
+                    json!({"ok":true,"bridge":{"online":status["online"],"host":"127.0.0.1","port":self.port.load(Ordering::Relaxed),"clients":status["clients"],"version":"1.9.5","extensionVersion":"1.9.5","uptime":self.started.elapsed().as_secs()},"studio":self.studio.read().await.clone(),"discord":{"enabled":discord_enabled,"configured":!discord_id.is_empty() && discord_id.chars().all(|c| c.is_ascii_digit()),"connected":self.discord.is_connected()},"servers":status["servers"],"tools":status["tools"],"skills":self.skill_summary(),"presets":catalog["presets"],"starterPrompts":catalog["starterPrompts"],"providers":catalog["providers"],"settings":settings,"activityStats":{"total":total,"ok":ok,"errors":total-ok,"avgMs":0},"toolkit":{"gates":60,"modules":19,"genres":12,"recovery":12,"memoryCount":memory.as_array().map(Vec::len).unwrap_or(0)},"paths":{"root":self.root,"extension":self.root.join("zeroscript-extension"),"skills":self.root.join("skills"),"modules":self.root.join("luau_modules"),"logs":self.root.join("logs")},"trayAvailable":true}),
                 )
             }
             "/api/skills" => Ok(json!({"ok":true,"skills":self.skills()})),
@@ -1432,6 +1432,77 @@ impl Service {
                 .await),
             "kit" => Ok(self.kit(params["action"].as_str().unwrap_or(""), &params["params"])),
             _ => Err(format!("Unknown action: {action}")),
+        }
+    }
+
+    pub async fn provider_status_event(self: &Arc<Self>) -> Value {
+        let status = self.bridge_status("connected", json!(null)).await;
+        let tools_count = status["tools"].as_array().map(Vec::len).unwrap_or(0);
+        let place_name = self.studio.read().await["placeName"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        json!({
+            "type": "zs-status",
+            "connected": true,
+            "mcpAlive": status["mcp_alive"],
+            "studio": status["studio"],
+            "studioApp": status["studio_app"],
+            "studioProc": status["studio_proc"],
+            "placeName": place_name,
+            "tools": tools_count,
+            "servers": status["servers"],
+            "skills": status["skills"],
+            "globalPrompt": status["globalPrompt"],
+        })
+    }
+
+    pub async fn handle_provider_message(self: &Arc<Self>, msg: Value) -> Value {
+        let kind = msg["type"].as_str().unwrap_or("");
+        match kind {
+            "status" => self.provider_status_event().await,
+            "list_tools" => {
+                let tools = self.tools().await;
+                json!({ "ok": true, "tools": tools })
+            }
+            "call_tool" => {
+                let name = msg["name"].as_str().unwrap_or("");
+                let args = msg.get("arguments").cloned().unwrap_or_else(|| json!({}));
+                let timeout_ms = msg["timeout"].as_u64().unwrap_or(120000);
+                self.call(name, args, timeout_ms).await
+            }
+            "restart_mcp" => {
+                let result = self.restart(msg["server"].as_str()).await;
+                let health = self.health().await;
+                let alive = health.iter().any(|s| s["alive"] == true);
+                json!({ "ok": result.is_ok(), "alive": alive, "error": result.err() })
+            }
+            "add_server" | "remove_server" => match self.request(kind, msg).await {
+                Ok(_) => json!({ "ok": true, "restarting": false }),
+                Err(error) => json!({ "ok": false, "error": error }),
+            },
+            "read_skill" => {
+                let key = msg["skill_id"]
+                    .as_str()
+                    .or(msg["name"].as_str())
+                    .unwrap_or("");
+                let skill = self
+                    .skills()
+                    .into_iter()
+                    .find(|s| s["id"] == key || s["name"] == key);
+                json!({
+                    "ok": skill.is_some(),
+                    "skill": skill,
+                    "error": if skill.is_none() { Some("Skill not found") } else { None }
+                })
+            }
+            "zs_kit" => {
+                let action = msg["action"].as_str().unwrap_or("");
+                let params = msg.get("params").cloned().unwrap_or_else(|| json!({}));
+                self.kit(action, &params)
+            }
+            "reconnect" => json!({ "ok": true }),
+            _ => json!({ "ok": false, "error": format!("Unknown provider message: {kind}") }),
         }
     }
 }

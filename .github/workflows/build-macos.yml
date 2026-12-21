@@ -21,8 +21,7 @@ jobs:
       - name: Build Universal macOS App & DMG
         working-directory: native
         run: |
-          npm --prefix ../zeroscript-extension/ui install --no-save esbuild react react-dom motion @tauri-apps/api
-          ZS_NODE_MODULES="$(pwd)/../zeroscript-extension/ui/node_modules" node build-original-ui.mjs
+          node build-original-ui.mjs
           cargo tauri build --target universal-apple-darwin --config tauri.macos.conf.json
       - uses: actions/upload-artifact@v4
         with:

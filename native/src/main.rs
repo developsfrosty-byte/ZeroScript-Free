@@ -6,9 +6,14 @@ mod discord;
 mod mcp;
 mod service;
 mod store;
+mod workspace;
+
 use serde_json::Value;
 use std::{path::PathBuf, sync::Arc};
-use tauri::Manager;
+use tauri::{
+    webview::WebviewBuilder, window::WindowBuilder, LogicalPosition, LogicalSize, Manager,
+    WebviewUrl,
+};
 
 #[tauri::command]
 async fn request(
@@ -33,6 +38,14 @@ async fn request(
         .await
 }
 
+#[tauri::command]
+async fn provider_bridge(
+    payload: Value,
+    state: tauri::State<'_, Arc<service::Service>>,
+) -> Result<Value, String> {
+    Ok(state.handle_provider_message(payload).await)
+}
+
 fn should_minimize_to_tray() -> bool {
     let raw = std::fs::read_to_string(project_root().join("app_settings.json")).unwrap_or_default();
     serde_json::from_str::<Value>(&raw)
@@ -47,7 +60,7 @@ async fn window_control(
     action: String,
     state: tauri::State<'_, Arc<service::Service>>,
 ) -> Result<Value, String> {
-    let Some(w) = app.get_webview_window("main") else {
+    let Some(w) = app.get_window("main") else {
         return Err("Main window unavailable".into());
     };
     match action.as_str() {
@@ -71,7 +84,8 @@ async fn window_control(
             if should_minimize_to_tray() {
                 w.hide().map_err(|e| e.to_string())?;
             } else {
-                let _ = tokio::time::timeout(std::time::Duration::from_secs(2), state.shutdown()).await;
+                let _ =
+                    tokio::time::timeout(std::time::Duration::from_secs(2), state.shutdown()).await;
                 app.exit(0);
             }
         }
@@ -86,6 +100,7 @@ async fn window_control(
         "maximized": w.is_maximized().unwrap_or(false)
     }))
 }
+
 fn project_root() -> PathBuf {
     if let Some(root) = std::env::var_os("ZS_ROOT") {
         return PathBuf::from(root);
@@ -101,6 +116,9 @@ fn project_root() -> PathBuf {
             }
             let res = dir.join("Resources");
             if res.join("config.json").is_file() {
+                if let Some(root) = install_bundle_data(&res) {
+                    return root;
+                }
                 return res;
             }
         }
@@ -109,6 +127,53 @@ fn project_root() -> PathBuf {
         .unwrap_or(std::path::Path::new("."))
         .to_path_buf()
 }
+
+fn install_bundle_data(resources: &std::path::Path) -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    let root = home
+        .join("Library")
+        .join("Application Support")
+        .join("ZeroScript");
+    std::fs::create_dir_all(&root).ok()?;
+    copy_file_if_missing(&resources.join("config.json"), &root.join("config.json"));
+    for name in [
+        "assets",
+        "skills",
+        "luau_modules",
+        "zeroscript_kit",
+        "intelligence_data",
+        "zeroscript-extension",
+    ] {
+        copy_tree_if_missing(&resources.join(name), &root.join(name));
+    }
+    root.join("config.json").is_file().then_some(root)
+}
+
+fn copy_file_if_missing(source: &std::path::Path, target: &std::path::Path) {
+    if target.exists() || !source.is_file() {
+        return;
+    }
+    if let Some(parent) = target.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::copy(source, target);
+}
+
+fn copy_tree_if_missing(source: &std::path::Path, target: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(source) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let source_path = entry.path();
+        let target_path = target.join(entry.file_name());
+        if source_path.is_dir() {
+            copy_tree_if_missing(&source_path, &target_path);
+        } else {
+            copy_file_if_missing(&source_path, &target_path);
+        }
+    }
+}
+
 fn main() {
     if std::env::args().any(|arg| arg == "--bridge-only") {
         tokio::runtime::Runtime::new()
@@ -118,26 +183,59 @@ fn main() {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            if let Some(window) = app.get_webview_window("main") {
+            if let Some(window) = app.get_window("main") {
                 let _ = window.show();
                 let _ = window.set_focus();
             }
         }))
         .setup(|app| {
-            let service = Arc::new(service::Service::new(project_root()));
+            let root = project_root();
+            let service = Arc::new(service::Service::new(root.clone()));
             app.manage(service.clone());
-            tauri::async_runtime::spawn(service.run());
+            app.manage(workspace::WorkspaceState::new(root));
+            tauri::async_runtime::spawn(service.clone().run());
+
+            // Create frameless main window and mount the primary UI child webview.
+            let win = WindowBuilder::new(app, "main")
+                .title("ZeroScript Studio")
+                .inner_size(1400.0, 880.0)
+                .min_inner_size(960.0, 640.0)
+                .decorations(false)
+                .resizable(true)
+                .center()
+                .build()?;
+
+            let ui_builder = WebviewBuilder::new("ui", WebviewUrl::App("index.html".into()))
+                .auto_resize();
+            win.add_child(
+                ui_builder,
+                LogicalPosition::new(0.0, 0.0),
+                LogicalSize::new(1400.0, 880.0),
+            )?;
+
+            // Periodically push Studio/Bridge status to all open in-app AI provider webviews.
+            let status_app = app.handle().clone();
+            let status_svc = service.clone();
+            tauri::async_runtime::spawn(async move {
+                let mut ticker = tokio::time::interval(std::time::Duration::from_secs(5));
+                loop {
+                    ticker.tick().await;
+                    let ev = status_svc.provider_status_event().await;
+                    workspace::broadcast_status_to_providers(&status_app, &ev);
+                }
+            });
+
             let show =
                 tauri::menu::MenuItem::with_id(app, "show", "Open ZeroScript", true, None::<&str>)?;
             let quit =
                 tauri::menu::MenuItem::with_id(app, "quit", "Quit ZeroScript", true, None::<&str>)?;
             let menu = tauri::menu::Menu::with_items(app, &[&show, &quit])?;
             let mut tray = tauri::tray::TrayIconBuilder::new()
-                .tooltip("ZeroScript — local bridge")
+                .tooltip("ZeroScript Studio — local bridge")
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => {
-                        if let Some(w) = app.get_webview_window("main") {
+                        if let Some(w) = app.get_window("main") {
                             let _ = w.show();
                             let _ = w.set_focus();
                         }
@@ -164,11 +262,26 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
+                if should_minimize_to_tray() {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
             }
         })
-        .invoke_handler(tauri::generate_handler![request, window_control])
+        .invoke_handler(tauri::generate_handler![
+            request,
+            window_control,
+            provider_bridge,
+            workspace::workspace_open,
+            workspace::workspace_bounds,
+            workspace::workspace_hide_all,
+            workspace::workspace_reload,
+            workspace::workspace_navigate,
+            workspace::workspace_reinject,
+            workspace::workspace_close,
+            workspace::workspace_list,
+            workspace::provider_storage,
+        ])
         .build(tauri::generate_context!())
         .expect("ZeroScript could not start")
         .run(|app, event| {
@@ -178,7 +291,7 @@ fn main() {
                 ..
             } = event
             {
-                if let Some(w) = app.get_webview_window("main") {
+                if let Some(w) = app.get_window("main") {
                     let _ = w.show();
                     let _ = w.set_focus();
                 }

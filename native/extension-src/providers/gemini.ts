@@ -908,7 +908,7 @@ const ZSProvider = (() => {
       "Gemini can drift back into plain-text replies in very long sessions. ZeroScript auto-refreshes its instructions and auto-recovers if it forgets, or you can start a new session anytime.",
     init({ diag: d } = {}) {
       if (d) diag = d;
-      try { document.documentElement.setAttribute("data-zs-gem-ver", "2026-11-25_v1.9.2"); } catch {}
+      try { document.documentElement.setAttribute("data-zs-gem-ver", "2026-11-25_v1.9.5"); } catch {}
     },
     // turns
     allItems, isUserItem, isAssistantItem, itemText, classifyText,

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "ZeroScript Free × Roblox Studio Agent",
-  "version": "1.9.2",
-  "description": "Turn Claude, ChatGPT, DeepSeek, Gemini, Google AI Studio, Grok, Mistral, Kimi, GLM, Qwen, Arena, Meta AI, Hunyuan, Duck.ai, Freebuff & Xiaomi MiMo into a Roblox Studio agent with curated Anti-Slop Skills, Advanced Debugger & 60-Gate Luau Auditor.",
+  "version": "1.9.5",
+  "description": "Turn Claude, ChatGPT, DeepSeek, Gemini, Google AI Studio, Grok, Mistral, Kimi, GLM, Qwen, Arena, Meta AI, Hunyuan, Duck.ai, DeepAI Chat, Freebuff & Xiaomi MiMo into a Roblox Studio agent with curated Anti-Slop Skills, Advanced Debugger & 60-Gate Luau Auditor.",
   "permissions": [
     "storage"
   ],
@@ -32,6 +32,7 @@
     "https://aistudio.tencent.ai/*",
     "https://yuanbao.tencent.com/*",
     "https://duck.ai/*",
+    "https://deepai.org/*",
     "https://freebuff.com/*",
     "https://aistudio.xiaomimimo.com/*",
     "http://127.0.0.1/*",
@@ -63,6 +64,7 @@
         "core/config.js",
         "core/parser.js",
         "providers/deepseek.js",
+        "ui/theme.js",
         "ui/composer.js",
         "core/main.js"
       ],
@@ -80,6 +82,7 @@
         "core/config.js",
         "core/parser.js",
         "providers/claude.js",
+        "ui/theme.js",
         "ui/composer.js",
         "core/main.js"
       ],
@@ -111,6 +114,7 @@
         "core/config.js",
         "core/parser.js",
         "providers/chatgpt.js",
+        "ui/theme.js",
         "ui/composer.js",
         "core/main.js"
       ],
@@ -128,6 +132,7 @@
         "core/config.js",
         "core/parser.js",
         "providers/gemini.js",
+        "ui/theme.js",
         "ui/composer.js",
         "core/main.js"
       ],
@@ -145,6 +150,7 @@
         "core/config.js",
         "core/parser.js",
         "providers/aistudio.js",
+        "ui/theme.js",
         "ui/composer.js",
         "core/main.js"
       ],
@@ -162,6 +168,7 @@
         "core/config.js",
         "core/parser.js",
         "providers/grok.js",
+        "ui/theme.js",
         "ui/composer.js",
         "core/main.js"
       ],
@@ -179,6 +186,7 @@
         "core/config.js",
         "core/parser.js",
         "providers/mistral.js",
+        "ui/theme.js",
         "ui/composer.js",
         "core/main.js"
       ],
@@ -197,6 +205,7 @@
         "core/config.js",
         "core/parser.js",
         "providers/kimi.js",
+        "ui/theme.js",
         "ui/composer.js",
         "core/main.js"
       ],
@@ -214,6 +223,7 @@
         "core/config.js",
         "core/parser.js",
         "providers/glm.js",
+        "ui/theme.js",
         "ui/composer.js",
         "core/main.js"
       ],
@@ -236,6 +246,7 @@
         "core/config.js",
         "core/parser.js",
         "providers/arena.js",
+        "ui/theme.js",
         "ui/composer.js",
         "core/main.js"
       ],
@@ -254,6 +265,7 @@
         "core/config.js",
         "core/parser.js",
         "providers/meta.js",
+        "ui/theme.js",
         "ui/composer.js",
         "core/main.js"
       ],
@@ -281,6 +293,7 @@
         "core/config.js",
         "core/parser.js",
         "providers/qwen.js",
+        "ui/theme.js",
         "ui/composer.js",
         "core/main.js"
       ],
@@ -299,6 +312,7 @@
         "core/config.js",
         "core/parser.js",
         "providers/hunyuan.js",
+        "ui/theme.js",
         "ui/composer.js",
         "core/main.js"
       ],
@@ -316,6 +330,7 @@
         "core/config.js",
         "core/parser.js",
         "providers/duckai.js",
+        "ui/theme.js",
         "ui/composer.js",
         "core/main.js"
       ],
@@ -327,12 +342,35 @@
     },
     {
       "matches": [
+        "https://deepai.org/*"
+      ],
+      "include_globs": [
+        "https://deepai.org/chat/deepseek-v4.1-flash*"
+      ],
+      "js": [
+        "core/config.js",
+        "core/parser.js",
+        "providers/deepai.js",
+        "ui/theme.js",
+        "ui/composer.js",
+        "core/main.js"
+      ],
+      "css": [
+        "overlay.css",
+        "ui/composer-refined.css",
+        "providers/deepai.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
         "https://freebuff.com/*"
       ],
       "js": [
         "core/config.js",
         "core/parser.js",
         "providers/freebuff.js",
+        "ui/theme.js",
         "ui/composer.js",
         "core/main.js"
       ],
@@ -350,6 +388,7 @@
         "core/config.js",
         "core/parser.js",
         "providers/mimo.js",
+        "ui/theme.js",
         "ui/composer.js",
         "core/main.js"
       ],
@@ -364,7 +403,8 @@
     {
       "resources": [
         "ui/inter-latin.woff2",
-        "ui/brand.png"
+        "ui/brand.png",
+        "ui/doomsday-mini.webp"
       ],
       "matches": [
         "https://chat.deepseek.com/*",
@@ -391,6 +431,7 @@
         "https://aistudio.tencent.ai/*",
         "https://yuanbao.tencent.com/*",
         "https://duck.ai/*",
+        "https://deepai.org/*",
         "https://freebuff.com/*",
         "https://aistudio.xiaomimimo.com/*"
       ]

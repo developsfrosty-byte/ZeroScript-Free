@@ -59,6 +59,7 @@ AI_PROVIDERS = [
     {"id": "duckai", "name": "Duck.ai", "url": "https://duck.ai/", "tag": "Free · No Login", "category": "Multi-model", "vision": True, "badge": "DK", "color": "#de5833", "desc": "Zero-account anonymous access to GPT-6 Luna, Claude Haiku 5.5, Mistral Small 4 & Gemma 4."},
     {"id": "freebuff", "name": "Freebuff", "url": "https://freebuff.com/app", "tag": "Unlimited Coding", "category": "Coding", "vision": False, "badge": "FB", "color": "#14b8a6", "desc": "100% free coding workspace powered by DeepSeek V4.1 Flash with unlimited session usage."},
     {"id": "mimo", "name": "Xiaomi MiMo", "url": "https://aistudio.xiaomimimo.com/", "tag": "New · MiMo V2.6", "category": "Fast", "vision": False, "badge": "MM", "color": "#ff6900", "desc": "Xiaomi MiMo-V2.6-Pro & UltraSpeed chat studio with generous everyday capacity."},
+    {"id": "deepai", "name": "DeepAI Chat", "url": "https://deepai.org/chat/deepseek-v4.1-flash", "tag": "DeepSeek", "category": "Fast", "vision": False, "badge": "DA", "color": "#34c791", "desc": "Open DeepSeek V4.1 Flash on DeepAI Chat."},
 ]
 
 _bridge_loop = None
@@ -67,8 +68,9 @@ _http_server = None
 _discord_rpc = None
 _shutdown_requested = threading.Event()
 
-_studio_cache = {"place": None, "app": None, "proc": None, "ts": 0.0}
+_studio_cache = {"place": None, "placeName": None, "app": None, "proc": None, "ts": 0.0}
 _studio_lock = threading.Lock()
+_probe_done = threading.Condition(_studio_lock)
 _probe_running = False
 
 try:
@@ -80,8 +82,15 @@ except Exception:
     HAS_PYQT6 = False
 
 
-def _run_studio_probe_sync():
+def _run_studio_probe_sync(claimed=False):
     global _probe_running
+    if not claimed:
+        with _probe_done:
+            if _probe_running:
+                # A manual refresh can share a poll already in flight.
+                _probe_done.wait_for(lambda: not _probe_running, timeout=25)
+                return
+            _probe_running = True
     try:
         st = bridge.probe_studio()
         proc = bridge._roblox_studio_app_running()
@@ -89,20 +98,31 @@ def _run_studio_probe_sync():
             _studio_cache["place"] = st.get("place")
             _studio_cache["app"] = st.get("app")
             _studio_cache["proc"] = proc
-            _studio_cache["ts"] = time.time()
+            _studio_cache["placeName"] = (st.get("placeName")
+                if st.get("place") is True and st.get("app") is True and proc is not False else None)
+            _studio_cache["ts"] = time.monotonic()
     except Exception:
-        pass
+        with _studio_lock:
+            _studio_cache["placeName"] = None
     finally:
-        _probe_running = False
+        with _probe_done:
+            _probe_running = False
+            _probe_done.notify_all()
 
 
 def _maybe_refresh_studio_async():
     global _probe_running
-    with _studio_lock:
-        age = time.time() - _studio_cache["ts"]
-    if age > 4.0 and not _probe_running:
+    with _probe_done:
+        ts = _studio_cache["ts"]
+        if _probe_running or (ts and time.monotonic() - ts <= 4.0):
+            return
         _probe_running = True
-        threading.Thread(target=_run_studio_probe_sync, daemon=True).start()
+    try:
+        threading.Thread(target=_run_studio_probe_sync, args=(True,), daemon=True).start()
+    except RuntimeError:
+        with _probe_done:
+            _probe_running = False
+            _probe_done.notify_all()
 
 
 def _run_on_bridge_loop(coro, timeout=10.0):
@@ -116,6 +136,9 @@ def _run_on_bridge_loop(coro, timeout=10.0):
         return None
     try:
         return fut.result(timeout=timeout)
+    except TimeoutError:
+        fut.cancel()
+        return None
     except Exception:
         return None
 
@@ -251,10 +274,12 @@ def _build_status_payload(force_probe=False):
             "place": _studio_cache["place"],
             "app": _studio_cache["app"],
             "proc": _studio_cache["proc"],
+            "placeName": (_studio_cache["placeName"] if _bridge_ready and
+                          time.monotonic() - _studio_cache["ts"] < 12 else None),
         }
 
     servers = []
-    for sid, client in bridge.mgr.clients.items():
+    for sid, client in bridge.mgr.clients.copy().items():
         servers.append({
             "id": sid,
             "alive": client.is_alive(),
@@ -462,6 +487,8 @@ class AppHandler(BaseHTTPRequestHandler):
             ctype = "text/css; charset=utf-8"
         elif path.endswith(".html"):
             ctype = "text/html; charset=utf-8"
+        elif path.endswith(".webp"):
+            ctype = "image/webp"
         elif not ctype:
             ctype = "application/octet-stream"
         with open(path, "rb") as f:
@@ -476,11 +503,16 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/styles.css":
             return self._serve_file(os.path.join(UI_DIR, "styles.css"))
         ui_assets = {"/workspace.js": "workspace.js", "/workspace.css": "workspace.css",
-                     "/brand.png": "brand.png", "/ui-font.woff2": "ui-font.woff2"}
+                     "/brand.png": "brand.png", "/ui-font.woff2": "ui-font.woff2",
+                     "/doomsday-background.webp": "doomsday-background.webp",
+                     "/tour.js": "tour.js", "/tour.css": "tour.css",
+                     "/prompt-search.js": "prompt-search.js", "/prompt-search.css": "prompt-search.css"}
         if path in ui_assets:
             return self._serve_file(os.path.join(UI_DIR, ui_assets[path]))
         if path == "/app.js":
             return self._serve_file(os.path.join(UI_DIR, "app.js"))
+        if path == "/vfx.js":
+            return self._serve_file(os.path.join(UI_DIR, "vfx.js"))
         if path == "/icon.png":
             return self._serve_file(ICON_PATH)
 
@@ -553,11 +585,17 @@ class AppHandler(BaseHTTPRequestHandler):
             return self._send_json(200, _build_status_payload(force_probe=True))
 
         if path == "/api/restart_mcp":
-            sid = (body.get("server") or "").strip() or None
+            sid = body.get("server")
+            if sid is not None:
+                if not isinstance(sid, str) or not sid.strip():
+                    return self._send_json(400, {"ok": False, "error": "invalid server id"})
+                sid = sid.strip()
             try:
                 bridge.mgr.restart(sid)
                 _run_on_bridge_loop(bridge.broadcast_status(), timeout=8.0)
                 return self._send_json(200, {"ok": True, **_build_status_payload(force_probe=True)})
+            except ValueError as e:
+                return self._send_json(400, {"ok": False, "error": str(e)})
             except Exception as e:
                 return self._send_json(500, {"ok": False, "error": str(e)})
 
@@ -760,7 +798,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 if _discord_rpc is not None:
                     _discord_rpc.notify(name)
                 text = (res or {}).get("text") or ""
-                return self._send_json(200, {"ok": True, "text": str(text)[:18000], "elapsedMs": int((time.time() - t0) * 1000)})
+                return self._send_json(200, {"ok": True, "text": str(text)[:18000], "change": (res or {}).get("change"), "elapsedMs": int((time.time() - t0) * 1000)})
             except Exception as e:
                 return self._send_json(200, {"ok": False, "text": "", "error": str(e)})
 
@@ -1046,14 +1084,16 @@ def main():
     app_url = f"http://127.0.0.1:{port}"
 
     if _existing_instance_alive(port) or not _acquire_single_instance_mutex():
-        open_app_window(app_url)
+        if "--no-window" not in sys.argv:
+            open_app_window(app_url)
         return
 
     try:
         _http_server = create_http_server("127.0.0.1", port)
     except OSError:
         if _existing_instance_alive(port):
-            open_app_window(app_url)
+            if "--no-window" not in sys.argv:
+                open_app_window(app_url)
             return
         raise
 

@@ -1,1423 +1,572 @@
 <!doctype html>
-<html lang="en" data-booting="1" data-accent="indigo" data-liquid="on" data-backdrop="sunset" data-glass="liquid" data-motion="on">
+<html lang="en" data-theme="obsidian" data-accent="indigo">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>ZeroScript Workspace</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI5MzAiIGhlaWdodD0iNzMwIiB2aWV3Qm94PSIxNzAgMjcwIDkzMCA3MzAiPjxwYXRoIGZpbGw9IiNmZmYiIGZpbGwtcnVsZT0iZXZlbm9kZCIgZD0iTTI1NiAyOThMNzAxIDI5OEw2ODIgMzI5TDEwNjUgNTgyTDk0NiA3NjFMNzA5IDYwMEw2NjMgNjY2TDc0NiA3MjJMNzgzIDY3OUw5MzIgNzgyTDc5OCA5NzRMNTg2IDgzMkwyMTcgODMyTDQ3NCA0MDhMMTk5IDQwOFpNNjY1IDM1OEw1MjggNTc3TDYzNyA2NDlMNzAxIDU1Nkw5MzcgNzE3TDEwMjEgNTkwWk01MTEgNjAyTDQyNSA3MzlMNTA5IDczOUw3OTAgOTMwTDg4OCA3ODlMNzg4IDcyMEw3NTEgNzY0WiIvPjwvc3ZnPg==" />
-  <link rel="stylesheet" href="/styles.css" />
+  <title>ZeroScript Studio</title>
+  <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div class="liquid-backdrop" aria-hidden="true">
-    <div class="lb-sky"></div>
-    <div class="lb-sun"></div>
-    <div class="lb-cloud lb-cloud-1"></div>
-    <div class="lb-cloud lb-cloud-2"></div>
-    <div class="lb-cloud lb-cloud-3"></div>
-    <div class="lb-horizon"></div>
-    <div class="lb-water"></div>
-  </div>
-  <div class="bg-aurora" aria-hidden="true">
-    <span class="aurora-orb orb-1"></span>
-    <span class="aurora-orb orb-2"></span>
-    <span class="aurora-orb orb-3"></span>
-  </div>
-  <canvas id="bg-matrix" aria-hidden="true"></canvas>
-
-  <!-- ── Functional Startup Splash Preloader ──────────────────────────── -->
-  <div class="zs-splash" id="zs-splash" role="status" aria-live="polite">
-    <div class="zs-splash-card">
-      <div class="zs-splash-logo-wrap">
-        <img class="zs-splash-logo" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI5MzAiIGhlaWdodD0iNzMwIiB2aWV3Qm94PSIxNzAgMjcwIDkzMCA3MzAiPjxwYXRoIGZpbGw9IiNmZmYiIGZpbGwtcnVsZT0iZXZlbm9kZCIgZD0iTTI1NiAyOThMNzAxIDI5OEw2ODIgMzI5TDEwNjUgNTgyTDk0NiA3NjFMNzA5IDYwMEw2NjMgNjY2TDc0NiA3MjJMNzgzIDY3OUw5MzIgNzgyTDc5OCA5NzRMNTg2IDgzMkwyMTcgODMyTDQ3NCA0MDhMMTk5IDQwOFpNNjY1IDM1OEw1MjggNTc3TDYzNyA2NDlMNzAxIDU1Nkw5MzcgNzE3TDEwMjEgNTkwWk01MTEgNjAyTDQyNSA3MzlMNTA5IDczOUw3OTAgOTMwTDg4OCA3ODlMNzg4IDcyMEw3NTEgNzY0WiIvPjwvc3ZnPg==" alt="ZeroScript" width="92" height="74" />
+  <div class="app-frame">
+    <!-- ── Custom Native Titlebar + Live AI Tabs ─────────────────────── -->
+    <header class="titlebar" id="titlebar">
+      <div class="tb-brand" id="tb-drag-brand">
+        <span class="tb-logo">
+          <svg viewBox="170 270 930 730" width="18" height="14" fill="currentColor" aria-hidden="true">
+            <path fill-rule="evenodd" d="M256 298L701 298L682 329L1065 582L946 761L709 600L663 666L746 722L783 679L932 782L798 974L586 832L217 832L474 408L199 408ZM665 358L528 577L637 649L701 556L937 717L1021 590ZM511 602L425 739L509 739L790 930L888 789L788 720L751 764Z"/>
+          </svg>
+        </span>
+        <span class="tb-name">ZeroScript</span>
+        <span class="tb-ver" id="brand-ver">v2.0</span>
       </div>
-      <h1 class="zs-splash-title">Loading ZeroScript</h1>
-      <p class="zs-splash-step" id="zs-splash-step">Starting local bridge…</p>
-      <div class="zs-splash-bar" aria-hidden="true"><span class="zs-splash-fill" id="zs-splash-fill"></span></div>
-      <span class="zs-splash-meta" id="zs-splash-meta">Preparing tools &amp; workspace</span>
-    </div>
-  </div>
 
-  <div class="app-shell">
-    <!-- ── Left Sidebar ───────────────────────────────────────────────── -->
-    <aside class="sidebar"><div class="brand-row"><div class="brand-left"><img class="brand-mark" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI5MzAiIGhlaWdodD0iNzMwIiB2aWV3Qm94PSIxNzAgMjcwIDkzMCA3MzAiPjxwYXRoIGZpbGw9IiNmZmYiIGZpbGwtcnVsZT0iZXZlbm9kZCIgZD0iTTI1NiAyOThMNzAxIDI5OEw2ODIgMzI5TDEwNjUgNTgyTDk0NiA3NjFMNzA5IDYwMEw2NjMgNjY2TDc0NiA3MjJMNzgzIDY3OUw5MzIgNzgyTDc5OCA5NzRMNTg2IDgzMkwyMTcgODMyTDQ3NCA0MDhMMTk5IDQwOFpNNjY1IDM1OEw1MjggNTc3TDYzNyA2NDlMNzAxIDU1Nkw5MzcgNzE3TDEwMjEgNTkwWk01MTEgNjAyTDQyNSA3MzlMNTA5IDczOUw3OTAgOTMwTDg4OCA3ODlMNzg4IDcyMEw3NTEgNzY0WiIvPjwvc3ZnPg==" width="30" height="30" alt="" /><span class="brand-name">ZeroScript</span></div><span class="brand-ver" id="brand-ver">V1.9.2</span></div><button class="palette-trigger" id="btn-open-palette" type="button" title="Open Command Palette (Ctrl+K)"><span class="pal-left"><svg viewbox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg><span>Quick jump...</span></span><kbd>Ctrl K</kbd></button><nav class="side-nav" id="side-nav"><button class="nav-item active" data-view="home" type="button"><span class="nav-ic"><svg viewbox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"></path><path d="M5 9.5V20h5v-6h4v6h5V9.5"></path></svg></span><span class="nav-text"><span class="nav-title">Home</span><span class="nav-sub">OVERVIEW, AI, GUIDES</span></span><span class="nav-pill" aria-hidden="true"></span></button><button class="nav-item" data-view="chat" type="button"><span class="nav-ic"><svg viewbox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 4.5L18.5 9.4l-4.6 1.9L12 16l-1.9-4.7L5.5 9.4l4.6-1.9L12 3z"></path><path d="M5 17v4M3 19h4M19 16v3M17.5 17.5h3"></path></svg></span><span class="nav-text"><span class="nav-title">Studio Chat</span><span class="nav-sub">CUSTOM API &amp; COMMANDS</span></span><span class="nav-pill" aria-hidden="true"></span></button><button class="nav-item" data-view="audiolab" type="button"><span class="nav-ic"><svg viewbox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h2l2.5-6 3 12 3-9 2.5 5 2-2h3"></path></svg></span><span class="nav-text"><span class="nav-title">AudioLab</span><span class="nav-sub">ELEVENLABS STUDIO</span></span><span class="nav-pill" aria-hidden="true"></span></button><button class="nav-item" data-view="activity" type="button"><span class="nav-ic"><svg viewbox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg></span><span class="nav-text"><span class="nav-title">Activity</span><span class="nav-sub">LIVE TOOL INSPECTOR</span></span><span class="nav-badge" id="nav-activity-badge">0</span><span class="nav-pill" aria-hidden="true"></span></button><button class="nav-item" data-view="environment" type="button"><span class="nav-ic"><svg viewbox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="8" rx="1.5"></rect><rect x="13" y="3" width="8" height="8" rx="1.5"></rect><rect x="3" y="13" width="8" height="8" rx="1.5"></rect><path d="M17 13v8M13 17h8"></path></svg></span><span class="nav-text"><span class="nav-title">Skills</span><span class="nav-sub">PLAYBOOKS &amp; PRESETS</span></span><span class="nav-pill" aria-hidden="true"></span></button><button class="nav-item" data-view="toolkit" type="button"><span class="nav-ic"><svg viewbox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path></svg></span><span class="nav-text"><span class="nav-title">Toolkit</span><span class="nav-sub">AUDITOR, MODULES, MEMORY</span></span><span class="nav-badge" id="nav-toolkit-badge">60</span><span class="nav-pill" aria-hidden="true"></span></button><button class="nav-item" data-view="prompts" type="button"><span class="nav-ic"><svg viewbox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg></span><span class="nav-text"><span class="nav-title">Prompts</span><span class="nav-sub">GLOBAL RULES &amp; LIBRARY</span></span><span class="nav-pill" aria-hidden="true"></span></button><button class="nav-item" data-view="connections" type="button"><span class="nav-ic"><svg viewbox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="3"></circle><circle cx="17" cy="17" r="3"></circle><path d="M9.5 9.5l5 5"></path><path d="M14 7h3a2 2 0 0 1 2 2v3"></path></svg></span><span class="nav-text"><span class="nav-title">Connections</span><span class="nav-sub">MCP &amp; HEALTH DOCTOR</span></span><span class="nav-pill" aria-hidden="true"></span></button><button class="nav-item" data-view="settings" type="button"><span class="nav-ic"><svg viewbox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c0 .7.41 1.33 1.05 1.6.15.06.31.1.48.1H21a2 2 0 1 1 0 4h-.09c-.7 0-1.33.41-1.51 1Z"></path></svg></span><span class="nav-text"><span class="nav-title">Settings</span><span class="nav-sub">THEME &amp; PREFERENCES</span></span><span class="nav-pill" aria-hidden="true"></span></button></nav><div class="side-bottom"><div class="social-row"><button class="social-btn" data-url="https://github.com/sebattfg/ZeroScript-Free" type="button"><svg viewbox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M12 .5a12 12 0 0 0-3.79 23.39c.6.11.82-.26.82-.58v-2.04c-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.33-1.76-1.33-1.76-1.09-.74.08-.73.08-.73 1.2.09 1.84 1.23 1.84 1.23 1.07 1.84 2.81 1.31 3.49 1 .11-.78.42-1.31.76-1.61-2.66-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.13-.3-.54-1.52.12-3.18 0 0 1-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23.66 1.66.25 2.88.12 3.18.77.84 1.24 1.91 1.24 3.22 0 4.61-2.81 5.63-5.48 5.92.43.37.81 1.1.81 2.22v3.29c0 .32.22.7.82.58A12 12 0 0 0 12 .5Z"></path></svg>
-            GitHub
-          </button><button class="social-btn" data-url="https://discord.gg/D5G2HAzX8z" type="button"><svg viewbox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M20.32 4.37a19.8 19.8 0 0 0-4.89-1.52.07.07 0 0 0-.08.04c-.21.38-.44.86-.6 1.25a18.27 18.27 0 0 0-5.5 0 12.64 12.64 0 0 0-.62-1.25.08.08 0 0 0-.08-.04A19.74 19.74 0 0 0 3.68 4.37a.07.07 0 0 0-.03.03C.53 9.05-.32 13.58.1 18.06a.08.08 0 0 0 .03.06 19.9 19.9 0 0 0 6 3.03.08.08 0 0 0 .08-.03c.46-.63.87-1.3 1.22-2a.08.08 0 0 0-.04-.1 13.1 13.1 0 0 1-1.87-.9.08.08 0 0 1-.01-.12c.13-.1.25-.2.37-.3a.07.07 0 0 1 .08 0c3.93 1.79 8.18 1.79 12.06 0a.07.07 0 0 1 .08 0c.12.1.24.2.37.3a.08.08 0 0 1 0 .12c-.6.35-1.22.65-1.88.9a.08.08 0 0 0-.04.1c.36.7.77 1.37 1.23 2a.08.08 0 0 0 .08.03 19.84 19.84 0 0 0 6-3.03.08.08 0 0 0 .03-.06c.5-5.18-.84-9.67-3.55-13.66a.06.06 0 0 0-.03-.03ZM8.02 15.33c-1.18 0-2.16-1.08-2.16-2.42 0-1.33.96-2.42 2.16-2.42 1.21 0 2.18 1.1 2.16 2.42 0 1.34-.96 2.42-2.16 2.42Zm7.98 0c-1.19 0-2.16-1.08-2.16-2.42 0-1.33.95-2.42 2.16-2.42 1.2 0 2.17 1.1 2.15 2.42 0 1.34-.94 2.42-2.15 2.42Z"></path></svg>
-            Discord
-          </button></div><div class="profile-card"><div class="profile-avatar" id="profile-avatar">B</div><div class="profile-meta"><div class="profile-name" id="profile-name">Builder</div><div class="profile-role" id="profile-role">16 AI · LOCAL BRIDGE</div></div><button class="icon-mini" id="btn-quit-side" title="Quit ZeroScript completely" type="button"><svg viewbox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg></button></div></div></aside>
+      <div class="tb-tabs" id="tb-tabs">
+        <!-- Populated dynamically with open in-app AI provider tabs -->
+      </div>
 
-    <!-- ── Main Workspace ─────────────────────────────────────────────── -->
-    <main class="main-area">
-      <header class="top-header"><div><div class="eyebrow" id="page-eyebrow">— HOME</div><h1 class="page-greeting" id="page-title">Good evening, Builder</h1><p class="page-sub" id="page-sub">Connecting to your local workspace…</p></div><div class="header-actions"><div class="status-pill" id="header-pill"><span class="pulse-dot"></span><span id="header-pill-txt">Connecting…</span></div><button class="hdr-btn" id="btn-sound-toggle" title="Toggle UI Sound Effects" type="button"><svg viewbox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg></button><button class="hdr-btn badge-host" id="btn-open-logs" title="Open Live Bridge Logs" type="button"><svg viewbox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg><span class="hdr-badge" id="logs-badge">0</span></button><button class="hdr-btn" id="btn-refresh-top" title="Refresh Bridge &amp; Studio" type="button"><svg viewbox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg></button><button class="hdr-btn" id="btn-restart-top" title="Restart Roblox MCP Proxy" type="button"><svg viewbox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path><line x1="12" y1="2" x2="12" y2="12"></line></svg></button></div></header>
+      <div class="tb-drag-spacer" id="tb-drag-spacer"></div>
 
-      <!-- ── View: Home ───────────────────────────────────────────────── -->
-      <section class="view active" id="view-home">
-        <div class="subtab-bar">
-          <div class="subtab-group">
-            <button class="subtab active" data-subtab="overview">Overview</button>
-            <button class="subtab" data-subtab="providers">Providers <span class="count-pill" id="prov-count-pill">12</span></button>
-            <button class="subtab" data-subtab="guides">Quick Guide</button>
-          </div>
-          <div class="telemetry-chips">
-            <span class="mini-pill" id="hero-uptime">UPTIME 0m</span>
-            <span class="mini-pill accent" id="hero-skills-pill">24 SKILLS READY</span>
-          </div>
+      <div class="tb-right">
+        <button class="tb-status" id="header-pill" type="button" title="Click to refresh Bridge & Roblox Studio">
+          <span class="status-dot" id="header-dot"></span>
+          <span id="header-pill-txt">Connecting…</span>
+        </button>
+
+        <button class="tb-cmd" id="btn-open-palette" type="button" title="Command Palette (Ctrl+K)">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+          <span>Search</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+
+        <div class="win-controls" id="win-controls">
+          <button class="win-btn" id="win-min" type="button" title="Minimize" aria-label="Minimize">
+            <svg viewBox="0 0 12 12" width="11" height="11"><rect x="1.5" y="5.5" width="9" height="1.2" fill="currentColor"/></svg>
+          </button>
+          <button class="win-btn" id="win-max" type="button" title="Maximize" aria-label="Maximize">
+            <svg viewBox="0 0 12 12" width="11" height="11"><rect x="2" y="2" width="8" height="8" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+          </button>
+          <button class="win-btn win-close" id="win-close" type="button" title="Close" aria-label="Close">
+            <svg viewBox="0 0 12 12" width="11" height="11"><path d="M2.2 2.2 9.8 9.8M9.8 2.2 2.2 9.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+          </button>
         </div>
+      </div>
+    </header>
 
-        <!-- Subtab: Overview -->
-        <div class="subpanel active" id="sub-overview">
-          <div class="hero-card glass-surface">
-            <div class="hero-left">
-              <div class="eyebrow">— ZEROSCRIPT STUDIO WORKSPACE</div>
-              <h2 class="hero-headline">
-                One bridge.<br />
-                <span class="hero-gradient">Sixteen frontier AIs.</span>
-              </h2>
-              <p class="hero-desc">
-                Connect Claude, ChatGPT, DeepSeek, Gemini, AI Studio, Duck.ai, Freebuff, Hunyuan, Xiaomi MiMo, Grok, GLM &amp; Arena directly to Roblox Studio with curated Anti-Slop Skills, Advanced Debugger, 60-Gate Luau Auditor &amp; 19 Starter Modules.
-              </p>
-              <div class="hero-ctas">
-                <button class="btn-primary" id="cta-browse-providers">BROWSE 16 PROVIDERS →</button>
-                <button class="btn-outline" id="cta-open-skills">SKILL PLAYBOOKS</button>
+    <!-- ── App Body: Rail + Main Stage ───────────────────────────────── -->
+    <div class="app-body">
+      <aside class="rail" id="sidebar">
+        <nav class="rail-nav" id="side-nav">
+          <div class="rail-group-label">WORKSPACE</div>
+          <button class="rail-item active" data-view="workspace" type="button">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 20h8M12 18v2"/><path d="M9 10l2 2 4-4"/></svg>
+            <span class="rail-label">AI Workspace</span>
+            <span class="rail-badge accent" id="nav-providers-badge">17</span>
+          </button>
+          <button class="rail-item" data-view="home" type="button">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+            <span class="rail-label">Overview</span>
+          </button>
+          <button class="rail-item" data-view="chat" type="button">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span class="rail-label">API Chat</span>
+          </button>
+
+          <div class="rail-group-label">STUDIO TOOLS</div>
+          <button class="rail-item" data-view="skills" type="button">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+            <span class="rail-label">Skills</span>
+            <span class="rail-badge" id="nav-skills-badge">0</span>
+          </button>
+          <button class="rail-item" data-view="toolkit" type="button">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+            <span class="rail-label">Toolkit &amp; VFX</span>
+          </button>
+          <button class="rail-item" data-view="audiolab" type="button">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h2l2.5-6 3 12 3-9 2.5 5 2-2h3"/></svg>
+            <span class="rail-label">AudioLab</span>
+          </button>
+
+          <div class="rail-group-label">SYSTEM</div>
+          <button class="rail-item" data-view="activity" type="button">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            <span class="rail-label">Activity &amp; Logs</span>
+            <span class="rail-badge" id="nav-activity-badge">0</span>
+          </button>
+          <button class="rail-item" data-view="connections" type="button">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="3"/><circle cx="17" cy="17" r="3"/><path d="M9.5 9.5l5 5"/><path d="M14 7h3a2 2 0 0 1 2 2v3"/></svg>
+            <span class="rail-label">MCP &amp; Health</span>
+          </button>
+          <button class="rail-item" data-view="settings" type="button">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c0 .7.41 1.33 1.05 1.6.15.06.31.1.48.1H21a2 2 0 1 1 0 4h-.09c-.7 0-1.33.41-1.51 1Z"/></svg>
+            <span class="rail-label">Settings</span>
+          </button>
+        </nav>
+
+        <div class="rail-footer">
+          <button class="rail-mini-btn" id="btn-toggle-rail" type="button" title="Collapse sidebar">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>
+            <span class="rail-label">Collapse</span>
+          </button>
+          <button class="rail-mini-btn danger" id="btn-quit-app" type="button" title="Quit ZeroScript completely">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            <span class="rail-label">Quit</span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- ── Main Stage ──────────────────────────────────────────────── -->
+      <main class="stage">
+        <!-- VIEW 1: IN-APP AI WORKSPACE -->
+        <section class="view active view-workspace" id="view-workspace">
+          <!-- Launcher mode (shown when no AI provider tab is active) -->
+          <div class="ws-launcher" id="ws-launcher">
+            <div class="ws-hero">
+              <div>
+                <div class="eyebrow">IN-APP AI WORKSPACE</div>
+                <h1 class="h1">Run any AI directly inside ZeroScript</h1>
+                <p class="sub">Pick any of the 17 providers below. ZeroScript opens it right inside this window with your Roblox Studio bridge auto-injected — no browser extension required.</p>
               </div>
-              <div class="pinned-wrap">
-                <span class="pinned-label">QUICK LAUNCH PINNED</span>
-                <div class="pinned-row" id="pinned-providers-row"></div>
+              <div class="ws-hero-actions">
+                <button class="btn primary" id="btn-quick-deepseek" type="button">Launch DeepSeek</button>
+                <button class="btn" id="btn-quick-claude" type="button">Launch Claude</button>
+                <button class="btn" id="btn-quick-chatgpt" type="button">Launch ChatGPT</button>
               </div>
             </div>
 
-            <div class="hero-right">
-              <div class="eyebrow-muted">LIVE DATA PIPELINE</div>
-              <div class="diagram-row">
-                <div class="diagram-node">
-                  <span class="diag-idx">01</span>
-                  <div class="diag-title">AI Chat</div>
-                  <div class="diag-sub" id="diag-tabs">0 active tabs</div>
-                </div>
-                <div class="diagram-flow"><span></span></div>
-                <div class="diagram-hub"><img class="workspace-hub-logo" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI5MzAiIGhlaWdodD0iNzMwIiB2aWV3Qm94PSIxNzAgMjcwIDkzMCA3MzAiPjxwYXRoIGZpbGw9IiNmZmYiIGZpbGwtcnVsZT0iZXZlbm9kZCIgZD0iTTI1NiAyOThMNzAxIDI5OEw2ODIgMzI5TDEwNjUgNTgyTDk0NiA3NjFMNzA5IDYwMEw2NjMgNjY2TDc0NiA3MjJMNzgzIDY3OUw5MzIgNzgyTDc5OCA5NzRMNTg2IDgzMkwyMTcgODMyTDQ3NCA0MDhMMTk5IDQwOFpNNjY1IDM1OEw1MjggNTc3TDYzNyA2NDlMNzAxIDU1Nkw5MzcgNzE3TDEwMjEgNTkwWk01MTEgNjAyTDQyNSA3MzlMNTA5IDczOUw3OTAgOTMwTDg4OCA3ODlMNzg4IDcyMEw3NTEgNzY0WiIvPjwvc3ZnPg==" alt="ZeroScript" width="40" height="40" />
-                </div>
-                <div class="diagram-flow"><span></span></div>
-                <div class="diagram-node">
-                  <span class="diag-idx">02</span>
-                  <div class="diag-title">Studio MCP</div>
-                  <div class="diag-sub" id="diag-tools-sub">0 commands</div>
-                </div>
+            <div class="ws-filter-bar">
+              <div class="search-box">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+                <input type="text" id="prov-search" placeholder="Search 17 AI providers (Claude, DeepSeek, Gemini, Duck.ai...)" />
               </div>
+              <div class="pill-group" id="prov-filters">
+                <button class="pill active" data-cat="all" type="button">All (17)</button>
+                <button class="pill" data-cat="Coding" type="button">Coding</button>
+                <button class="pill" data-cat="Vision" type="button">Vision</button>
+                <button class="pill" data-cat="Fast" type="button">Fast</button>
+                <button class="pill" data-cat="Multi-model" type="button">Multi-model</button>
+              </div>
+            </div>
 
-              <div class="diagram-status" id="diagram-status">
-                <span class="dot-sm"></span>
-                <span id="diagram-status-txt">Local bridge online · choose an AI to start</span>
+            <div class="provider-grid" id="provider-grid"></div>
+          </div>
+
+          <!-- Active Embedded Webview Mode -->
+          <div class="ws-browser hidden" id="ws-browser">
+            <div class="ws-toolbar">
+              <div class="ws-tb-left">
+                <span class="ws-active-dot" id="ws-active-color"></span>
+                <span class="ws-active-name" id="ws-active-name">AI Provider</span>
+                <span class="ws-injected-pill">ZeroScript Agent Linked</span>
+              </div>
+              <div class="ws-tb-actions">
+                <button class="tb-icon-btn" id="ws-btn-reload" type="button" title="Reload page">Reload</button>
+                <button class="tb-icon-btn" id="ws-btn-newchat" type="button" title="Go to new chat">New Chat</button>
+                <button class="tb-icon-btn" id="ws-btn-reinject" type="button" title="Re-inject ZeroScript bar">Re-inject Bar</button>
+                <button class="tb-icon-btn" id="ws-btn-external" type="button" title="Open in external browser">External ↗</button>
+                <button class="tb-icon-btn accent" id="ws-btn-picker" type="button" title="Open another AI provider">+ Providers</button>
+                <button class="tb-icon-btn danger" id="ws-btn-close" type="button" title="Close this AI tab">Close Tab</button>
+              </div>
+            </div>
+            <div class="ws-viewport" id="ai-viewport">
+              <div class="ws-viewport-placeholder">
+                <div class="spinner"></div>
+                <span>Loading embedded AI workspace…</span>
               </div>
             </div>
           </div>
+        </section>
 
-          <!-- 4-col KPI grid -->
+        <!-- VIEW 2: OVERVIEW -->
+        <section class="view scroll-view" id="view-home">
+          <div class="page-head">
+            <div>
+              <div class="eyebrow">COMMAND CENTER</div>
+              <h1 class="h1">ZeroScript Studio Overview</h1>
+            </div>
+            <div class="head-actions">
+              <button class="btn" id="btn-refresh-overview" type="button">Refresh Status</button>
+              <button class="btn" id="btn-restart-mcp" type="button">Restart MCP</button>
+              <button class="btn primary" id="btn-go-workspace" type="button">Open AI Workspace →</button>
+            </div>
+          </div>
+
           <div class="kpi-grid">
             <div class="kpi-card">
-              <div class="kpi-top">
-                <span class="kpi-label">COMMANDS</span>
-                <span class="kpi-idx">01</span>
-              </div>
-              <div class="kpi-val" id="kpi-commands">0</div>
-              <div class="kpi-sub">Live Studio + MCP tools</div>
+              <div class="kpi-label">ROBLOX STUDIO</div>
+              <div class="kpi-val" id="kpi-studio">Checking…</div>
+              <div class="kpi-sub" id="kpi-studio-sub">Enable Studio as MCP Server</div>
             </div>
-
             <div class="kpi-card">
-              <div class="kpi-top">
-                <span class="kpi-label">ROBLOX STUDIO</span>
-                <span class="kpi-idx">02</span>
-              </div>
-              <div class="kpi-val" id="kpi-studio">Checking...</div>
-              <div class="kpi-sub" id="kpi-studio-sub">Probing Studio MCP connection</div>
+              <div class="kpi-label">MCP TOOLS</div>
+              <div class="kpi-val" id="kpi-tools">0</div>
+              <div class="kpi-sub" id="kpi-servers-sub">0 servers online</div>
             </div>
-
             <div class="kpi-card">
-              <div class="kpi-top">
-                <span class="kpi-label">TOOL CALLS</span>
-                <span class="kpi-idx">03</span>
-              </div>
-              <div class="kpi-val" id="kpi-activity">0</div>
-              <div class="kpi-sub" id="kpi-activity-sub">0ms avg latency</div>
+              <div class="kpi-label">ACTIVE SKILLS</div>
+              <div class="kpi-val" id="kpi-skills">0</div>
+              <div class="kpi-sub">Playbooks synced to all AIs</div>
             </div>
-
             <div class="kpi-card">
-              <div class="kpi-top">
-                <span class="kpi-label">ACTIVE SKILLS</span>
-                <span class="kpi-idx">04</span>
-              </div>
-              <div class="kpi-val" id="kpi-skills-kpi">0</div>
-              <div class="kpi-sub" id="kpi-skills-sub">Ready to inject</div>
+              <div class="kpi-label">TOOL CALLS</div>
+              <div class="kpi-val" id="kpi-calls">0</div>
+              <div class="kpi-sub">Session executions</div>
             </div>
           </div>
 
-          <div class="action-strip">
-            <button class="btn-outline sm" id="btn-refresh-overview">REFRESH CONNECTIONS</button>
-            <button class="btn-outline sm" id="btn-overview-diag">RUN HEALTH CHECK</button>
-            <button class="btn-outline sm" id="btn-overview-ext">OPEN EXTENSION FOLDER</button>
-          </div>
-
-          <div class="quick-grid">
-            <button class="quick-card" id="quick-skills">
-              <div class="quick-ic">✦</div>
-              <div class="quick-body">
-                <div class="quick-title">Overpowered Pro Skills</div>
-                <div class="quick-sub" id="quick-skills-sub">17 AAA playbooks &amp; preset packs</div>
+          <div class="two-col">
+            <div class="card">
+              <div class="card-head">
+                <h2>Quick Launch In-App</h2>
+                <button class="link-btn" id="btn-see-all-ai" type="button">All 17 AIs →</button>
               </div>
-              <span class="quick-arrow">→</span>
-            </button>
-
-            <button class="quick-card" id="quick-toolkit">
-              <div class="quick-ic">⚙</div>
-              <div class="quick-body">
-                <div class="quick-title">Luau Auditor &amp; Toolkit</div>
-                <div class="quick-sub" id="quick-toolkit-sub">60-gate scanner, 19 Luau modules &amp; memory</div>
-              </div>
-              <span class="quick-arrow">→</span>
-            </button>
-
-            <button class="quick-card" id="quick-prompts">
-              <div class="quick-ic">⌘</div>
-              <div class="quick-body">
-                <div class="quick-title">Prompt Studio</div>
-                <div class="quick-sub">Global Studio rules + starter prompts</div>
-              </div>
-              <span class="quick-arrow">→</span>
-            </button>
-
-            <button class="quick-card" id="quick-activity">
-              <div class="quick-ic">⚡</div>
-              <div class="quick-body">
-                <div class="quick-title">Live Activity Inspector</div>
-                <div class="quick-sub">Inspect AI tool args, output &amp; timing</div>
-              </div>
-              <span class="quick-arrow">→</span>
-            </button>
-
-            <button class="quick-card" id="quick-connections">
-              <div class="quick-ic">☍</div>
-              <div class="quick-body">
-                <div class="quick-title">MCP &amp; Health Doctor</div>
-                <div class="quick-sub">Auto-diagnose ports, Studio &amp; servers</div>
-              </div>
-              <span class="quick-arrow">→</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Subtab: Providers -->
-        <div class="subpanel" id="sub-providers">
-          <div class="toolbar-row">
-            <div class="filter-pills" id="prov-filters">
-              <button class="filter-pill active" data-pcat="All">All (16)</button>
-              <button class="filter-pill" data-pcat="Coding">Coding</button>
-              <button class="filter-pill" data-pcat="Vision">Vision</button>
-              <button class="filter-pill" data-pcat="Fast">Fast</button>
-              <button class="filter-pill" data-pcat="Multi-model">Multi-model</button>
+              <div class="quick-ai-list" id="overview-ai-list"></div>
             </div>
-            <input type="search" id="prov-search" class="search-input" placeholder="Search AI providers..." />
-          </div>
-          <div class="providers-grid" id="providers-grid"></div>
-        </div>
 
-        <!-- Subtab: Guides -->
-        <div class="subpanel" id="sub-guides">
-          <div class="section-head">
+            <div class="card">
+              <div class="card-head">
+                <h2>3-Step Studio Setup</h2>
+                <button class="link-btn" id="btn-open-ext-folder" type="button">Extension Folder</button>
+              </div>
+              <ol class="setup-steps">
+                <li><strong>Open Roblox Studio</strong> and load any Place.</li>
+                <li>Click <strong>Assistant AI → ⋯ → Manage MCP Servers → Enable Studio as MCP Server</strong>.</li>
+                <li>Open any provider in <strong>AI Workspace</strong> and click <strong>▶︎ Start Roblox agent</strong> — no browser extension needed!</li>
+              </ol>
+              <div class="quick-links">
+                <button class="btn small" data-ext-url="https://github.com/developsfrosty-byte/ZeroScript-Free" type="button">GitHub</button>
+                <button class="btn small" data-ext-url="https://discord.gg/D5G2HAzX8z" type="button">Discord</button>
+                <button class="btn small" data-ext-url="https://youtu.be/kPKiZLZ9_Ps" type="button">Video Guide</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>Recent Studio Activity</h2>
+              <button class="link-btn" id="btn-view-all-activity" type="button">View all →</button>
+            </div>
+            <div class="activity-mini" id="overview-activity"></div>
+          </div>
+        </section>
+
+        <!-- VIEW 3: DIRECT API CHAT -->
+        <section class="view chat-view" id="view-chat">
+          <div class="page-head compact">
             <div>
-              <h2 class="sec-title">Setup &amp; Pro Workflow</h2>
-              <p class="sec-sub">Everything runs silently in the background via this desktop app.</p>
+              <div class="eyebrow">DIRECT API WORKSPACE</div>
+              <h1 class="h1">Studio API Chat</h1>
             </div>
-          </div>
-          <div class="guides-grid">
-            <div class="guide-card">
-              <div class="guide-num">01</div>
-              <h3>Load / Reload the Extension</h3>
-              <p>Open <code>edge://extensions</code> or <code>chrome://extensions</code>, enable <b>Developer mode</b>, load <code>zeroscript-extension</code>, and click <b>Reload (↻)</b> after updating.</p>
-              <button class="btn-outline sm" data-folder="extension">OPEN EXTENSION FOLDER</button>
-            </div>
-            <div class="guide-card">
-              <div class="guide-num">02</div>
-              <h3>Connect Roblox Studio MCP</h3>
-              <p>Open a place in Roblox Studio, open <b>Assistant Settings &gt; MCP Servers</b>, toggle <b>Enable Studio as MCP server</b> on, and run our Health Doctor anytime.</p>
-              <button class="btn-outline sm" id="guide-diag">RUN HEALTH DOCTOR</button>
-            </div>
-            <div class="guide-card">
-              <div class="guide-num">03</div>
-              <h3>Equip Presets &amp; Global Rules</h3>
-              <p>Apply a 1-click skill pack in <b>Skills</b> (UI, Combat VFX, NPC AI, Architecture, Lighting, Networking) and set always-on project rules in <b>Prompts</b>.</p>
-              <button class="btn-outline sm" id="guide-open-env">OPEN SKILLS</button>
-            </div>
-            <div class="guide-card">
-              <div class="guide-num">04</div>
-              <h3>Launch Any of the 12 AIs</h3>
-              <p>Open Claude, ChatGPT, DeepSeek, Gemini, Google AI Studio, Grok, Mistral, Arena or any provider, then click <b>▶︎ Start Roblox agent</b> (or <b>＋ New agent chat</b> on older chats).</p>
-              <button class="btn-primary sm" id="guide-browse-ai">BROWSE PROVIDERS →</button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- ── View: Studio Chat ─────────────────────────────────────────── -->
-      <section class="view" id="view-chat">
-        <div class="chat-shell">
-          <div class="chat-topbar">
-            <div class="chat-bar-left">
-              <div class="chat-model-wrap" id="chat-model-wrap">
-                <button type="button" class="chat-model-btn" id="chat-model-btn" title="Quick switch AI model">
-                  <span class="chat-model-dot"></span>
-                  <span class="chat-model-label" id="chat-model-label">No model added</span>
-                  <span class="chat-model-prov" id="chat-model-prov">Setup</span>
-                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                </button>
-                <div class="chat-model-menu" id="chat-model-menu" hidden></div>
-              </div>
-              <button type="button" class="btn-primary sm chat-add-btn" id="btn-open-add-model">+ ADD MODEL</button>
-              <button type="button" class="chat-studio-chip active" id="btn-chat-tools" title="Auto-started Studio Commands (click to toggle)">
-                <span class="dot-sm"></span>
-                <span id="chat-studio-label">Commands Auto-Active</span>
-              </button>
-            </div>
-            <div class="chat-bar-right">
-              <button type="button" class="btn-outline sm" id="btn-chat-new" title="Start a fresh thread">NEW CHAT</button>
-              <button type="button" class="btn-outline sm" id="btn-chat-clear" title="Clear messages">CLEAR</button>
+            <div class="head-actions">
+              <select class="select" id="chat-profile-select"></select>
+              <select class="select" id="chat-model-select"></select>
+              <button class="btn" id="btn-chat-config" type="button">Configure API</button>
+              <button class="btn" id="btn-chat-clear" type="button">Clear</button>
             </div>
           </div>
 
-          <div class="chat-thread-strip" id="chat-thread-strip"></div>
-
-          <div class="chat-stream" id="chat-stream"></div>
-
-          <form class="chat-composer" id="chat-form">
-            <button type="button" class="chat-scroll-btn" id="chat-scroll-btn" hidden>↓ Latest</button>
-            <div class="chat-slash-menu" id="chat-slash-menu" hidden></div>
-            <div class="chat-input-box">
-              <textarea id="chat-input" rows="1" placeholder="Ask ZeroScript AI or type / for commands (/compact, /studio, /fix, /model)..." autocomplete="off"></textarea>
-              <div class="chat-composer-foot">
-                <div class="chat-foot-left">
-                  <span class="chat-hint" id="chat-hint">Type / for commands · Enter send · Shift+Enter newline</span>
-                  <button type="button" class="chat-ctx-pill" id="chat-ctx-pill" title="Estimated context size — click to run /compact">0 chars</button>
-                </div>
-                <div class="chat-composer-actions">
-                  <button type="button" class="btn-outline sm chat-stop-btn" id="btn-chat-stop" hidden>STOP</button>
-                  <button type="submit" class="btn-primary sm chat-send-btn" id="btn-chat-send">SEND →</button>
-                </div>
-              </div>
+          <div class="card hidden" id="chat-config-panel">
+            <div class="form-grid">
+              <label>Profile Name<input class="input" id="cfg-chat-name" placeholder="OpenRouter / Ollama / OpenAI" /></label>
+              <label>Base URL<input class="input" id="cfg-chat-url" placeholder="https://api.openai.com/v1" /></label>
+              <label>API Key<input class="input" id="cfg-chat-key" type="password" placeholder="sk-... (optional for local)" /></label>
+              <label>Models (comma-separated)<input class="input" id="cfg-chat-models" placeholder="gpt-4o, claude-3.7-sonnet" /></label>
             </div>
-          </form>
-        </div>
-      </section>
-
-      <!-- ── View: AudioLab (ElevenLabs Studio) ──────────────────────── -->
-      <section class="view" id="view-audiolab">
-        <div class="al-topbar">
-          <div class="subtab-group" id="al-mode-tabs">
-            <button type="button" class="subtab active" data-al-mode="sfx">Sound Effects</button>
-            <button type="button" class="subtab" data-al-mode="tts">Voice &amp; Speech</button>
-            <button type="button" class="subtab" data-al-mode="music">Music</button>
-          </div>
-          <div class="al-top-right">
-            <span class="mini-pill accent" id="al-credits-pill">ElevenLabs Ready</span>
-            <button type="button" class="btn-outline sm" id="btn-al-key-toggle">API KEY</button>
-            <button type="button" class="btn-outline sm" id="btn-al-folder">OPEN FOLDER</button>
-          </div>
-        </div>
-
-        <div class="surface-card al-key-drawer" id="al-key-drawer" hidden>
-          <div class="al-key-row">
-            <label style="flex:1">
-              <span>ElevenLabs API Key (<code>xi-api-key</code>)</span>
-              <input type="password" id="al-api-key" placeholder="sk_..." autocomplete="off" />
-            </label>
-            <button type="button" class="btn-outline sm" id="btn-al-key-eye">VIEW</button>
-            <button type="button" class="btn-primary sm" id="btn-al-key-save">SAVE &amp; CONNECT</button>
-          </div>
-          <span class="sec-sub" id="al-key-status" style="margin-top:6px;display:block">Stored locally in app_settings.json</span>
-        </div>
-
-        <div class="al-grid">
-          <!-- Left: Generator Console -->
-          <div class="surface-card al-panel">
-            <div class="al-panel-head">
-              <div>
-                <div class="eyebrow" id="al-panel-eyebrow">— SOUND EFFECTS ENGINE</div>
-                <h2 class="sec-title" id="al-panel-title">Game SFX Generator</h2>
-              </div>
-              <span class="tag accent" id="al-model-badge">eleven_text_to_sound_v2</span>
-            </div>
-
-            <form id="al-form" class="form-stack">
-              <label>
-                <span id="al-prompt-label">Sound Description</span>
-                <textarea id="al-prompt" rows="4" required placeholder="e.g. Crisp crystalline sci-fi UI button click with subtle warm chime"></textarea>
-              </label>
-
-              <div>
-                <div class="al-sub-label">Quick Studio Presets</div>
-                <div class="al-presets" id="al-presets"></div>
-              </div>
-
-              <!-- SFX Controls -->
-              <div class="al-controls" id="al-ctrl-sfx">
-                <div class="form-row">
-                  <label>
-                    <span>SFX Model</span>
-                    <select id="al-sfx-model">
-                      <option value="eleven_text_to_sound_v2">Eleven Sound v2 (Balanced)</option>
-                      <option value="eleven_text_to_sound_v3">Eleven Sound v3 (High Fidelity)</option>
-                    </select>
-                  </label>
-                  <label>
-                    <span>Duration: <b id="al-dur-val">Auto</b></span>
-                    <input type="range" id="al-duration" class="al-slider" min="0" max="22" step="0.5" value="0" />
-                  </label>
-                </div>
-                <div class="form-row" style="align-items:center">
-                  <label>
-                    <span>Prompt Influence: <b id="al-inf-val">0.35</b></span>
-                    <input type="range" id="al-influence" class="al-slider" min="0" max="1" step="0.05" value="0.35" />
-                  </label>
-                  <label class="toggle-row al-mini-toggle">
-                    <span>Seamless Loop</span>
-                    <input type="checkbox" id="al-loop" />
-                  </label>
-                </div>
-              </div>
-
-              <!-- TTS Controls -->
-              <div class="al-controls" id="al-ctrl-tts" hidden>
-                <div class="form-row">
-                  <label>
-                    <span>Voice</span>
-                    <div class="al-voice-row">
-                      <select id="al-voice"></select>
-                      <button type="button" class="btn-outline sm" id="btn-al-preview-voice" title="Preview voice sample">PREVIEW</button>
-                    </div>
-                  </label>
-                  <label>
-                    <span>Speech Model</span>
-                    <select id="al-tts-model">
-                      <option value="eleven_flash_v2_5">Eleven Flash v2.5 (Fastest)</option>
-                      <option value="eleven_multilingual_v2">Eleven Multilingual v2 (Rich)</option>
-                      <option value="eleven_turbo_v2_5">Eleven Turbo v2.5</option>
-                    </select>
-                  </label>
-                </div>
-                <div class="form-row">
-                  <label>
-                    <span>Stability: <b id="al-stab-val">0.50</b></span>
-                    <input type="range" id="al-stability" class="al-slider" min="0" max="1" step="0.05" value="0.5" />
-                  </label>
-                  <label>
-                    <span>Similarity: <b id="al-sim-val">0.75</b></span>
-                    <input type="range" id="al-similarity" class="al-slider" min="0" max="1" step="0.05" value="0.75" />
-                  </label>
-                </div>
-              </div>
-
-              <!-- Music Controls -->
-              <div class="al-controls" id="al-ctrl-music" hidden>
-                <div class="form-row" style="align-items:center">
-                  <label>
-                    <span>Track Length: <b id="al-mlen-val">15s</b></span>
-                    <input type="range" id="al-music-len" class="al-slider" min="5" max="90" step="5" value="15" />
-                  </label>
-                  <label class="toggle-row al-mini-toggle">
-                    <span>Instrumental Only</span>
-                    <input type="checkbox" id="al-instrumental" checked />
-                  </label>
-                </div>
-              </div>
-
-              <div class="form-actions between" style="margin-top:4px">
-                <span class="form-msg" id="al-gen-msg"></span>
-                <button type="submit" class="btn-primary al-gen-btn" id="btn-al-generate">GENERATE AUDIO ✦</button>
-              </div>
-            </form>
-          </div>
-
-          <!-- Right: Live Spectrum Player & Library -->
-          <div class="al-right-col">
-            <div class="surface-card al-deck">
-              <div class="al-deck-head">
-                <div>
-                  <div class="eyebrow">— MASTER DECK</div>
-                  <div class="al-now-title" id="al-now-title">Ready to synthesize</div>
-                  <div class="al-now-sub" id="al-now-sub">Generate SFX, dialogue, or music to inspect &amp; export MP3s</div>
-                </div>
-                <span class="tag" id="al-now-tag">IDLE</span>
-              </div>
-
-              <div class="al-viz-wrap">
-                <canvas id="al-viz" width="460" height="84"></canvas>
-              </div>
-
-              <div class="al-player-bar">
-                <button type="button" class="btn-primary sm al-play-btn" id="btn-al-play" disabled>▶ PLAY</button>
-                <input type="range" id="al-scrub" class="al-slider al-scrub" min="0" max="100" value="0" disabled />
-                <span class="al-time" id="al-time">0:00 / 0:00</span>
-                <button type="button" class="btn-outline sm" id="btn-al-download" disabled>SAVE MP3</button>
-                <button type="button" class="btn-primary sm" id="btn-al-import" disabled title="Insert Sound into Roblox Studio SoundService">IMPORT TO STUDIO</button>
-              </div>
-              <audio id="al-audio" hidden></audio>
-            </div>
-
-            <div class="surface-card al-library">
-              <div class="al-lib-head">
-                <div>
-                  <div class="eyebrow">— GENERATED CLIPS</div>
-                  <div class="sec-sub" style="margin:0" id="al-lib-count">0 saved clips in audiolab/</div>
-                </div>
-                <div class="filter-pills" id="al-lib-filters">
-                  <button type="button" class="filter-pill active" data-alf="all">All</button>
-                  <button type="button" class="filter-pill" data-alf="sfx">SFX</button>
-                  <button type="button" class="filter-pill" data-alf="tts">Voice</button>
-                  <button type="button" class="filter-pill" data-alf="music">Music</button>
-                </div>
-              </div>
-              <div class="al-lib-list" id="al-lib-list"></div>
+            <div class="row-end">
+              <button class="btn" id="btn-chat-fetch-models" type="button">Fetch Models</button>
+              <button class="btn primary" id="btn-chat-save-profile" type="button">Save Profile</button>
             </div>
           </div>
-        </div>
-      </section>
 
-      <!-- ── View: Activity ───────────────────────────────────────────── -->
-      <section class="view" id="view-activity">
-        <div class="kpi-grid">
-          <div class="kpi-card">
-            <div class="kpi-top"><span class="kpi-label">TOTAL CALLS</span><span class="kpi-idx">01</span></div>
-            <div class="kpi-val" id="act-total">0</div>
-            <div class="kpi-sub">Commands executed this session</div>
+          <div class="chat-feed" id="chat-feed">
+            <div class="empty-state">Use <strong>AI Workspace</strong> for free web AIs, or configure any OpenAI-compatible API endpoint here.</div>
           </div>
-          <div class="kpi-card">
-            <div class="kpi-top"><span class="kpi-label">SUCCEEDED</span><span class="kpi-idx">02</span></div>
-            <div class="kpi-val" id="act-ok">0</div>
-            <div class="kpi-sub" id="act-rate">100% success rate</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-top"><span class="kpi-label">ERRORS</span><span class="kpi-idx">03</span></div>
-            <div class="kpi-val" id="act-err">0</div>
-            <div class="kpi-sub">Failed or timed out calls</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-top"><span class="kpi-label">AVG LATENCY</span><span class="kpi-idx">04</span></div>
-            <div class="kpi-val" id="act-ms">0ms</div>
-            <div class="kpi-sub">Round-trip execution speed</div>
-          </div>
-        </div>
 
-        <div class="toolbar-row" style="margin-top:16px">
-          <div class="filter-pills" id="activity-filters">
-            <button class="filter-pill active" data-af="all">All</button>
-            <button class="filter-pill" data-af="ok">Succeeded</button>
-            <button class="filter-pill" data-af="err">Errors</button>
+          <div class="chat-composer">
+            <textarea class="textarea" id="chat-input" rows="2" placeholder="Ask the model to build or inspect something in Roblox Studio..."></textarea>
+            <button class="btn primary" id="btn-chat-send" type="button">Send</button>
           </div>
-          <div class="toolbar-actions">
-            <input type="search" id="activity-search" class="search-input" placeholder="Filter tool calls..." />
-            <button class="btn-outline sm" id="btn-export-activity">EXPORT JSON</button>
-            <button class="btn-outline sm" id="btn-clear-activity">CLEAR TIMELINE</button>
-          </div>
-        </div>
+        </section>
 
-        <div class="activity-list" id="activity-list"></div>
-      </section>
-
-      <!-- ── View: Skills (Environment) ───────────────────────────────── -->
-      <section class="view" id="view-environment">
-        <div class="presets-panel">
-          <div class="presets-head">
+        <!-- VIEW 4: SKILLS -->
+        <section class="view scroll-view" id="view-skills">
+          <div class="page-head">
             <div>
-              <div class="eyebrow">ONE-CLICK SKILL LOADOUTS</div>
-              <div class="presets-sub">Switch presets to load only the engineering playbooks your game needs right now.</div>
+              <div class="eyebrow">PLAYBOOK LIBRARY</div>
+              <h1 class="h1">Agent Skills</h1>
             </div>
-          </div>
-          <div class="presets-row" id="presets-row"></div>
-        </div>
-
-        <div class="toolbar-row">
-          <div class="filter-pills" id="skill-filters">
-            <button class="filter-pill active" data-cat="All">All</button>
-            <button class="filter-pill" data-cat="UI">UI</button>
-            <button class="filter-pill" data-cat="Building">Building</button>
-            <button class="filter-pill" data-cat="Game Cloning">Game Cloning</button>
-            <button class="filter-pill" data-cat="Animations">Animations</button>
-            <button class="filter-pill" data-cat="Cutscenes">Cutscenes</button>
-            <button class="filter-pill" data-cat="Combat &amp; VFX">Combat &amp; VFX</button>
-            <button class="filter-pill" data-cat="Scripting">Scripting</button>
-            <button class="filter-pill" data-cat="Gameplay">Gameplay</button>
-            <button class="filter-pill" data-cat="Polish">Polish</button>
-            <button class="filter-pill" data-cat="Optimization">Optimization</button>
-            <button class="filter-pill" data-cat="Custom">Custom</button>
-          </div>
-          <div class="toolbar-actions">
-            <input type="search" id="skill-search" class="search-input" placeholder="Search skills..." />
-            <button class="btn-outline sm" id="btn-import-skill">IMPORT .MD</button>
-            <input type="file" id="skill-import-file" accept=".md,.markdown,.txt" hidden />
-            <button class="btn-outline sm" data-folder="skills">FOLDER</button>
-            <button class="btn-primary sm" id="btn-new-skill">+ NEW SKILL</button>
-          </div>
-        </div>
-
-        <div class="skills-grid" id="skills-grid"></div>
-      </section>
-
-      <!-- ── View: Toolkit (Advanced Debugger, Auditor, Modules, Styles & Memory) ── -->
-      <section class="view" id="view-toolkit">
-        <div class="subtab-bar tk-subtabs">
-          <div class="subtab-group">
-            <button class="tk-tab active" data-tktab="debugger">Advanced Debugger <span class="count-pill">NEW</span></button>
-            <button class="tk-tab" data-tktab="auditor">Luau Auditor (60 Gates)</button>
-            <button class="tk-tab" data-tktab="modules">Luau Modules <span class="count-pill" id="tk-mod-count">19</span></button>
-            <button class="tk-tab" data-tktab="guides">Style &amp; Bug Guide</button>
-            <button class="tk-tab" data-tktab="memory">Project Memory <span class="count-pill" id="tk-mem-count">0</span></button>
-          </div>
-          <div class="telemetry-chips">
-            <span class="mini-pill accent">analyze_luau READY</span>
-          </div>
-        </div>
-
-        <!-- Toolkit Tab 0: Advanced Debugger (analyze_luau) -->
-        <div class="tk-panel active" id="tk-debugger">
-          <div class="audit-layout">
-            <div class="surface-card tk-card">
-              <div class="section-head tight">
-                <div>
-                  <h2 class="sec-title">Advanced Luau Debugger &amp; Repair</h2>
-                  <p class="sec-sub">Deep root-cause diagnosis, dependency tracing, exploit scanning &amp; automated security/bug repair via <code>analyze_luau</code>.</p>
-                </div>
-                <span class="tag accent">Deep Engine</span>
-              </div>
-
-              <div class="form-stack" style="margin-top:12px">
-                <div class="form-row">
-                  <label>
-                    <span>Script Name / Path</span>
-                    <input type="text" id="dbg-filename" value="CombatHandler.server.luau" placeholder="CombatHandler.server.luau" />
-                  </label>
-                  <label>
-                    <span>Execution Context</span>
-                    <select id="dbg-context">
-                      <option value="server">Server (Script / ServerScriptService)</option>
-                      <option value="client">Client (LocalScript / StarterGui)</option>
-                      <option value="shared">Shared (ReplicatedStorage ModuleScript)</option>
-                      <option value="unknown">Auto / Unknown</option>
-                    </select>
-                  </label>
-                </div>
-
-                <label>
-                  <span>Console Runtime Error (Optional — matches exact line &amp; root cause)</span>
-                  <input type="text" id="dbg-runtime-err" placeholder="e.g. ServerScriptService.CombatHandler:6: attempt to index nil with 'Character'" />
-                </label>
-
-                <label>
-                  <span>Luau Source Code</span>
-                  <textarea id="dbg-code-input" class="audit-code" rows="13" placeholder="Paste any buggy or insecure Luau script here to inspect root causes, dependencies &amp; auto-repair..."></textarea>
-                </label>
-
-                <div class="form-actions between">
-                  <div class="form-actions">
-                    <button type="button" class="btn-primary sm" id="btn-run-debug">ANALYZE &amp; REPAIR</button>
-                    <button type="button" class="btn-outline sm" id="btn-dbg-demo">LOAD SAMPLE BUGS</button>
-                    <button type="button" class="btn-outline sm" id="btn-dbg-clear">CLEAR</button>
-                  </div>
-                  <div class="form-actions">
-                    <button type="button" class="btn-outline sm" id="btn-dbg-apply">APPLY FIX TO EDITOR</button>
-                    <button type="button" class="btn-outline sm" id="btn-dbg-ai-prompt">COPY AI DEBUG PROMPT</button>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div class="audit-right">
-              <div class="kpi-grid">
-                <div class="kpi-card">
-                  <div class="kpi-top"><span class="kpi-label">QUALITY</span><span class="kpi-idx">01</span></div>
-                  <div class="kpi-val" id="dbg-score">--</div>
-                  <div class="kpi-sub" id="dbg-grade-sub">Run analyze_luau</div>
-                </div>
-                <div class="kpi-card">
-                  <div class="kpi-top"><span class="kpi-label">RUNTIME BUGS</span><span class="kpi-idx">02</span></div>
-                  <div class="kpi-val" id="dbg-errs">0</div>
-                  <div class="kpi-sub">Block / nil / yield errors</div>
-                </div>
-                <div class="kpi-card">
-                  <div class="kpi-top"><span class="kpi-label">EXPLOIT RISKS</span><span class="kpi-idx">03</span></div>
-                  <div class="kpi-val" id="dbg-sec">0</div>
-                  <div class="kpi-sub">Remote / trust / DataStore</div>
-                </div>
-                <div class="kpi-card">
-                  <div class="kpi-top"><span class="kpi-label">DEPENDENCIES</span><span class="kpi-idx">04</span></div>
-                  <div class="kpi-val" id="dbg-deps">0</div>
-                  <div class="kpi-sub" id="dbg-conn-sub">Services, requires, remotes</div>
-                </div>
-              </div>
-
-              <div class="findings-list" id="dbg-results">
-                <div class="surface-card tk-card"><div class="sec-sub">Paste Luau code (plus an optional Studio error string) and click <b>Analyze &amp; Repair</b> to inspect root causes, trace dependencies, and generate hardened fixed code.</div></div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Toolkit Tab 1: 60-Gate Luau Auditor -->
-        <div class="tk-panel" id="tk-auditor">
-          <div class="audit-layout">
-            <div class="surface-card tk-card">
-              <div class="section-head tight">
-                <div>
-                  <h2 class="sec-title">60-Gate Static Luau Auditor</h2>
-                  <p class="sec-sub">Checks Remote security, UpdateAsync yields, memory leaks, nil receivers, division by zero &amp; require cycles.</p>
-                </div>
-                <div class="mode-switch">
-                  <button type="button" class="mode-btn active" data-audit-mode="code">PASTE CODE</button>
-                  <button type="button" class="mode-btn" data-audit-mode="dir">SCAN FOLDER</button>
-                </div>
-              </div>
-
-              <div class="form-stack" style="margin-top:12px">
-                <div class="form-row" id="audit-code-meta">
-                  <label>
-                    <span>Script Name / Path</span>
-                    <input type="text" id="audit-filename" value="CombatHandler.server.luau" placeholder="CombatHandler.server.luau" />
-                  </label>
-                  <label>
-                    <span>Execution Context</span>
-                    <select id="audit-context">
-                      <option value="server">Server (Script / ServerScriptService)</option>
-                      <option value="client">Client (LocalScript / StarterGui)</option>
-                      <option value="shared">Shared (ReplicatedStorage ModuleScript)</option>
-                      <option value="unknown">Auto / Unknown</option>
-                    </select>
-                  </label>
-                </div>
-
-                <label id="audit-dir-wrap" hidden>
-                  <span>Local Project Folder Path (Rojo / .luau tree)</span>
-                  <input type="text" id="audit-dir-input" placeholder="C:\Users\User\MyRobloxProject\src" />
-                </label>
-
-                <label id="audit-code-wrap">
-                  <span>Luau Source Code</span>
-                  <textarea id="audit-code-input" class="audit-code" rows="15" placeholder="Paste any Roblox Luau script here to inspect all 60 Aegis + Omni gates..."></textarea>
-                </label>
-
-                <div class="form-actions between">
-                  <div class="form-actions">
-                    <button type="button" class="btn-primary sm" id="btn-run-audit">RUN 60-GATE AUDIT</button>
-                    <button type="button" class="btn-outline sm" id="btn-audit-demo">LOAD SAMPLE BUGS</button>
-                    <button type="button" class="btn-outline sm" id="btn-audit-clear">CLEAR</button>
-                  </div>
-                  <button type="button" class="btn-outline sm" id="btn-audit-fix-prompt">COPY AI FIX PROMPT</button>
-                </div>
-              </div>
-            </div>
-
-            <div class="audit-right">
-              <div class="kpi-grid">
-                <div class="kpi-card">
-                  <div class="kpi-top"><span class="kpi-label">VERDICT</span><span class="kpi-idx">01</span></div>
-                  <div class="kpi-val" id="aud-status">READY</div>
-                  <div class="kpi-sub" id="aud-mode-sub">60 gates active</div>
-                </div>
-                <div class="kpi-card">
-                  <div class="kpi-top"><span class="kpi-label">HIGH PRIORITY</span><span class="kpi-idx">02</span></div>
-                  <div class="kpi-val" id="aud-high">0</div>
-                  <div class="kpi-sub">Security / persistence / nil</div>
-                </div>
-                <div class="kpi-card">
-                  <div class="kpi-top"><span class="kpi-label">MEDIUM / LOW</span><span class="kpi-idx">03</span></div>
-                  <div class="kpi-val" id="aud-med">0</div>
-                  <div class="kpi-sub">Leaks, waits &amp; hygiene</div>
-                </div>
-                <div class="kpi-card">
-                  <div class="kpi-top"><span class="kpi-label">GATES HIT</span><span class="kpi-idx">04</span></div>
-                  <div class="kpi-val" id="aud-gates">0</div>
-                  <div class="kpi-sub" id="aud-lines-sub">0 lines inspected</div>
-                </div>
-              </div>
-
-              <div class="findings-list" id="audit-findings-list">
-                <div class="surface-card tk-card"><div class="sec-sub">Click <b>Load Sample Bugs</b> or paste your own Luau script and hit <b>Run 60-Gate Audit</b>. Connected AIs can also call <code>audit_luau</code> automatically.</div></div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Toolkit Tab 2: 19 Battle-Tested Luau Starter Modules -->
-        <div class="tk-panel" id="tk-modules">
-          <div class="toolbar-row">
-            <div class="filter-pills" id="mod-filters">
-              <button class="filter-pill active" data-mcat="All">All (19)</button>
-              <button class="filter-pill" data-mcat="Server Security">Server Security</button>
-              <button class="filter-pill" data-mcat="Client UI &amp; Feel">Client UI &amp; Feel</button>
-              <button class="filter-pill" data-mcat="General Utility">General Utility</button>
-              <button class="filter-pill" data-mcat="Diagnostics">Diagnostics</button>
-            </div>
-            <div class="toolbar-actions">
-              <input type="search" id="mod-search" class="search-input" placeholder="Search 19 Luau modules..." />
-              <button class="btn-outline sm" data-folder="modules">FOLDER</button>
-            </div>
-          </div>
-          <div class="skills-grid" id="modules-grid"></div>
-        </div>
-
-        <!-- Toolkit Tab 3: Smart Skill Router + 12-Genre Style Vocab + Bug Recovery -->
-        <div class="tk-panel" id="tk-guides">
-          <div class="surface-card tk-card router-box">
-            <div class="section-head tight">
-              <div>
-                <h2 class="sec-title">Smart Skill &amp; Module Router</h2>
-                <p class="sec-sub">Describe any Roblox game feature to preview which AAA Playbooks, Genre Style &amp; Starter Modules to load first.</p>
-              </div>
-              <button type="button" class="btn-outline sm" id="btn-copy-routed-prompt">COPY OPTIMIZED PROMPT</button>
-            </div>
-            <form id="router-form" class="router-input-row">
-              <input type="text" id="router-query" placeholder="e.g. Build an anime sword combo + dupe-proof trading + spring pet followers" />
-              <button type="submit" class="btn-primary sm">ROUTE TASK</button>
-            </form>
-            <div class="router-results" id="router-results">
-              <div class="sec-sub">Type any game prompt above or ask your AI directly — AIs also have <code>route_skills</code> built in.</div>
+            <div class="head-actions">
+              <button class="btn" id="btn-open-skills-dir" type="button">Open Folder</button>
+              <button class="btn primary" id="btn-new-skill" type="button">+ New Skill</button>
             </div>
           </div>
 
-          <div class="guides-split">
-            <div class="surface-card tk-card">
-              <div class="section-head tight">
-                <div>
-                  <h2 class="sec-title">12-Genre Style Vocabulary &amp; Anti-Slop</h2>
-                  <p class="sec-sub">Concrete geometry, palette, lighting &amp; HUD grammar across 12 Roblox genres.</p>
-                </div>
-                <button type="button" class="btn-outline sm" id="btn-copy-style-brief">COPY STYLE BRIEF</button>
-              </div>
-              <div class="filter-pills" id="style-genre-pills" style="margin:12px 0"></div>
-              <div class="style-tokens-grid" id="style-tokens-grid"></div>
-              <details class="antislop-box">
-                <summary>Anti-Slop Production Rubric (UI, Models, Animation, VFX &amp; Code)</summary>
-                <div class="antislop-body" id="antislop-body"></div>
-              </details>
+          <div class="ws-filter-bar">
+            <div class="search-box">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+              <input type="text" id="skill-search" placeholder="Search skills by name, category, or keyword..." />
             </div>
-
-            <div class="surface-card tk-card">
-              <div class="section-head tight">
-                <div>
-                  <h2 class="sec-title">Bug Recovery Recipes</h2>
-                  <p class="sec-sub">Structured Symptom → Probe → Repair → Retest guides.</p>
-                </div>
-                <input type="search" id="recovery-search" class="search-input" placeholder="Search bugs (foot slide, dupe, lag)..." />
-              </div>
-              <div class="recovery-list" id="recovery-list"></div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Toolkit Tab 4: Local Project Memory Ledger -->
-        <div class="tk-panel" id="tk-memory">
-          <div class="memory-layout">
-            <div class="surface-card tk-card">
-              <div class="section-head tight">
-                <div>
-                  <h2 class="sec-title">Add Project Memory Entry</h2>
-                  <p class="sec-sub">Shared architecture facts readable by any connected AI via <code>memory_read</code> &amp; <code>memory_write</code>.</p>
-                </div>
-              </div>
-              <form id="memory-form" class="form-stack" style="margin-top:12px">
-                <div class="form-row">
-                  <label>
-                    <span>Project Name</span>
-                    <input type="text" id="mem-project" value="default" placeholder="default" />
-                  </label>
-                  <label>
-                    <span>Entry Key</span>
-                    <input type="text" id="mem-key" required placeholder="e.g. combat-owner or ui-palette" />
-                  </label>
-                </div>
-                <div class="form-row">
-                  <label>
-                    <span>Kind</span>
-                    <select id="mem-kind">
-                      <option value="decision">decision</option>
-                      <option value="project">project</option>
-                      <option value="style">style</option>
-                      <option value="asset">asset</option>
-                      <option value="failure">failure</option>
-                      <option value="progress">progress</option>
-                    </select>
-                  </label>
-                  <label>
-                    <span>Confidence State</span>
-                    <select id="mem-state">
-                      <option value="observed">observed (verified)</option>
-                      <option value="proposed">proposed</option>
-                    </select>
-                  </label>
-                </div>
-                <label>
-                  <span>Value (architecture summary, instance paths, conventions — no secrets)</span>
-                  <textarea id="mem-value" rows="5" required placeholder="e.g. ServerScriptService.CombatService owns M1 validation via AttackWindow + TokenBucket; Remotes live in ReplicatedStorage.Remotes."></textarea>
-                </label>
-                <div class="form-actions between">
-                  <span class="form-msg" id="mem-form-msg"></span>
-                  <button type="submit" class="btn-primary sm">SAVE MEMORY ENTRY</button>
-                </div>
-              </form>
-            </div>
-
-            <div class="surface-card tk-card">
-              <div class="section-head tight">
-                <div>
-                  <h2 class="sec-title">Saved Architecture Memory</h2>
-                  <p class="sec-sub">Revision-tracked local JSON ledger (never stores keys or tokens).</p>
-                </div>
-                <div class="toolbar-actions">
-                  <input type="search" id="mem-search" class="search-input" placeholder="Search memory..." />
-                  <button type="button" class="btn-outline sm" id="btn-clear-memory">CLEAR ALL</button>
-                </div>
-              </div>
-              <div class="memory-list" id="memory-list" style="margin-top:12px"></div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- ── View: Prompts Studio ─────────────────────────────────────── -->
-      <section class="view" id="view-prompts">
-        <div class="prompts-layout">
-          <div class="surface-card">
-            <div class="section-head tight">
-              <div>
-                <h2 class="sec-title">Global Studio Instructions</h2>
-                <p class="sec-sub">Automatically appended to the system prompt on EVERY new chat across all 12 AI providers.</p>
-              </div>
-              <span class="tag accent">Synced Live</span>
-            </div>
-            <form id="global-prompt-form" class="form-stack">
-              <textarea id="global-prompt-input" rows="5" placeholder="Example: Always write --!strict Luau with type exports. Use ReplicatedStorage.Shared for shared modules. Keep all UI obsidian dark (#0A0B0F) with #38BDF8 cyan accents."></textarea>
-              <div class="form-actions between">
-                <div class="form-actions">
-                  <button type="submit" class="btn-primary sm">SAVE &amp; SYNC TO ALL AIS</button>
-                  <button type="button" class="btn-outline sm" id="btn-clear-global-prompt">CLEAR</button>
-                </div>
-                <span class="form-msg" id="global-prompt-msg"></span>
-              </div>
-            </form>
+            <div class="pill-group" id="skill-cats"></div>
           </div>
 
-          <div class="prompts-split">
+          <div class="skills-grid" id="skills-grid"></div>
+        </section>
+
+        <!-- VIEW 5: TOOLKIT & VFX -->
+        <section class="view scroll-view" id="view-toolkit">
+          <div class="page-head">
             <div>
-              <div class="section-head tight">
-                <div>
-                  <h2 class="sec-title">AAA Starter Prompts</h2>
-                  <p class="sec-sub">Pre-tuned prompts that trigger your Pro Skills immediately on Turn 1.</p>
+              <div class="eyebrow">DEVELOPER WORKBENCH</div>
+              <h1 class="h1">Toolkit &amp; VFX Engine</h1>
+            </div>
+            <div class="pill-group" id="toolkit-tabs">
+              <button class="pill active" data-tab="auditor" type="button">Luau Auditor</button>
+              <button class="pill" data-tab="modules" type="button">19 Luau Modules</button>
+              <button class="pill" data-tab="vfx" type="button">VFX Generator</button>
+              <button class="pill" data-tab="memory" type="button">Project Memory</button>
+            </div>
+          </div>
+
+          <div class="tk-panel active" id="tk-auditor">
+            <div class="card">
+              <div class="card-head">
+                <h2>Static Luau Security &amp; Quality Auditor</h2>
+                <button class="btn primary" id="btn-run-audit" type="button">Run Audit</button>
+              </div>
+              <textarea class="textarea code" id="audit-code" rows="10" placeholder="-- Paste Luau script here to scan for Remote vulnerabilities, leaks, and bugs..."></textarea>
+              <pre class="code-out" id="audit-output">Paste Luau code and click Run Audit.</pre>
+            </div>
+          </div>
+
+          <div class="tk-panel" id="tk-modules">
+            <div class="modules-layout">
+              <div class="modules-list" id="modules-list"></div>
+              <div class="card module-preview">
+                <div class="card-head">
+                  <h2 id="mod-title">Select a Luau Module</h2>
+                  <button class="btn small" id="btn-copy-mod" type="button">Copy Luau</button>
+                </div>
+                <pre class="code-out tall" id="mod-code">Choose any starter module on the left to inspect and copy.</pre>
+              </div>
+            </div>
+          </div>
+
+          <div class="tk-panel" id="tk-vfx">
+            <div class="card">
+              <div class="card-head">
+                <h2>Universal Roblox VFX Luau Generator</h2>
+                <div class="head-actions">
+                  <button class="btn" id="btn-vfx-copy" type="button">Copy Luau</button>
+                  <button class="btn primary" id="btn-vfx-run" type="button">Run in Studio</button>
                 </div>
               </div>
-              <div class="prompts-grid" id="starter-prompts-grid"></div>
+              <div class="form-grid four">
+                <label>Preset
+                  <select class="select" id="vfx-preset">
+                    <option value="slash">Anime Sword Slash</option>
+                    <option value="impact">Ground Slam Impact</option>
+                    <option value="aura">Powerup Aura</option>
+                    <option value="portal">Void Portal Ring</option>
+                    <option value="lightning">Chain Lightning Burst</option>
+                    <option value="heal">Healing Nova</option>
+                  </select>
+                </label>
+                <label>Primary Color<input class="input" id="vfx-color" type="color" value="#6366f1" /></label>
+                <label>Scale<input class="input" id="vfx-scale" type="number" step="0.25" min="0.25" max="10" value="1.5" /></label>
+                <label>Lifetime (s)<input class="input" id="vfx-life" type="number" step="0.25" min="0.5" max="15" value="2.5" /></label>
+              </div>
+              <pre class="code-out tall" id="vfx-code"></pre>
             </div>
+          </div>
 
+          <div class="tk-panel" id="tk-memory">
+            <div class="card">
+              <div class="card-head">
+                <h2>Local Project Memory</h2>
+                <button class="btn primary small" id="btn-mem-save" type="button">Save Entry</button>
+              </div>
+              <div class="form-grid">
+                <label>Key<input class="input" id="mem-key" placeholder="e.g. combat_architecture" /></label>
+                <label>Value<input class="input" id="mem-val" placeholder="e.g. Server-authoritative hitboxes in ServerScriptService/Combat" /></label>
+              </div>
+              <div class="mem-list" id="mem-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 6: AUDIOLAB -->
+        <section class="view scroll-view" id="view-audiolab">
+          <div class="page-head">
             <div>
-              <div class="section-head tight">
-                <div>
-                  <h2 class="sec-title">My Prompt Library</h2>
-                  <p class="sec-sub">Reusable instructions and templates saved in your workspace.</p>
-                </div>
-                <button class="btn-primary sm" id="btn-new-prompt">+ SAVE PROMPT</button>
-              </div>
-              <div class="prompts-grid" id="custom-prompts-grid"></div>
+              <div class="eyebrow">ELEVENLABS SOUND STUDIO</div>
+              <h1 class="h1">AudioLab</h1>
             </div>
+            <button class="btn" id="btn-audio-folder" type="button">Open Audio Folder</button>
           </div>
-        </div>
-      </section>
 
-      <!-- ── View: Connections (Apps, Doctor & Servers) ───────────────── -->
-      <section class="view" id="view-connections">
-        <div class="conn-layout">
-          <div class="conn-left">
-            <div class="surface-card" style="margin-bottom:16px">
-              <div class="section-head tight">
-                <div>
-                  <h2 class="sec-title">System Health Doctor</h2>
-                  <p class="sec-sub">Checks WebSocket bridge, Extension parity, StudioMCP binary, and Port 13469 conflicts.</p>
-                </div>
-                <div class="toolbar-actions">
-                  <button class="btn-outline sm" id="btn-copy-diag">COPY REPORT</button>
-                  <button class="btn-primary sm" id="btn-run-diag">RUN CHECK</button>
-                </div>
+          <div class="two-col">
+            <div class="card">
+              <div class="card-head"><h2>ElevenLabs API Key</h2></div>
+              <div class="inline-row">
+                <input class="input" id="audio-api-key" type="password" placeholder="sk_..." />
+                <button class="btn primary" id="btn-audio-save-key" type="button">Save Key</button>
               </div>
-              <div class="diag-list" id="diag-list">
-                <div class="sec-sub">Click "Run Check" to inspect your environment.</div>
+              <p class="muted" id="audio-key-status">Not configured</p>
+
+              <div class="card-head" style="margin-top:18px;"><h2>Generate SFX</h2></div>
+              <textarea class="textarea" id="audio-prompt" rows="3" placeholder="e.g. Heavy sci-fi energy sword swing with metallic shimmer"></textarea>
+              <div class="inline-row" style="margin-top:10px;">
+                <input class="input" id="audio-duration" type="number" min="0.5" max="22" step="0.5" value="2.5" style="max-width:110px" />
+                <button class="btn primary" id="btn-audio-gen" type="button">Generate Audio</button>
               </div>
             </div>
 
-            <div class="section-head tight">
-              <div>
-                <h2 class="sec-title">MCP Servers</h2>
-                <p class="sec-sub">Hot-managed stdio MCP processes hosted by ZeroScript.</p>
-              </div>
-              <button class="btn-outline sm" id="btn-restart-all">RESTART ALL</button>
+            <div class="card">
+              <div class="card-head"><h2>Generated Library</h2></div>
+              <div class="audio-list" id="audio-list"></div>
             </div>
-            <div class="servers-list" id="servers-list"></div>
+          </div>
+        </section>
 
-            <div class="add-server-card">
-              <h3 class="card-heading">Add Addon MCP Server</h3>
-              <form id="add-server-form" class="form-stack">
-                <div class="form-row">
-                  <label>
-                    <span>Server ID</span>
-                    <input type="text" id="srv-id" placeholder="github" required />
-                  </label>
-                  <label>
-                    <span>Command</span>
-                    <input type="text" id="srv-cmd" placeholder="npx" required />
-                  </label>
-                </div>
-                <label>
-                  <span>Arguments (space separated)</span>
-                  <input type="text" id="srv-args" placeholder="-y @modelcontextprotocol/server-github" />
-                </label>
-                <label>
-                  <span>Environment JSON (optional)</span>
-                  <input type="text" id="srv-env" placeholder='{"API_KEY": "..."}' />
-                </label>
-                <div class="form-actions">
-                  <button type="submit" class="btn-primary sm">ADD &amp; CONNECT</button>
-                  <span class="form-msg" id="add-server-msg"></span>
-                </div>
-              </form>
+        <!-- VIEW 7: ACTIVITY & LOGS -->
+        <section class="view scroll-view" id="view-activity">
+          <div class="page-head">
+            <div>
+              <div class="eyebrow">TELEMETRY</div>
+              <h1 class="h1">Activity &amp; Bridge Logs</h1>
+            </div>
+            <div class="head-actions">
+              <button class="btn" id="btn-refresh-logs" type="button">Refresh</button>
+              <button class="btn danger" id="btn-clear-activity" type="button">Clear Activity</button>
             </div>
           </div>
 
-          <div class="conn-right">
-            <div class="section-head tight">
-              <div>
-                <h2 class="sec-title">Live Commands</h2>
-                <p class="sec-sub" id="tools-count-sub">0 commands loaded · click any command to copy JSON</p>
-              </div>
-              <input type="search" id="tool-search" class="search-input" placeholder="Search commands..." />
+          <div class="two-col">
+            <div class="card">
+              <div class="card-head"><h2>Tool Calls</h2></div>
+              <div class="activity-list" id="activity-list"></div>
             </div>
-            <div class="tools-list" id="tools-list"></div>
-          </div>
-        </div>
-      </section>
-
-      <!-- ── View: Settings ───────────────────────────────────────────── -->
-      <section class="view" id="view-settings">
-        <div class="settings-grid">
-          <div class="settings-card">
-            <h2 class="sec-title">Appearance &amp; Workspace</h2>
-            <p class="sec-sub">Customize your ZeroScript visual theme and background behavior.</p>
-
-            <form id="settings-form" class="form-stack" style="margin-top:14px">
-              <label>
-                <span>Display Name</span>
-                <input type="text" id="set-username" maxlength="40" placeholder="Builder" />
-              </label>
-
-              <div>
-                <div class="field-caption">Accent Theme</div>
-                <div class="accent-swatches" id="accent-swatches">
-                  <button type="button" class="swatch active" data-accent-pick="indigo"><span class="sw-dot" style="background:#818cf8"></span>Indigo</button>
-                  <button type="button" class="swatch" data-accent-pick="cyan"><span class="sw-dot" style="background:#38bdf8"></span>Cyan</button>
-                  <button type="button" class="swatch" data-accent-pick="emerald"><span class="sw-dot" style="background:#34d399"></span>Emerald</button>
-                  <button type="button" class="swatch" data-accent-pick="amber"><span class="sw-dot" style="background:#fbbf24"></span>Amber</button>
-                  <button type="button" class="swatch" data-accent-pick="crimson"><span class="sw-dot" style="background:#f43f5e"></span>Crimson</button>
-                  <button type="button" class="swatch" data-accent-pick="prism"><span class="sw-dot" style="background:linear-gradient(135deg,#38bdf8,#c084fc,#f472b6)"></span>Prism</button>
-                </div>
-              </div>
-
-              <label class="toggle-row">
-                <div>
-                  <div class="toggle-title">Liquid Glass Mode</div>
-                  <div class="toggle-sub">Apple-style translucent blown glass with curved specular rims and live atmospheric refraction.</div>
-                </div>
-                <input type="checkbox" id="set-liquid-glass" checked />
-              </label>
-
-              <div>
-                <div class="field-caption">Liquid Glass Backdrop</div>
-                <div class="accent-swatches" id="backdrop-swatches">
-                  <button type="button" class="swatch active" data-backdrop-pick="sunset"><span class="sw-dot" style="background:linear-gradient(135deg,#3c4e6b,#f7c58a,#1d2229)"></span>Sunset Skyline</button>
-                  <button type="button" class="swatch" data-backdrop-pick="aurora"><span class="sw-dot" style="background:linear-gradient(135deg,#0f172a,#34d399,#818cf8)"></span>Aurora Sky</button>
-                  <button type="button" class="swatch" data-backdrop-pick="ocean"><span class="sw-dot" style="background:linear-gradient(135deg,#0c4a6e,#38bdf8,#fef3c7)"></span>Deep Ocean</button>
-                  <button type="button" class="swatch" data-backdrop-pick="midnight"><span class="sw-dot" style="background:linear-gradient(135deg,#090a14,#6366f1,#ec4899)"></span>Midnight Neon</button>
-                </div>
-              </div>
-
-              <div>
-                <div class="field-caption">Glass Refraction Style</div>
-                <div class="accent-swatches" id="glass-style-pills">
-                  <button type="button" class="swatch active" data-glass-pick="liquid">Liquid Glass</button>
-                  <button type="button" class="swatch" data-glass-pick="frosted">Frosted Dark</button>
-                  <button type="button" class="swatch" data-glass-pick="crystal">Crystal Clear</button>
-                </div>
-              </div>
-
-              <label class="toggle-row">
-                <div>
-                  <div class="toggle-title">UI Acoustic Feedback Sounds</div>
-                  <div class="toggle-sub">Subtle non-intrusive crystal clicks &amp; soft chimes for tabs, buttons, and tool completions.</div>
-                </div>
-                <input type="checkbox" id="set-sound" checked />
-              </label>
-
-              <label class="toggle-row">
-                <div>
-                  <div class="toggle-title">Ambient Background Motion</div>
-                  <div class="toggle-sub">Subtle animated dot-grid backdrop across the dashboard.</div>
-                </div>
-                <input type="checkbox" id="set-motion" checked />
-              </label>
-
-              <label class="toggle-row">
-                <div>
-                  <div class="toggle-title">Keep bridge running in System Tray</div>
-                  <div class="toggle-sub">Closing this window leaves the local bridge alive silently in the background.</div>
-                </div>
-                <input type="checkbox" id="set-tray" />
-              </label>
-
-              <label class="toggle-row">
-                <div>
-                  <div class="toggle-title">Open dashboard window on launch</div>
-                  <div class="toggle-sub">Show this window automatically when starting ZeroScript.</div>
-                </div>
-                <input type="checkbox" id="set-autoopen" />
-              </label>
-
-              <label class="toggle-row">
-                <div>
-                  <div class="toggle-title">Discord Rich Presence <span class="count-pill" id="discord-rpc-status">Setup needed</span></div>
-                  <div class="toggle-sub">Show &ldquo;Coding with ZeroScript&rdquo; and live Studio status on Discord.</div>
-                </div>
-                <input type="checkbox" id="set-discord-rpc" checked />
-              </label>
-
-              <div class="form-row">
-                <label>
-                  <span>Discord Application Client ID</span>
-                  <input type="text" id="set-discord-id" placeholder="1577993300651147264" autocomplete="off" />
-                </label>
-                <label>
-                  <span>Discord Logo Asset Key or Image URL</span>
-                  <input type="text" id="set-discord-logo" placeholder="https://raw.githubusercontent.com/alihsgsy272828xh/AstroX/main/brand.png" autocomplete="off" />
-                </label>
-              </div>
-
-              <div class="form-actions">
-                <button type="submit" class="btn-primary sm">SAVE PREFERENCES</button>
-                <span class="form-msg" id="settings-msg"></span>
-              </div>
-            </form>
-          </div>
-
-          <div class="settings-card">
-            <h2 class="sec-title">Workspace Folders &amp; Actions</h2>
-            <p class="sec-sub">Direct access to local files, logs, and extension directory.</p>
-
-            <div class="folder-actions">
-              <button class="quick-card" data-folder="extension">
-                <div class="quick-ic">◫</div>
-                <div class="quick-body">
-                  <div class="quick-title">Extension Folder</div>
-                  <div class="quick-sub" id="path-ext">zeroscript-extension</div>
-                </div>
-                <span class="quick-arrow">→</span>
-              </button>
-
-              <button class="quick-card" data-folder="skills">
-                <div class="quick-ic">✦</div>
-                <div class="quick-body">
-                  <div class="quick-title">Skills Folder</div>
-                  <div class="quick-sub" id="path-skills">skills</div>
-                </div>
-                <span class="quick-arrow">→</span>
-              </button>
-
-              <button class="quick-card" data-folder="modules">
-                <div class="quick-ic">⚙</div>
-                <div class="quick-body">
-                  <div class="quick-title">Luau Modules Folder</div>
-                  <div class="quick-sub" id="path-modules">luau_modules</div>
-                </div>
-                <span class="quick-arrow">→</span>
-              </button>
-
-              <button class="quick-card" data-folder="logs">
-                <div class="quick-ic">≡</div>
-                <div class="quick-body">
-                  <div class="quick-title">Bridge Logs</div>
-                  <div class="quick-sub" id="path-logs">logs</div>
-                </div>
-                <span class="quick-arrow">→</span>
-              </button>
-
-              <button class="quick-card danger" id="btn-quit-settings">
-                <div class="quick-ic">⏻</div>
-                <div class="quick-body">
-                  <div class="quick-title">Quit ZeroScript</div>
-                  <div class="quick-sub">Stop local bridge, MCP servers &amp; system tray</div>
-                </div>
-                <span class="quick-arrow">→</span>
-              </button>
+            <div class="card">
+              <div class="card-head"><h2>Bridge Logs</h2></div>
+              <pre class="code-out tall" id="logs-output">Loading logs…</pre>
             </div>
           </div>
-        </div>
-      </section>
-    </main>
-  </div>
+        </section>
 
-  <!-- ── Skill Editor Modal ─────────────────────────────────────────────── -->
-  <div class="modal-backdrop" id="skill-modal" hidden>
-    <div class="modal-card">
-      <div class="modal-head">
-        <div>
-          <div class="eyebrow" id="skill-modal-eyebrow">— EDIT SKILL PLAYBOOK</div>
-          <h2 class="modal-title" id="skill-modal-title">Edit Skill</h2>
-        </div>
-        <button class="hdr-btn" id="skill-modal-close">✕</button>
-      </div>
-
-      <form id="skill-form" class="form-stack">
-        <div class="form-row">
-          <label>
-            <span>Skill Name</span>
-            <input type="text" id="sk-name" required placeholder="e.g. Pet Hatching &amp; Gacha Polish" />
-          </label>
-          <label>
-            <span>Skill ID (slug)</span>
-            <input type="text" id="sk-id" placeholder="auto-generated" />
-          </label>
-        </div>
-
-        <div class="form-row">
-          <label>
-            <span>Category</span>
-            <select id="sk-cat">
-              <option value="UI">UI</option>
-              <option value="Building">Building</option>
-              <option value="Game Cloning">Game Cloning</option>
-              <option value="Animations">Animations</option>
-              <option value="Cutscenes">Cutscenes</option>
-              <option value="Combat &amp; VFX">Combat &amp; VFX</option>
-              <option value="Scripting">Scripting</option>
-              <option value="Gameplay">Gameplay</option>
-              <option value="Polish">Polish</option>
-              <option value="Optimization">Optimization</option>
-              <option value="Custom">Custom</option>
-            </select>
-          </label>
-          <label>
-            <span>Injection Mode</span>
-            <select id="sk-mode">
-              <option value="auto">Auto (agent calls read_skill when relevant)</option>
-              <option value="always">Always-on (embedded in every prompt)</option>
-            </select>
-          </label>
-        </div>
-
-        <label>
-          <span>Tagline (tells the AI when to activate this skill)</span>
-          <input type="text" id="sk-tagline" placeholder="e.g. Hatching VFX, rarity probabilities, egg rigs, and celebratory UI." />
-        </label>
-
-        <label>
-          <span>Playbook Markdown Instructions</span>
-          <textarea id="sk-content" rows="13" required></textarea>
-        </label>
-
-        <div class="form-actions between">
-          <span class="form-msg" id="skill-form-msg"></span>
-          <div class="form-actions">
-            <button type="button" class="btn-outline sm" id="skill-modal-cancel">CANCEL</button>
-            <button type="submit" class="btn-primary sm">SAVE SKILL</button>
+        <!-- VIEW 8: MCP & HEALTH -->
+        <section class="view scroll-view" id="view-connections">
+          <div class="page-head">
+            <div>
+              <div class="eyebrow">BRIDGE &amp; SERVERS</div>
+              <h1 class="h1">MCP Servers &amp; Health</h1>
+            </div>
+            <button class="btn primary" id="btn-run-doctor" type="button">Run Health Check</button>
           </div>
-        </div>
-      </form>
+
+          <div class="two-col">
+            <div class="card">
+              <div class="card-head"><h2>Connected MCP Servers</h2></div>
+              <div class="server-list" id="server-list"></div>
+              <div class="divider"></div>
+              <h3 class="h3">Add Addon MCP Server</h3>
+              <div class="form-grid">
+                <label>Server ID<input class="input" id="srv-id" placeholder="e.g. blender" /></label>
+                <label>Command<input class="input" id="srv-cmd" placeholder="e.g. npx" /></label>
+                <label>Arguments<input class="input" id="srv-args" placeholder="e.g. -y @some/mcp-server" /></label>
+              </div>
+              <button class="btn primary" id="btn-add-server" type="button" style="margin-top:10px;">Add MCP Server</button>
+            </div>
+
+            <div class="card">
+              <div class="card-head"><h2>System Health Doctor</h2></div>
+              <div class="doctor-list" id="doctor-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 9: SETTINGS -->
+        <section class="view scroll-view" id="view-settings">
+          <div class="page-head">
+            <div>
+              <div class="eyebrow">PREFERENCES</div>
+              <h1 class="h1">Settings</h1>
+            </div>
+            <button class="btn primary" id="btn-save-settings" type="button">Save Changes</button>
+          </div>
+
+          <div class="two-col">
+            <div class="card">
+              <div class="card-head"><h2>Appearance</h2></div>
+              <label class="field-label">Theme</label>
+              <div class="pill-group" id="theme-picks">
+                <button class="pill active" data-theme-val="obsidian" type="button">Obsidian</button>
+                <button class="pill" data-theme-val="midnight" type="button">Midnight</button>
+                <button class="pill" data-theme-val="light" type="button">Light</button>
+              </div>
+
+              <label class="field-label" style="margin-top:16px;">Accent Color</label>
+              <div class="swatch-row" id="accent-picks">
+                <button class="swatch active" data-accent-val="indigo" style="--sw:#6366f1" type="button" title="Indigo"></button>
+                <button class="swatch" data-accent-val="cyan" style="--sw:#06b6d4" type="button" title="Cyan"></button>
+                <button class="swatch" data-accent-val="emerald" style="--sw:#10b981" type="button" title="Emerald"></button>
+                <button class="swatch" data-accent-val="amber" style="--sw:#f59e0b" type="button" title="Amber"></button>
+                <button class="swatch" data-accent-val="rose" style="--sw:#f43f5e" type="button" title="Rose"></button>
+              </div>
+
+              <div class="divider"></div>
+              <label class="toggle-row">
+                <span>Minimize to system tray on close</span>
+                <input type="checkbox" id="set-tray" checked />
+              </label>
+              <label class="toggle-row">
+                <span>Discord Rich Presence</span>
+                <input type="checkbox" id="set-discord" checked />
+              </label>
+            </div>
+
+            <div class="card">
+              <div class="card-head"><h2>Global System Prompt</h2></div>
+              <p class="muted">Appended automatically to every new AI agent session across all 17 providers.</p>
+              <textarea class="textarea" id="set-global-prompt" rows="7" placeholder="e.g. Always use strict Luau typing and keep scripts modular..."></textarea>
+              <div class="row-end" style="margin-top:12px;">
+                <button class="btn" id="btn-open-root-dir" type="button">Open App Folder</button>
+                <button class="btn" id="btn-open-ext-dir" type="button">Open Extension Folder</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
     </div>
   </div>
 
-  <!-- ── Custom Prompt Modal ────────────────────────────────────────────── -->
-  <div class="modal-backdrop" id="prompt-modal" hidden>
-    <div class="modal-card">
-      <div class="modal-head">
-        <div>
-          <div class="eyebrow">— PROMPT LIBRARY</div>
-          <h2 class="modal-title">Save Prompt Snippet</h2>
-        </div>
-        <button class="hdr-btn" id="prompt-modal-close">✕</button>
-      </div>
-      <form id="prompt-form" class="form-stack">
-        <div class="form-row">
-          <label>
-            <span>Title</span>
-            <input type="text" id="pr-title" required placeholder="e.g. Stylized Sword Trail System" />
-          </label>
-          <label>
-            <span>Category</span>
-            <input type="text" id="pr-cat" placeholder="Combat &amp; VFX" />
-          </label>
-        </div>
-        <label>
-          <span>Prompt Text</span>
-          <textarea id="pr-text" rows="7" required placeholder="Instructions you can copy into any AI chat with 1 click..."></textarea>
-        </label>
-        <div class="form-actions between">
-          <span class="form-msg" id="prompt-form-msg"></span>
-          <div class="form-actions">
-            <button type="button" class="btn-outline sm" id="prompt-modal-cancel">CANCEL</button>
-            <button type="submit" class="btn-primary sm">SAVE PROMPT</button>
-          </div>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- ── Custom AI Provider & Model Panel ────────────────────────────────── -->
-  <div class="modal-backdrop" id="chat-provider-modal" hidden>
-    <div class="modal-card chat-modal-card">
-      <div class="modal-head">
-        <div>
-          <div class="eyebrow">— CUSTOM AI PROVIDERS &amp; MODELS</div>
-          <h2 class="modal-title" id="cp-modal-title">Add Provider &amp; Models</h2>
-        </div>
-        <button type="button" class="hdr-btn" id="cp-modal-close">✕</button>
-      </div>
-
-      <div class="cp-presets-wrap">
-        <div class="cp-label">1. Choose API Provider Preset</div>
-        <div class="cp-preset-grid" id="cp-preset-grid"></div>
-      </div>
-
-      <form id="cp-form" class="form-stack">
-        <input type="hidden" id="cp-id" />
-        <input type="hidden" id="cp-kind" value="openai" />
-        <div class="form-row">
-          <label>
-            <span>Provider Display Name</span>
-            <input type="text" id="cp-name" required placeholder="e.g. OpenRouter, Groq, Local Ollama" />
-          </label>
-          <label>
-            <span>API Format</span>
-            <select id="cp-proto">
-              <option value="openai">OpenAI-Compatible (/chat/completions)</option>
-              <option value="anthropic">Anthropic Messages (/messages)</option>
-              <option value="gemini">Google Gemini (generateContent)</option>
-            </select>
-          </label>
-        </div>
-
-        <div class="form-row">
-          <label>
-            <span>Endpoint / Base URL</span>
-            <input type="url" id="cp-base-url" required placeholder="https://api.openai.com/v1" autocomplete="off" />
-          </label>
-          <label>
-            <span>API Key <small class="cp-opt">(optional for local Ollama)</small></span>
-            <div class="cp-key-row">
-              <input type="password" id="cp-api-key" placeholder="sk-... or AIza..." autocomplete="off" />
-              <button type="button" class="btn-outline sm" id="btn-cp-eye" title="Show / hide key">VIEW</button>
-            </div>
-          </label>
-        </div>
-
-        <div class="cp-models-box">
-          <div class="cp-models-head">
-            <div>
-              <div class="cp-label" style="margin-bottom:2px">2. Choose or Add Models</div>
-              <div class="sec-sub" style="margin:0">Fetch live models from your endpoint or type any model ID.</div>
-            </div>
-            <button type="button" class="btn-outline sm" id="btn-cp-fetch">FETCH MODELS</button>
-          </div>
-          <div class="cp-add-model-row">
-            <input type="text" id="cp-model-input" placeholder="e.g. gpt-4.1, claude-sonnet-4-20250514, gemini-2.5-flash" autocomplete="off" />
-            <button type="button" class="btn-outline sm" id="btn-cp-add-model">+ ADD MODEL</button>
-          </div>
-          <div class="cp-chips-label" id="cp-selected-label">Added Models (click to remove):</div>
-          <div class="cp-model-chips" id="cp-selected-models"></div>
-          <div class="cp-fetched-wrap" id="cp-fetched-wrap" hidden>
-            <div class="cp-fetched-bar">
-              <span class="cp-chips-label">Endpoint Models (click to toggle)</span>
-              <input type="search" id="cp-model-search" class="search-input" placeholder="Filter models..." style="min-width:170px" />
-            </div>
-            <div class="cp-fetched-grid" id="cp-fetched-grid"></div>
-          </div>
-        </div>
-
-        <div class="form-actions between">
-          <span class="form-msg" id="cp-form-msg"></span>
-          <div class="form-actions">
-            <button type="button" class="btn-outline sm" id="cp-modal-cancel">CANCEL</button>
-            <button type="submit" class="btn-primary sm">SAVE PROVIDER &amp; USE</button>
-          </div>
-        </div>
-      </form>
-
-      <div class="cp-saved-wrap" id="cp-saved-wrap" hidden>
-        <div class="cp-label">Saved Providers</div>
-        <div class="cp-saved-list" id="cp-saved-list"></div>
-      </div>
-    </div>
-  </div>
-
-  <!-- ── Module Code Preview Modal ────────────────────────────────────── -->
-  <div class="modal-backdrop" id="module-modal" hidden>
-    <div class="modal-card">
-      <div class="modal-head">
-        <div>
-          <div class="eyebrow" id="mod-modal-eyebrow">— LUAU STARTER MODULE</div>
-          <h2 class="modal-title" id="mod-modal-title">Module</h2>
-          <p class="sec-sub" id="mod-modal-desc" style="margin-top:4px"></p>
-        </div>
-        <button class="hdr-btn" id="mod-modal-close">✕</button>
-      </div>
-      <div class="form-stack">
-        <div>
-          <div class="act-box-label">Usage Example</div>
-          <pre class="act-pre" id="mod-modal-example"></pre>
-        </div>
-        <div>
-          <div class="act-box-label">Standalone Luau Source</div>
-          <pre class="act-pre mod-code-pre" id="mod-modal-code"></pre>
-        </div>
-        <div class="form-actions between">
-          <button type="button" class="btn-outline sm" id="mod-modal-ai">COPY AI INSERT PROMPT</button>
-          <div class="form-actions">
-            <button type="button" class="btn-outline sm" id="mod-modal-done">CLOSE</button>
-            <button type="button" class="btn-primary sm" id="mod-modal-copy">COPY SOURCE CODE</button>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- ── Command Palette (Ctrl+K) ───────────────────────────────────────── -->
-  <div class="modal-backdrop" id="cmd-palette" hidden>
-    <div class="palette-card">
-      <div class="palette-input-row">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        <input type="search" id="palette-input" placeholder="Type to jump to a tab, launch Claude/ChatGPT/Gemini, toggle a skill, or run Diagnostics..." autocomplete="off" />
-        <kbd>ESC</kbd>
-      </div>
+  <!-- ── Command Palette (Ctrl+K) ──────────────────────────────────── -->
+  <div class="modal-backdrop hidden" id="palette-modal">
+    <div class="palette-box">
+      <input class="palette-input" id="palette-input" placeholder="Jump to any AI provider, view, or action..." />
       <div class="palette-results" id="palette-results"></div>
     </div>
   </div>
 
-  <!-- ── Slide-over Logs Drawer ─────────────────────────────────────────── -->
-  <div class="drawer-backdrop" id="logs-drawer" hidden>
-    <div class="drawer-card">
-      <div class="modal-head">
-        <div>
-          <div class="eyebrow">— BRIDGE TELEMETRY</div>
-          <h2 class="modal-title">Bridge Logs</h2>
-        </div>
-        <div class="form-actions">
-          <button class="btn-outline sm" id="btn-copy-logs">COPY ALL</button>
-          <button class="hdr-btn" id="btn-close-logs">✕</button>
-        </div>
+  <!-- ── Skill Editor Modal ────────────────────────────────────────── -->
+  <div class="modal-backdrop hidden" id="skill-modal">
+    <div class="modal-card">
+      <div class="card-head">
+        <h2 id="skill-modal-title">Edit Skill</h2>
+        <button class="btn small" id="btn-close-skill-modal" type="button">Close</button>
       </div>
-      <input type="search" id="logs-filter" class="search-input full" placeholder="Filter log entries..." />
-      <div class="logs-stream" id="logs-stream"></div>
+      <div class="form-grid">
+        <label>Skill Name<input class="input" id="sk-name" /></label>
+        <label>Category<input class="input" id="sk-cat" placeholder="Gameplay / UI / Building" /></label>
+      </div>
+      <label class="field-label" style="margin-top:10px;">Markdown Playbook</label>
+      <textarea class="textarea code" id="sk-content" rows="12"></textarea>
+      <div class="row-end" style="margin-top:12px;">
+        <button class="btn danger hidden" id="btn-delete-skill" type="button">Delete</button>
+        <button class="btn primary" id="btn-save-skill" type="button">Save Skill</button>
+      </div>
     </div>
   </div>
 
-  <div class="toast" id="toast" hidden></div>
-  <script src="/app.js"></script>
+  <div class="toast-host" id="toast-host"></div>
+  <script src="app.js"></script>
 </body>
 </html>

@@ -301,7 +301,8 @@ const ZSProvider = (() => {
       // only complete source for a long block - take it and skip the subtree.
       if (n.classList && n.classList.contains("cm-content")) {
         const full = n.getAttribute("data-zs-cm");
-        if (full !== null && full.length > 0) {
+        if (full !== null) {
+          if (!full.length) return;
           breakLine();
           t += full;
           breakLine();
@@ -347,7 +348,8 @@ const ZSProvider = (() => {
       if (n.tagName === "BR") { if (keep()) t += "\n"; return; }
       if (n.classList && n.classList.contains("cm-content")) {
         const full = n.getAttribute("data-zs-cm");
-        if (full !== null && full.length > 0) {
+        if (full !== null) {
+          if (!full.length) return;
           if (keep()) { breakLine(); t += full; breakLine(); }
           return;
         }
@@ -714,6 +716,7 @@ const ZSProvider = (() => {
     if (_lockedEl && _lockedEl !== ed && _lockedEl.isConnected) targets.push(_lockedEl);
     _lockedEl = null;
     for (const t of targets) {
+      if (t.getAttribute("data-zs-locked") !== "1") continue;
       if (t.tagName === "TEXTAREA") {
         t.removeAttribute("readonly");
       } else {
@@ -734,12 +737,17 @@ const ZSProvider = (() => {
   // refused. That is exactly what stranded a tool result in the composer and
   // raised "ChatGPT did not accept the injected message after 4 attempts".
   const isBtnDisabled = (b) => !b || !!b.disabled || (b.getAttribute && b.getAttribute("aria-disabled") === "true");
+  const isExplicitSend = (btn) => !!btn?.matches?.(
+    'button[data-testid="send-button"], button[data-test-id="send-button"], button[data-composer-action="send"], button[data-composer-submit="send"], button[aria-label^="Send" i], button[aria-label^="Envoyer" i]'
+  );
   const hasStopSquareSvg = (b) => {
-    if (!b || !b.querySelector) return false;
-    if (b.hasAttribute("aria-haspopup") || b.hasAttribute("data-start-voice") || b.hasAttribute("data-start-dictation")) return false;
-    const aria = ((b.getAttribute("aria-label") || b.getAttribute("data-testid") || "") + "").toLowerCase();
-    if (/voice|dictat|speech|attach|add files|menu|model|reason|think/.test(aria)) return false;
-    return !!b.querySelector("svg rect");
+    // Do not treat a toolbar icon, composer microphone, or Send itself as Stop.
+    if (!b?.matches?.('#composer-submit-button, button[data-composer-submit]') || isExplicitSend(b) ||
+        b.matches('[aria-haspopup], [data-start-voice], [data-start-dictation]')) return false;
+    const label = [b.getAttribute("aria-label"), b.getAttribute("data-testid")].join(" ");
+    if (/voice|dictat|speech|attach|add files|menu|model|reason|think/i.test(label)) return false;
+    const rect = b.querySelector("svg rect");
+    return !!rect && !b.querySelector("svg path, svg line, svg polyline, svg circle");
   };
   const isStopBtn = (b) => {
     if (!b) return false;
@@ -754,7 +762,7 @@ const ZSProvider = (() => {
   const isIgnoredSubmit = (b) => {
     if (!b || (b.closest && b.closest("#zs-root"))) return true;
     if (b.closest && b.closest("nav, aside, header, [data-message-author-role], [data-message-role]")) return true;
-    if (isStopBtn(b)) return false;
+    if (isStopBtn(b) || isExplicitSend(b)) return false;
     if (b.hasAttribute && (b.hasAttribute("data-start-dictation") || b.hasAttribute("data-start-voice") || b.hasAttribute("data-composer-action") || b.hasAttribute("aria-haspopup") || b.hasAttribute("aria-expanded"))) return true;
     if (b.getAttribute && b.getAttribute("role") === "combobox") return true;
     const tid = (b.getAttribute && (b.getAttribute("data-testid") || "")) || "";
@@ -787,16 +795,18 @@ const ZSProvider = (() => {
   };
   const sendButton = () => {
     if (stopButton()) return null;
-    for (const root of composerRoots()) {
-      for (const b of root.querySelectorAll(S.submitBtn)) {
+    let disabled = null;
+    const explicit = '#composer-submit-button, button[data-composer-submit], button[data-testid="send-button"], button[data-test-id="send-button"], button[data-composer-action="send"]';
+    const roots = composerRoots();
+    const candidates = [...roots.map(root => [root, explicit]), ...roots.map(root => [root, S.submitBtn]), [document, explicit]];
+    for (const [root, selector] of candidates) {
+      for (const b of root.querySelectorAll(selector)) {
         if (isIgnoredSubmit(b) || !isVisibleBox(b) || isStopBtn(b)) continue;
+        if (isBtnDisabled(b)) { disabled ||= b; continue; }
         return b;
       }
     }
-    for (const b of document.querySelectorAll('#composer-submit-button, button[data-composer-submit], button[data-testid="send-button"]')) {
-      if (!isIgnoredSubmit(b) && isVisibleBox(b) && !isStopBtn(b)) return b;
-    }
-    return null;
+    return disabled;
   };
 
   // ── Generation detection ──────────────────────────────────────────────────
@@ -804,7 +814,7 @@ const ZSProvider = (() => {
   // Growth tracking covers the instants around start/end AND the wedged-stop case
   // - which DOES happen on ChatGPT (seen live: the reply had finished, yet the
   // submit control stayed in its "Interrompre la réponse" role, so every send was
-  // refused and the tool result was stranded in the composer). See unwedgeStop.
+  // refused and the tool result was stranded in the composer).
   function streamText(item) {
     return item ? textWithout(item, ".zs-chip") : "";
   }
@@ -881,34 +891,6 @@ const ZSProvider = (() => {
   const isGenerating = genActive;
   const isBusyNow = genActive;
   const isHardGenerating = genActive;
-
-  // Clicking the frozen stop returns the control to its send role, so the pending
-  // injection can go out. Guarded by genActive so a genuinely live generation is
-  // NEVER aborted - during a real stream every attempt below is refused.
-  function unwedgeStop() {
-    const stop = stopButton();
-    if (stop && !genActive()) {
-      diag("send.unwedge", {});
-      try { stop.click(); } catch {}
-      return true;
-    }
-    return false;
-  }
-
-  // One attempt is not enough: genActive() latches true for 2s from the FIRST
-  // moment it sees a stop button (_stopSince), so an attempt made right after the
-  // page or the turn came up is refused by that latch alone. Retry across the
-  // window, then confirm the send role actually came back. (Same reasoning as
-  // gemini.js, where a single attempt let the system prompt sit in the composer.)
-  async function unwedgeStopPersistently(totalMs = 4000) {
-    const t0 = Date.now();
-    while (Date.now() - t0 < totalMs) {
-      if (sendButton()) return true;
-      if (unwedgeStop() && await waitFor(() => !!sendButton(), 1500)) return true;
-      await sleep(250);
-    }
-    return !!sendButton();
-  }
 
   // ChatGPT exposes no reliable per-turn "stopped" marker → never halted.
   const turnHalted = () => false;
@@ -1110,7 +1092,8 @@ const ZSProvider = (() => {
 
   // Fallback: type it. Yielding does not make this faster - it keeps the page
   // alive while it happens, so the user can still click (and Stop still works).
-  async function typeEditorText(ed, text) {
+  async function typeEditorText(ed, text, guard = () => {}) {
+    guard();
     if (ed.tagName === "TEXTAREA") {
       ed.focus();
       const proto = window.HTMLTextAreaElement && window.HTMLTextAreaElement.prototype;
@@ -1132,6 +1115,7 @@ const ZSProvider = (() => {
     const lines = String(text).split("\n");
     const t0 = Date.now();
     for (let i = 0; i < lines.length; i++) {
+      guard();
       if (!ed.isConnected) throw new Error("ChatGPT replaced its editor during insertion.");
       if (lines[i]) document.execCommand("insertText", false, lines[i]);
       // insertLineBreak, never a synthetic Enter: Enter is what SENDS on ChatGPT.
@@ -1155,12 +1139,14 @@ const ZSProvider = (() => {
   // Typing is the ONLY path for injected sends: it is slower, but it produces a
   // real inline message instead of a file attachment (see pasteEditorText).
   let zsFastInsertFailed = false;
-  async function setEditorTextV22(ed, text) {
+  async function setEditorTextV22(ed, text, guard = () => {}, frame = null) {
+    guard();
     const lines = String(text).split("\n");
     if (ed.tagName === "TEXTAREA" || lines.length < 8 || lines.length > 650 || lines.some((l) => l.length > 4000)) {
-      return typeEditorText(ed, text);
+      return typeEditorText(ed, text, guard);
     }
     const check = () => {
+      guard();
       if (document.hidden || !ed.isConnected) {
         throw new Error("Composer detached or hidden. Submission paused; check the draft.");
       }
@@ -1194,83 +1180,348 @@ const ZSProvider = (() => {
     }
     check();
     const actual = (ed.innerText || "").replace(/\s+/g, " ").trim();
-    if (ok && actual === String(text).replace(/\s+/g, " ").trim()) return;
+    if (ok && (actual === String(text).replace(/\s+/g, " ").trim() || (frame && setupDraftMatches(ed, deliveryText(text), frame)))) return;
     zsFastInsertFailed = true;
-    return typeEditorText(ed, text);
+    return typeEditorText(ed, text, guard);
   }
-  async function setEditorText(ed, text) {
-    if (zsFastInsertFailed) return await typeEditorText(ed, text);
-    return await setEditorTextV22(ed, text);
+  async function setEditorText(ed, text, guard = () => {}, frame = null) {
+    guard();
+    if (zsFastInsertFailed) return await typeEditorText(ed, text, guard);
+    return await setEditorTextV22(ed, text, guard, frame);
   }
 
-  async function typeAndSend(text, images) {
-    const ed = getEditor();
-    if (!ed) throw new Error("ChatGPT input box not found");
-    text = truncateForSend(text);
-    const relock = _locked;
-    if (relock) {
-      if (ed.tagName === "TEXTAREA") ed.removeAttribute("readonly");
-      else ed.setAttribute("contenteditable", ed.dataset.zsPrevCe || "true"); // injection needs it editable
+  // A cleared editor, a toolbar icon or a detached React subtree is NOT a
+  // delivery receipt. Only continue the agent from the matching new user turn.
+  const deliveryText = (s) => String(s || "").replace(/[\u200b\ufeff]/g, "").replace(/\s+/g, " ").trim();
+  function deliveryEditor() {
+    const node = getEditor();
+    if (!node || !node.isConnected || !isVisibleBox(node) ||
+        node.closest('#pending-home-input, [data-testid="pending-home-input"], [aria-hidden="true"], [inert], [aria-disabled="true"], #zs-root, [data-message-author-role], [data-message-role], .cm-editor')) return null;
+    const ours = node.getAttribute("data-zs-locked") === "1";
+    if (node.tagName === "TEXTAREA") return !node.disabled && (ours || !node.readOnly) ? node : null;
+    return ours || node.isContentEditable ? node : null;
+  }
+  function deliveryDraft(node) {
+    return deliveryText(node.tagName === "TEXTAREA" ? node.value : (node.innerText || node.textContent));
+  }
+  // ProseMirror rewrites URLs into link chips and may insert extra line
+  // boundaries, directional marks and globe icons. Preserve every substantive
+  // character: compare the entire framed body, never just length or tags.
+  function setupDraftMatches(ed, expected, frame) {
+    if (!frame || ed.tagName === "TEXTAREA") return deliveryDraft(ed) === expected;
+    const compact = value => String(value || "").normalize("NFC")
+      .replace(/[\s\u00ad\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, "");
+    const want = compact(expected);
+    if (!want.includes(frame.begin) || !want.endsWith(frame.end)) return false;
+    const richLink = 'a[href], [data-href], [data-url], [data-link-url]';
+    if (!ed.querySelector(richLink) && (compact(ed.textContent) === want || compact(ed.innerText) === want)) return true;
+    const parts = [];
+    const walk = node => {
+      if (node.nodeType === 3) { parts.push(node.nodeValue); return; }
+      if (node.nodeType !== 1 || node.matches("br, svg, .ProseMirror-separator, .ProseMirror-trailingBreak")) return;
+      if (node.matches(richLink)) {
+        const href = ["href", "data-href", "data-url", "data-link-url"].map(attr => node.getAttribute(attr)).find(v => /^https?:\/\//i.test(v || ""));
+        if (href) {
+          if (expected.includes(href)) { parts.push(href); return; }
+          // A browser-resolved href may add only the slash on a bare host.
+          if (/^https?:\/\/[^/?#]+\/$/i.test(href) && expected.includes(href.slice(0, -1))) {
+            parts.push(href.slice(0, -1)); return;
+          }
+        }
+      }
+      for (const child of node.childNodes) walk(child);
+    };
+    walk(ed);
+    const got = compact(parts.join(""));
+    return got === want || got.replace(/(?:🌐|🔗|↗|\ufffc)\ufe0f?(?=https?:\/\/)/gi, "") === want;
+  }
+  function existingDraft(node) {
+    const form = node.closest("form") || node.parentElement;
+    return deliveryDraft(node) || (form && [...form.querySelectorAll(
+      'input[type=file], [data-testid="attachment-preview"], [data-testid="file-preview"], [data-testid^="attachment-item"], [data-composer-attachment]'
+    )].some(el => el.tagName === "INPUT" ? el.files?.length : isVisibleBox(el)));
+  }
+  const deliveryRoleSelector = (role, short) => [
+    ...["data-message-author-role", "data-message-role", "data-conversation-role", "data-turn", "data-author-role", "data-message-author", "data-role"].map(a => '[' + a + '="' + role + '"]'),
+    ...["data-content-search-unit-key", "data-chatgpt-search-unit-key"].flatMap(a => [role, short].map(v => '[' + a + '$=":' + v + '"]')),
+    '[data-testid="' + role + '-message"]'
+  ].join(",");
+  const deliveryUserSelector = deliveryRoleSelector("user", "u") + ", " + S.userBubble;
+  const deliveryAssistantSelector = deliveryRoleSelector("assistant", "a") + ", [data-response-body], [data-assistant-markdown-root], [data-assistant-markdown], [data-markdown-text-style='assistant-message']";
+  const deliveryExcluded = '#zs-root, .zs-chip, form, nav, aside, script, style, button, [role="toolbar"], [data-user-message-actions], [data-message-content-controls]';
+  function deliveryUsers() {
+    // Search all role tiers: during hydration a new user turn may use a
+    // different wrapper from the older turns chosen by allItems().
+    const nodes = new Set(allItems().filter(isUserItem));
+    for (const el of document.querySelectorAll(deliveryUserSelector)) nodes.add(el);
+    return [...nodes].filter(el => !el.closest(deliveryExcluded + ", " + deliveryAssistantSelector));
+  }
+  function framedSetup(text) {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    const key = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+    const begin = "ZSBEGIN" + key, end = "ZSEND" + key;
+    // Leave ZeroScript's own SYS marker and result header at offset zero.
+    const header = /^(?:\u27e6ZS-SYS\u27e7|Output of 'list_(?:commands|tools)':)[ \t]*\r?\n/.exec(text)?.[0] || "";
+    const body = text.slice(header.length);
+    const note = "ZSBEGIN and ZSEND are delivery markers only. Do not repeat them.";
+    return {begin, end, text: header + begin + "\n" + note + "\n" + body + "\n" + end};
+  }
+  function hasSetupReceipt(el, frame) {
+    // Both tags must be in the SAME new user bubble. Don't concatenate
+    // separate turns or let an assistant echo or our own result card count.
+    if (el.querySelector(deliveryAssistantSelector)) return false;
+    for (const child of el.querySelectorAll(deliveryUserSelector)) {
+      if (child.closest(deliveryExcluded)) continue;
+      const nested = (child.textContent || "").replace(/[\s\u200b-\u200f\ufeff]/g, "");
+      if (nested.includes(frame.begin) || nested.includes(frame.end)) return false;
     }
-    const hasText = () => editorText().replace(/\s+/g, "") === text.replace(/\s+/g, "");
+    const check = value => {
+      const compact = value.replace(/[\s\u200b-\u200f\ufeff]/g, "");
+      const start = compact.indexOf(frame.begin);
+      return start >= 0 && compact.indexOf(frame.end, start + frame.begin.length) > start + frame.begin.length;
+    };
+    return check(deliveryPayload(el));
+  }
+  function deliveryPayload(el) {
+    if (!el.querySelector(deliveryExcluded)) return el.textContent || "";
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let node, value = "";
+    while ((node = walker.nextNode())) {
+      if (!node.parentElement?.closest(deliveryExcluded)) value += node.nodeValue;
+    }
+    return value;
+  }
+  // Bind an optional canonical ID only to a user bubble that contained
+  // BOTH fresh markers. No weak IDs, shell IDs or inferred assistant roles.
+  function stableDeliveryId(el) {
+    if (!el || !el.closest(deliveryUserSelector) || el.closest(deliveryAssistantSelector)) return "";
+    const node = el.closest("[data-message-id]");
+    if (!node || node.closest(deliveryAssistantSelector) || node.querySelector(deliveryAssistantSelector)) return "";
+    const id = node.getAttribute("data-message-id") || "";
+    return /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id) && /[1-9a-f]/i.test(id) ? id : "";
+  }
+  // Only in memory, only during this startup. Never infer a new successful
+  // delivery from an ID or a prefix alone. A known ID can re-identify an
+  // already verified setup after ChatGPT folds or re-parents its body.
+  function setupReceiptCheck({begin, end}, accepted) {
+    const frame = {begin, end}, until = Date.now() + 120000;
+    let pairedId = stableDeliveryId(accepted);
+    const receiptStatus = () => {
+      if (Date.now() >= until) return "expired";
+      const users = deliveryUsers().filter(el => {
+        const text = (el.textContent || "").trim();
+        if (!el.isConnected || !text) return false;
+        // The accessible "You said:" heading may be a sibling of the
+        // real user payload in ChatGPT's canonical conversation layout.
+        if (el.matches('.sr-only, h5, h6, [data-conversation-role="user"]') &&
+            !el.hasAttribute("data-message-id") && !el.querySelector(deliveryUserSelector) &&
+            (/^(?:you said|vous avez dit|you|user)\s*[:：]?$/i.test(text) ||
+             (el.matches(".sr-only") && text.length <= 40))) return false;
+        return true;
+      });
+      if (!users.length) return "missing";
+      if (users.length > 40 || !users.some(el => users.every(other => other === el || el.contains(other)))) return "ambiguous";
+      const matching = users.filter(el => hasSetupReceipt(el, frame));
+      if (matching.length > 1) return "ambiguous";
+      if (matching.length === 1) {
+        const liveId = stableDeliveryId(matching[0]);
+        if (!pairedId && liveId) pairedId = liveId;
+        return "valid";
+      }
+      if (!pairedId) return "wrong";
+      // Some remounts show only the beginning of a long message. Require
+      // the same explicit UUID and the original leading random marker,
+      // and reject any contradictory complete endpoint on that same turn.
+      for (const el of users) {
+        if (stableDeliveryId(el) !== pairedId || el.querySelector(deliveryAssistantSelector)) continue;
+        const text = deliveryPayload(el).replace(/[\s\u200b-\u200f\ufeff]/g, "");
+        const tags = text.match(/ZS(?:BEGIN|END)[a-f0-9]{32}/gi) || [];
+        if (tags.some(tag => tag !== begin && tag !== end)) return "wrong";
+        if (text.includes(begin) && !text.includes(end)) return "valid";
+      }
+      return "wrong";
+    };
+    return {matchesDelivery: () => receiptStatus() === "valid", receiptStatus};
+  }
+  // A folded or unmounted user bubble is not proof either way. Only the
+  // core can complete a pending send, using the exact unique challenge in
+  // the new assistant reply. This guard rejects contrary evidence; it never
+  // infers delivery from "Ready", a clear composer, or visual DOM ordering.
+  function catalogReceipt(frame, challenge, previous) {
+    if (!frame || !/^Ready [0-9a-f]{24}$/.test(challenge || "") ||
+        !frame.text.slice(-400).includes(challenge)) return null;
+    const header = /^(Output of 'list_(?:commands|tools)':)\s*/.exec(frame.text);
+    const key = conversationKey();
+    if (!header || !key) return null;
+    const compact = s => String(s || "").replace(/[\s\u200b-\u200f\ufeff]/g, "").replace(/[‘’]/g, "'");
+    const head = compact(header[1]), start = head + frame.begin;
+    const until = Date.now() + 90000;
+    const oldIds = new Set([...previous].map(stableDeliveryId).filter(Boolean));
+    const oldTags = new Set([...previous].map(el => compact(deliveryPayload(el)).match(/ZSBEGIN[a-f0-9]{32}/)?.[0]).filter(Boolean));
+    let seenId = "", conflict = false;
+    const block = () => { conflict = true; return 0; };
+    return () => {
+      if (conflict || Date.now() >= until || conversationKey() !== key) return 0;
+      // A ChatGPT turn can have a role on both its container and a child,
+      // a separate accessibility label, or even a second rendering of one
+      // message UUID. Only count distinct explicit user turns, not aliases.
+      const users = deliveryUsers().filter(el => el.isConnected && el.matches(deliveryUserSelector) &&
+        !el.matches(".sr-only, h5, h6") && !el.querySelector(deliveryAssistantSelector));
+      if (users.length > 120) return block();
+      const roots = users.filter(el => !users.some(p => p !== el && p.contains(el)));
+      const fresh = new Set();
+      let full = false;
+      for (const root of roots) {
+        const own = users.filter(el => root.contains(el));
+        const id = own.map(stableDeliveryId).find(Boolean) || "";
+        const raw = compact(deliveryPayload(root));
+        if (!raw || /^(?:Yousaid|Vousavezdit|You|User)[:：]?$/i.test(raw)) continue;
+        const tags = raw.match(/ZS(?:BEGIN|END)[a-f0-9]{32}/g) || [];
+        if (oldIds.has(id) || tags.some(tag => oldTags.has(tag)) ||
+            (own.some(el => previous.has(el)) && !raw.includes(frame.begin))) continue;
+        if (tags.some(tag => tag !== frame.begin && tag !== frame.end)) return block();
+        const started = raw.includes(start);
+        if (!started && !(id && id === seenId) && !raw.includes(head)) return block();
+        // The nonce and role were first seen on this freshly submitted
+        // user turn. Its body may be replaced or folded before the reply.
+        if (started && id) seenId = id;
+        fresh.add(id || root);
+        if (fresh.size > 1) return block();
+        if (!started) continue;
+        for (const el of own) {
+          for (const attr of ["data-user-message-copy", "data-message-content", "aria-label"]) {
+            const value = compact(el.getAttribute(attr));
+            const i = value.indexOf(start);
+            if (i >= 0 && value.indexOf(frame.end, i + start.length) > i + start.length) full = true;
+          }
+        }
+      }
+      // 1 = pending the independent exact response check, NOT acknowledged.
+      return full ? 2 : 1;
+    };
+  }
+  function matchesDelivery(el, expected) {
+    const skip = '.zs-chip, .sr-only, button, [role="toolbar"], [data-user-message-actions], [data-message-content-controls]';
+    const body = el.querySelector(S.userBubble + ", .whitespace-pre-wrap");
+    const matches = (node) => {
+      if (deliveryText(textWithout(node, skip)) === expected) return true;
+      // The general response reader skips data-conversation-role as an
+      // accessibility marker. Some user turns put their whole payload there.
+      // Preserve every non-UI text node, including CSS-folded text, and
+      // reconstruct layouts that render each line as a sibling inline span.
+      const lines = [];
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      let part;
+      while ((part = walker.nextNode())) {
+        if (part.parentElement?.closest(skip + ', script, style, [data-conversation-role="assistant"]')) continue;
+        lines.push(part.nodeValue);
+      }
+      if (deliveryText(lines.join("")) === expected || deliveryText(lines.join("\n")) === expected) return true;
+      // In a labeled bubble the actual payload can be one text node
+      // between the sender label and timestamp. Never accept just a prefix,
+      // a cleared input, or text from the assistant as a receipt.
+      return expected.length >= 96 && lines.some(s => deliveryText(s) === expected);
+    };
+    return (body && matches(body)) || matches(el);
+  }
+  async function typeAndSend(text, images, options = {}) {
+    // Only the startup handshake supplies a cancellation hook. Manual sends
+    // and ordinary tool results keep their original payload unchanged.
+    const frame = typeof options?.isCancelled === "function" ? framedSetup(text) : null;
+    if (frame) text = frame.text;
+    const original = text;
+    text = truncateForSend(text);
+    if (options?.isCancelled && text !== original)
+      throw new Error("ChatGPT setup is too large. Shorten the custom prompt or reduce enabled tools and skills, then try again.");
+    const expected = deliveryText(text);
+    if (!expected) throw new Error("No message to send to ChatGPT.");
+    const path = location.pathname;
+    const wasLocked = _locked;
+    const cancelled = () => !!options?.isCancelled?.();
+    const check = (submitted = false) => {
+      if (cancelled()) throw new Error("ChatGPT send cancelled.");
+      if (!submitted && (document.hidden || location.pathname !== path))
+        throw new Error("ChatGPT changed tabs or chats before sending. Check the draft and try again.");
+    };
+    const guardDraft = () => { throw new Error("ChatGPT has an unsent draft or attachment. Save it or clear the composer, then try again."); };
+    const canWrite = () => {
+      check();
+      return !!deliveryEditor() && !stopButton() && !genActive();
+    };
+    if (!await waitFor(canWrite, 5000))
+      throw new Error("ChatGPT is still loading or generating. Wait for it to finish, then try again.");
+    const previous = new Set(deliveryUsers());
+    let ed;
     try {
-      if (!hasText()) await setEditorText(ed, text);
-      // Attach images LAST, right before the send click - see gemini.js/deepseek.js
-      // typeAndSend for why (attaching first and then retyping the text can sever
-      // the site's binding between the pending upload and the message sent).
-      if (images && images.length) {
-        try { await attachImages(images); } catch {}
-        // ChatGPT disables the send button while an upload is still in flight, so
-        // poll the click instead of gating on a specific "upload done" node.
-        const t0 = Date.now();
-        while (Date.now() - t0 < 25000) {
-          const b = sendButton();
-          if (b && !isBtnDisabled(b)) { try { b.click(); } catch {} }
-          if (await waitFor(() => editorText().trim() === "" || !!stopButton(), 1200)) return;
+      // One retry for hydration replacing an editor BEFORE any submit. Never
+      // replay a click after a timeout: the first click may still be in flight.
+      for (let pass = 0; pass < 2; pass++) {
+        check();
+        ed = deliveryEditor();
+        if (!ed || stopButton()) throw new Error("ChatGPT's composer is not ready. Try again in a moment.");
+        if (wasLocked && ed.getAttribute("data-zs-locked") === "1") {
+          if (ed.tagName === "TEXTAREA") ed.removeAttribute("readonly");
+          else ed.setAttribute("contenteditable", ed.dataset.zsPrevCe || "true");
         }
-        return;
-      }
-      // Wait if ChatGPT is still actively generating before attempting send.
-      if (stopButton() || genActive()) {
-        await waitFor(() => !stopButton() && !genActive(), 25000);
-        await sleep(250);
-      }
-      // Wait for an ENABLED send button (some layouts render submit disabled until
-      // React swaps the action control after input).
-      await waitFor(() => { const b = sendButton(); return !!b && !isBtnDisabled(b); }, 2500);
-      // Still not a send button? Either a generation really is running (in which
-      // case unwedge refuses and we fall through), or the control is stuck in its
-      // stop role with nothing generating - the case that stranded the result.
-      if (!sendButton()) await unwedgeStopPersistently();
-      if (!sendButton() && !hasText()) {
-        diag("send.retype", {});
-        await setEditorText(ed, text);
-        await waitFor(() => { const b = sendButton(); return !!b && !isBtnDisabled(b); }, 2500);
-      }
-      await waitFor(() => { const b = sendButton(); return !b || !isBtnDisabled(b); }, 800);
-      const btn = sendButton();
-      // Disabled send = a quota wall, not a wedge. Clicking it does nothing and
-      // Enter is refused too, so return now and let scanError surface the reason
-      // instead of burning the caller's retries in silence.
-      if (btn && isBtnDisabled(btn)) { diag("send.disabled", {}); return; }
-      const sendProven = () => (editorText() || "").trim() === "";
-      if (btn) {
-        for (let i = 0; i < 3 && !sendProven(); i++) {
-          try { btn.click(); } catch {}
-          if (await waitFor(() => !!stopButton() || sendProven(), 1400)) break;
+        if (existingDraft(ed)) guardDraft();
+        let submitted = false, manualEdit = false;
+        const protect = ev => { if (ev.isTrusted) manualEdit = true; };
+        const actions = frame ? ["keydown", "paste", "cut", "drop", "compositionstart"] : [];
+        for (const name of actions) ed.addEventListener(name, protect, true);
+        const intact = () => !manualEdit && setupDraftMatches(ed, expected, frame);
+        try {
+          await setEditorText(ed, text, check, frame);
+          await sleep(50); // React may replace the editor after the input event.
+          check();
+          if (ed !== deliveryEditor() || !ed.isConnected) throw new Error("ChatGPT replaced the editor.");
+          if (!intact()) throw new Error("ChatGPT did not keep the full message. Check the draft before retrying.");
+          if (images?.length && !await attachImages(images))
+            throw new Error("ChatGPT did not finish attaching the images.");
+          let send;
+          const ready = await waitFor(() => {
+            check();
+            if (ed !== deliveryEditor() || !ed.isConnected) throw new Error("ChatGPT replaced the editor.");
+            if (!intact()) throw new Error("The ChatGPT draft changed. Check it before retrying.");
+            send = sendButton();
+            return !!send && !isBtnDisabled(send);
+          }, images?.length ? 25000 : 5500);
+          if (!ready) throw new Error("ChatGPT's Send button is unavailable. Check the draft and any limits shown in ChatGPT.");
+          check();
+          if (stopButton() || genActive() || deliveryUsers().some(el => !previous.has(el)))
+            throw new Error("The ChatGPT conversation changed before sending. Check the draft and try again.");
+          if (!send?.isConnected || isBtnDisabled(send) || isStopBtn(send) || !intact())
+            throw new Error("ChatGPT's composer changed before sending. Check the draft and try again.");
+          const catalog = catalogReceipt(frame, options?.catalogChallenge, previous);
+          const clicked = Date.now();
+          submitted = true;
+          send.click();
+          let accepted, pendingCatalog = false;
+          const ack = await waitFor(() => {
+            check(true);
+            accepted = deliveryUsers().find(el => !previous.has(el) && (frame ? hasSetupReceipt(el, frame) : matchesDelivery(el, expected)));
+            if (accepted || !catalog) return !!accepted;
+            const proof = catalog();
+            if (proof === 2) return true;
+            pendingCatalog = proof === 1 && Date.now() - clicked >= 1000;
+            return pendingCatalog;
+          }, 12000);
+          if (pendingCatalog) {
+            return {acknowledged: false, pendingCatalog: true, matchesCatalog: () => !!catalog()};
+          }
+          if (!ack) throw new Error("Could not confirm this message in ChatGPT. Check the chat before retrying to avoid sending it twice.");
+          diag("send.confirmed", {chars: text.length});
+          if (catalog) return {acknowledged: true, matchesCatalog: () => !!catalog()};
+          return frame && accepted ? {acknowledged: true, ...setupReceiptCheck(frame, accepted)} : {acknowledged: true};
+        } catch (error) {
+          if (submitted || manualEdit || pass || images?.length || (ed.isConnected && ed === getEditor())) throw error;
+          if (!await waitFor(canWrite, 2500) || existingDraft(deliveryEditor())) throw error;
+          diag("send.editorReplaced", {});
+        } finally {
+          for (const name of actions) ed.removeEventListener(name, protect, true);
         }
-        return;
-      }
-      if (stopButton() && genActive()) return;
-      // Fallback: Enter sends in ChatGPT's composer (only when not currently stopping).
-      const o = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true };
-      for (let i = 0; i < 3 && !sendProven(); i++) {
-        ed.dispatchEvent(new KeyboardEvent("keydown", o));
-        ed.dispatchEvent(new KeyboardEvent("keyup", o));
-        if (await waitFor(() => !!stopButton() || sendProven(), 1400)) break;
       }
     } finally {
-      if (relock) setInputLock(true);
+      if (wasLocked && _locked && !cancelled()) setInputLock(true);
     }
   }
 
@@ -1282,13 +1533,14 @@ const ZSProvider = (() => {
   // No site modes to enforce on ChatGPT (model picker is left to the user).
   function enforceComposer() { return { ready: true }; }
   async function ensureComposerReady(reason) {
-    if (!getEditor()) await waitFor(() => !!getEditor(), 1500);
-    const ed = getEditor();
-    diag("mode_ready", { reason, provider: "chatgpt", hasEditor: !!ed });
-    return {
-      ready: !!ed,
-      detail: ed ? "" : "ChatGPT input box not found on this page. Reload the page and try again.",
-    };
+    if (!await waitFor(() => !!deliveryEditor(), 6000))
+      return {ready:false, detail:"ChatGPT's composer is still loading. Reload this tab, then try again."};
+    if (stopButton() || genActive())
+      return {ready:false, detail:"ChatGPT is generating a reply. Wait until it finishes, then try again."};
+    if (existingDraft(deliveryEditor()))
+      return {ready:false, detail:"Save or clear your unsent ChatGPT draft and attachments before starting."};
+    diag("mode_ready", {reason, provider:"chatgpt", hasEditor:true});
+    return {ready:true};
   }
 
   // ── Error / limit detection (site chrome only) ────────────────────────────
@@ -1412,8 +1664,7 @@ const ZSProvider = (() => {
   // producing a new picture instead of doing the Roblox work the image was
   // meant to illustrate. Its native image tool also runs in the sandbox that
   // cannot touch the user's project, so a generated image is a dead end here.
-  const PROMPT_EXTRA = `- STARTUP: Output ONLY \`\`\`json\n{"command": "list_commands"}\n\`\`\` so the extension loads the command list (you only output text; the extension handles execution).
-- WHEN THE USER ASKS TO BUILD, EDIT, OR INSPECT IN ROBLOX STUDIO: output one fenced ZeroScript command block (\`\`\`json or \`\`\`\n###LUA###\n...\n###END_LUA###\n\`\`\`) so the extension runs it. Do not explain why you cannot execute locally, do not give manual steps, and never output raw \`\`\`lua blocks.
+  const PROMPT_EXTRA = `- WHEN THE USER ASKS TO BUILD, EDIT, OR INSPECT IN ROBLOX STUDIO: output one fenced ZeroScript command block (\`\`\`json or \`\`\`\n###LUA###\n...\n###END_LUA###\n\`\`\`) so the extension runs it. Do not explain why you cannot execute locally, do not give manual steps, and never output raw \`\`\`lua blocks.
 - WHEN THE USER SENDS AN IMAGE: treat it as reference material for their Studio project (do NOT generate or edit images unless explicitly asked).`;
 
   // ── User-send interception ────────────────────────────────────────────────
@@ -1615,7 +1866,7 @@ const ZSProvider = (() => {
       if (d) diag = d;
       // Version beacon: stamp the loaded build onto <html> so a reload can be
       // confirmed from the page (read document.documentElement.dataset.zsGptVer).
-      try { document.documentElement.setAttribute("data-zs-gpt-ver", "2026-12-01_v1.9.2-gpt"); } catch {}
+      try { document.documentElement.setAttribute("data-zs-gpt-ver", "2026-12-12_v1.9.5-gpt-send9"); } catch {}
     },
     // turns
     allItems, isUserItem, isAssistantItem, itemText, classifyText,

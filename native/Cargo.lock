@@ -4752,7 +4752,7 @@ dependencies = [
 
 [[package]]
 name = "zeroscript"
-version = "1.9.2"
+version = "2.0.0"
 dependencies = [
  "futures-util",
  "serde",
@@ -4762,6 +4762,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tokio",
  "tokio-tungstenite",
+ "url",
 ]
 
 [[package]]

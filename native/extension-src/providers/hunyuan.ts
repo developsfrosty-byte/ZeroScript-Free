@@ -86,11 +86,10 @@ const ZSProvider = (() => {
   const SEND_SELS = [
     '#yuanbao-send-btn',
     '.hy-chat-input-send-btn',
-    '.hy-chat-input-tools-list .hy-chat-input-tool-btn:last-child',
     'button[data-testid*="send" i]',
     'button[aria-label*="Send" i]',
     'button[aria-label*="发送"]',
-    '.t-chat-sender__footer button.t-button--variant-base',
+    '.t-chat-sender__footer button.t-button--variant-base:last-of-type',
     '[class*="send-btn" i]',
     'button[type="submit"]',
   ];

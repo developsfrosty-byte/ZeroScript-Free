@@ -23,6 +23,7 @@ import collections
 import json
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -78,7 +79,7 @@ def _enable_ansi_colors():
 HOST = "127.0.0.1"
 # Keep in sync with zeroscript-extension/manifest.json "version" - printed at
 # startup so a user's terminal output alone tells us which build they're on.
-BRIDGE_VERSION = "1.9.2"
+BRIDGE_VERSION = "1.9.5"
 PORT = int(os.environ.get("ZS_BRIDGE_PORT", "17613"))
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(HERE, "config.json")
@@ -1041,7 +1042,8 @@ class MCPClient:
             log(f"[{self.id}] MCP server up  ({len(self.tools_cache)} tools advertised)", "cy")
 
     def is_alive(self):
-        return self.proc is not None and self.proc.poll() is None
+        proc = self.proc
+        return proc is not None and proc.poll() is None
 
     def restart(self):
         log(f"[{self.id}] restarting...", "yl")
@@ -1075,6 +1077,7 @@ class MCPClient:
             except Exception:
                 pass
         self.proc = None
+        self.tools_cache = []
 
     # ── io threads ────────────────────────────────────────────────────────
     def _reader(self, proc):
@@ -1097,6 +1100,8 @@ class MCPClient:
             if mid is None:
                 continue  # server notification, nothing waits on it
             with self.pend_lock:
+                if self.proc is not proc:
+                    return
                 q = self.pending.get(mid)
             if q is not None:
                 try:
@@ -1104,14 +1109,20 @@ class MCPClient:
                 except Exception:
                     pass
         code = proc.poll()
-        self.last_exit = code  # kept for the crash-loop banner in server_watch
-        log(f"[{self.id}] stdout closed (process ended, exit code {code})", "rd")
         with self.pend_lock:
+            # A retired process can finish draining after its replacement has
+            # started. Never cancel that replacement's in-flight requests.
+            if self.proc is not proc:
+                return
+            self.last_exit = code
+            self.tools_cache = []
             for q in self.pending.values():
                 try:
                     q.put_nowait(None)
                 except Exception:
                     pass
+
+        log(f"[{self.id}] stdout closed (process ended, exit code {code})", "rd")
 
     def _stderr_drain(self, proc):
         # Surface the child's stderr instead of silently discarding it - this
@@ -1119,6 +1130,8 @@ class MCPClient:
         # failure, missing Studio, etc).
         try:
             for line in iter(proc.stderr.readline, ""):
+                if self.proc is not proc:
+                    return
                 line = line.rstrip()
                 if line:
                     # Ring buffer of the last stderr lines: when the server
@@ -1173,9 +1186,11 @@ class MCPClient:
 
     # ── high-level ────────────────────────────────────────────────────────
     def refresh_tools(self, timeout=20):
+        proc = self.proc
         msg = self._request("tools/list", {}, timeout=timeout)
-        if msg and "result" in msg:
-            self.tools_cache = msg["result"].get("tools", [])
+        with self.pend_lock:
+            if proc is self.proc and msg and "result" in msg:
+                self.tools_cache = msg["result"].get("tools") or []
         return self.tools_cache
 
     def call_tool(self, name, arguments, timeout):
@@ -1220,7 +1235,13 @@ class MCPClient:
                     log(f"[{self.id}] {name}: transient Studio drop, retrying once...", "yl")
                     time.sleep(1.5)
                     continue
-                return {"text": text, "images": images}
+                if msg.get("result", {}).get("isError") and self.id == PRIMARY_SERVER_ID:
+                    raise RuntimeError(text or "Studio reported an error.")
+                result = {"text": text, "images": images}
+                change = _confirmed_change(self.id, name, arguments, text)
+                if change:
+                    result["change"] = change
+                return result
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -1250,7 +1271,7 @@ class MCPManager:
         # dependency entirely: a slow/absent Roblox Studio no longer holds up
         # an addon server the user actually wants right now.
         threads = []
-        for sid, client in self.clients.items():
+        for sid, client in self.clients.copy().items():
             def _run(sid=sid, client=client):
                 try:
                     client.start()
@@ -1267,7 +1288,7 @@ class MCPManager:
         """Aggregate server tools. Collisions get a 'server/' prefix."""
         with self.index_lock:
             self.index = {}
-            for sid, client in self.clients.items():
+            for sid, client in self.clients.copy().items():
                 for t in (client.tools_cache or []):
                     name = t.get("name")
                     if not name:
@@ -1277,7 +1298,7 @@ class MCPManager:
 
     def list_tools(self, refresh=False):
         if refresh:
-            for sid, client in self.clients.items():
+            for sid, client in self.clients.copy().items():
                 try:
                     if not client.is_alive():
                         client.start()
@@ -1286,17 +1307,17 @@ class MCPManager:
                 except Exception as e:
                     log(f"[{sid}] refresh failed: {e}", "yl")
             self.rebuild_index()
+        # One consistent reverse lookup per status request, not a full
+        # index scan and lock acquisition for every advertised tool.
+        with self.index_lock:
+            names = {}
+            for key, (holder, real) in self.index.items():
+                names.setdefault((holder, real), key)
         out = []
-        for sid, client in self.clients.items():
+        for sid, client in self.clients.copy().items():
             for t in (client.tools_cache or []):
                 name = t.get("name")
-                advertised = name
-                with self.index_lock:
-                    # find the advertised key that maps to this (client, name)
-                    for k, (holder, real) in self.index.items():
-                        if holder is client and real == name:
-                            advertised = k
-                            break
+                advertised = names.get((client, name), name)
                 tt = dict(t)
                 tt["name"] = advertised
                 tt["server"] = sid
@@ -1317,20 +1338,30 @@ class MCPManager:
         return holder.call_tool(real_name, arguments, timeout)
 
     def restart(self, server_id=None):
-        targets = [self.clients[server_id]] if server_id and server_id in self.clients else list(self.clients.values())
+        snapshot = self.clients.copy()
+        if server_id is None:
+            targets = list(snapshot.values())
+        elif isinstance(server_id, str) and server_id in snapshot:
+            targets = [snapshot[server_id]]
+        else:
+            raise ValueError(f"unknown server '{server_id}'")
+        failed = []
         for client in targets:
             try:
                 client.restart()
             except Exception as e:
+                failed.append(client.id)
                 log(f"[{client.id}] restart failed: {e}", "rd")
         self.rebuild_index()
+        if failed:
+            raise RuntimeError("Restart failed: " + ", ".join(failed))
 
     def health(self):
         return [{"id": sid, "alive": c.is_alive(), "tools": len(c.tools_cache)}
-                for sid, c in self.clients.items()]
+                for sid, c in self.clients.copy().items()]
 
     def any_alive(self):
-        return any(c.is_alive() for c in self.clients.values())
+        return any(c.is_alive() for c in self.clients.copy().values())
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -1377,7 +1408,7 @@ def _probe_tool_text(tool):
         if not holder.is_alive():
             return None
         msg = holder._request("tools/call", {"name": real_name, "arguments": {}}, timeout=8)
-        if not msg or msg.get("error"):
+        if not msg or msg.get("error") or msg.get("result", {}).get("isError"):
             return None
         content = msg.get("result", {}).get("content", [])
         return "\n".join(it.get("text", "") for it in content if it.get("type") == "text")
@@ -1385,6 +1416,74 @@ def _probe_tool_text(tool):
         return None
     finally:
         holder.call_lock.release()
+
+
+def _studio_label(value, limit=100):
+    """One short display label. Never render an ID, object, or source as a name."""
+    if not isinstance(value, str):
+        return ""
+    value = re.sub(r"[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]+", " ", value)
+    value = " ".join(value.split())
+    return value if len(value) <= limit else value[:limit-1].rstrip() + "\u2026"
+
+
+def _active_place_name(studios, state):
+    # A disconnected proxy can leave rows in the list. Require a matching
+    # ready-state signal and never guess between multiple open Studio windows.
+    if not isinstance(studios, list) or not isinstance(state, str):
+        return None
+    if not re.search(r"(?:available datamodels|current studio mode)\s*:\s*\S", state, re.I):
+        return None
+    active = [s for s in studios if isinstance(s, dict) and s.get("active") is True]
+    if not active and len(studios) == 1 and isinstance(studios[0], dict) and "active" not in studios[0]:
+        active = studios
+    if len(active) != 1:
+        return None
+    return _studio_label(active[0].get("name")) or None
+
+
+def _confirmed_change(server, name, args, text):
+    """UI-only receipt. Neither a submitted command nor transport success is an edit."""
+    if server != PRIMARY_SERVER_ID or name not in ("multi_edit", "insert_asset", "insert_from_creator_store"):
+        return None
+    if not isinstance(args, dict) or not isinstance(text, str) or not text.strip() or len(text) > 12000 or args.get("dry_run") or args.get("dryRun"):
+        return None
+    body = text.strip()
+    script = name == "multi_edit"
+    meta = {}
+    # Explicit tool-level success only. Generic Luau runs, addon tools,
+    # previews, partial results and failed edits intentionally have no card.
+    if body.startswith(("{", "[")):
+        try:
+            meta = json.loads(body)
+        except (ValueError, RecursionError):
+            return None
+        if not isinstance(meta, dict) or any(meta.get(k) for k in ("error","errors","isError","failed","partial","dryRun","dry_run")):
+            return None
+        if any(meta.get(k) is False for k in ("ok","success","changed","applied","inserted")):
+            return None
+        if meta.get("ok") is not True and meta.get("success") is not True:
+            return None
+        if any(meta.get(k) == 0 for k in ("applied","inserted","editsApplied","edits_applied","changes","insertedCount")):
+            return None
+        body = str(meta.get("message") or meta.get("status") or "")
+    if re.search(r"\b(?:error|failed|failure|cannot|unable|invalid|missing|unknown|partial(?:ly)?|rejected|exception|aborted|cancel(?:l?ed)?|skipped|stopped|queued|pending|preview|unchanged|timeout|disconnected|identical|no|not|nothing|offline|unsuccessful)\b|dry[ -]?run|\b0\s+(?:edits?|changes?|assets?)\b", body, re.I):
+        return None
+    if not meta:
+        positive = (r"edited|updated|modified|created|applied|replaced|written|saved|made|changed"
+                    if script else r"inserted|added|imported")
+        if not re.search(r"^(?:success(?:fully)?\b|(?:script |file |asset |model )?(?:" + positive +
+                         r")\b|\d+\s+(?:edits?|changes?|assets?)\s+(?:were\s+)?(?:" + positive +
+                         r")\b|(?:script|file|asset|model|multi_edit)\b[^\n]{0,180}\b(?:successfully|(?:was|has been) (?:" + positive + r"))\b)", body, re.I):
+            return None
+    if script:
+        target = _studio_label(args.get("file_path") or args.get("target_file"))
+        edits = args.get("edits")
+        if isinstance(edits, list) and not edits:
+            return None
+        return "Updated " + (target or "a Studio script")
+    asset = args.get("asset_id") or args.get("assetId")
+    return "Inserted asset" + (" #" + str(asset) if isinstance(asset, (int, str)) and re.fullmatch(r"[1-9]\d{0,19}", str(asset)) else "")
 
 
 def probe_studio():
@@ -1424,14 +1523,15 @@ def probe_studio():
         return {"app": True, "place": None}
     low = state.lower()
     place = not any(m in low for m in NO_PLACE_MARKERS)
-    return {"app": True, "place": place}
+    return {"app": True, "place": place,
+            "placeName": _active_place_name(studios, state) if place else None}
 
 
 def safe_call(name, arguments, timeout):
     """Never raises. Always returns a dict the extension can feed back to DeepSeek."""
     try:
         result = mgr.call(name, arguments, timeout)
-        return {"ok": True, "text": result["text"], "images": result["images"]}
+        return {"ok": True, "text": result["text"], "images": result["images"], "change": result.get("change")}
     except TimeoutError as e:
         return {"ok": False, "error": str(e), "kind": "timeout"}
     except Exception as e:
@@ -1648,6 +1748,7 @@ async def broadcast_status():
             "type": "connected",
             "mcp_alive": mgr.any_alive(),
             "studio": _st["place"], "studio_app": _st["app"],
+            "placeName": _st.get("placeName"),
             # Whether a Roblox Studio WINDOW process exists at all - lets the
             # extension word the corrective step correctly ("open the MCP
             # panel in your already-open Studio" vs "launch Studio").
@@ -1677,6 +1778,7 @@ async def handler(ws):
             "type": "connected",
             "mcp_alive": mgr.any_alive(),
             "studio": _st["place"], "studio_app": _st["app"],
+            "placeName": _st.get("placeName"),
             "studio_proc": await asyncio.to_thread(_roblox_studio_app_running),
             "servers": mgr.health(),
             "tools": mgr.list_tools(),
@@ -1700,6 +1802,7 @@ async def handler(ws):
                 await ws.send(json.dumps({
                     "type": "studio_status", "id": rid,
                     "studio": studio["place"], "studio_app": studio["app"],
+                    "placeName": studio.get("placeName"),
                     "studio_proc": await asyncio.to_thread(_roblox_studio_app_running),
                     "mcp_alive": mgr.any_alive(),
                 }))
@@ -1715,6 +1818,7 @@ async def handler(ws):
                     "type": "tools", "id": rid,
                     "tools": tools, "mcp_alive": mgr.any_alive(),
                     "studio": _st["place"], "studio_app": _st["app"],
+                    "placeName": _st.get("placeName"),
                     "studio_proc": await asyncio.to_thread(_roblox_studio_app_running),
                     "servers": mgr.health(),
                     "skills": skills_manager.list_summary(),

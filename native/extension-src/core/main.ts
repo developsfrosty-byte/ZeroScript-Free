@@ -116,6 +116,7 @@
     { id: "meta", name: "Meta AI", url: "https://www.meta.ai/" },
     { id: "hunyuan", name: "Hunyuan", url: "https://aistudio.tencent.ai/" },
     { id: "duckai", name: "Duck.ai", url: "https://duck.ai/" },
+    { id: "deepai", name: "DeepAI Chat", url: "https://deepai.org/chat/deepseek-v4.1-flash" },
     { id: "freebuff", name: "Freebuff", url: "https://freebuff.com/app" },
     { id: "mimo", name: "Xiaomi MiMo", url: "https://aistudio.xiaomimimo.com/" },
   ];
@@ -377,7 +378,7 @@
   // ════════════════════════════════════════════════════════════════════════
   //  RESPONSE WATCHER  (generating-flag driven - robust to DOM churn)
   // ════════════════════════════════════════════════════════════════════════
-  async function waitForResponse(base) {
+  async function waitForResponse(base, cancelled = undefined) {
     const t0 = Date.now();
     // INACTIVITY timeout (not total-elapsed): the loop only gives up after this
     // long with NO streaming AND no text change. lastActiveAt is refreshed every
@@ -439,7 +440,8 @@
     const GEN_STOP_GRACE_MS = 2500;
 
     while (Date.now() - lastActiveAt < TIMEOUT) {
-      if (A.stop) return { kind: "stopped" };
+      if (cancelled && document.hidden && !cancelled()) { await sleep(250); continue; }
+      if (A.stop || cancelled?.()) return { kind: "stopped" };
       // NEVER let a deadline expire while the tab is in the background. A hidden
       // tab has no layout (innerText reads come back "", getBoundingClientRect is
       // 0x0) and Chrome throttles its timers, so every read here is unreliable -
@@ -942,7 +944,128 @@
     return A.toolList;
   }
 
-  async function runTool(call) {
+  function proStorageGet(key: string): Promise<any> {
+    return new Promise((resolve, reject) => {
+      chrome.storage.local.get(key, (result) => {
+        const error = chrome.runtime.lastError;
+        if (error) reject(new Error(error.message));
+        else resolve(result[key] ?? null);
+      });
+    });
+  }
+
+  function proStorageSet(key: string, value: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      chrome.storage.local.set({ [key]: value }, () => {
+        const error = chrome.runtime.lastError;
+        if (error) reject(new Error(error.message));
+        else resolve();
+      });
+    });
+  }
+
+  const devReadTools = new Set([
+    "inspect_instance", "search_game_tree", "script_read", "get_studio_state",
+    "get_console_output", "script_search", "script_grep", "list_roblox_studios",
+  ]);
+  let devSession: any = null;
+  let devEvidence: any[] = [];
+  let devSeq = 0;
+
+  function devKey(): string { return String(P.conversationKey() || ""); }
+  function devContext(): any {
+    const key = devKey();
+    if (!devSession || !key || devSession.chat !== key) {
+      devSession = null;
+      devEvidence = [];
+    }
+    return devSession;
+  }
+  function devSummary(tasks: any[]) {
+    const checked = tasks.filter((task) => task.status === "checked").length;
+    return { checked, total: tasks.length, remaining: tasks.length - checked, complete: tasks.length > 0 && checked === tasks.length };
+  }
+  function devNormalizeTasks(input: any, prior: any[], evidence: any[]) {
+    if (!Array.isArray(input) || input.length < 1 || input.length > 40) throw new Error("Supply 1-40 tasks.");
+    const old = new Map((prior || []).map((task) => [task.id, task]));
+    const ids = new Set<string>();
+    const tasks = input.map((task) => {
+      if (!task || typeof task !== "object") throw new Error("Invalid task.");
+      const id = String(task.id || "").trim();
+      const title = String(task.title || "").trim();
+      const acceptance = String(task.acceptance || "").trim();
+      const note = String(task.note || "");
+      const requested = String(task.status || "pending");
+      if (!/^[a-zA-Z0-9_-]{1,40}$/.test(id) || ids.has(id) || !title || title.length > 160 || acceptance.length > 300 || note.length > 400 || !["pending", "active", "done", "blocked", "implemented", "checked"].includes(requested)) throw new Error("Invalid or duplicate task.");
+      ids.add(id);
+      const previous: any = old.get(id);
+      if (previous && (previous.title !== title || (previous.acceptance || "") !== acceptance)) throw new Error("Existing requirements cannot be rewritten. Use reset with approval for a new plan.");
+      let status = ["done", "checked", "implemented"].includes(requested) ? "implemented" : requested;
+      let proof: any = null;
+      if (status === "implemented" && acceptance) {
+        const observed = evidence.find((item) => item.id === task.evidence_id);
+        if (observed && observed.body.includes(acceptance)) {
+          status = "checked";
+          proof = { id: observed.id, tool: observed.tool, time: observed.time };
+        } else if (previous?.status === "checked" && previous.proof && evidence.some((item) => item.id === previous.proof.id)) {
+          status = "checked";
+          proof = previous.proof;
+        }
+      }
+      return { id, title, acceptance, status, note, proof };
+    });
+    for (const id of old.keys()) if (!ids.has(id)) throw new Error("Existing requirements cannot be deleted. Use reset with approval for a new plan.");
+    const used = new Set<string>();
+    for (const task of tasks) if (task.proof) {
+      if (used.has(task.proof.id)) { task.status = "implemented"; task.proof = null; }
+      else used.add(task.proof.id);
+    }
+    return tasks;
+  }
+  async function devInvalidate() {
+    const session = devContext();
+    devEvidence = [];
+    if (!session || !session.data.tasks.some((task: any) => task.status === "checked")) return;
+    session.data.tasks = session.data.tasks.map((task: any) => task.status === "checked" ? { ...task, status: "implemented", proof: null } : task);
+    await proStorageSet(session.key, JSON.stringify(session.data));
+  }
+  async function runProTasks(args: any) {
+    try {
+      const project = String(args.project || "").trim();
+      if (!/^[a-zA-Z0-9_-]{1,60}$/.test(project)) return "ERROR: Supply a valid explicit project identifier.";
+      const key = `zsProTasks.v1.${project}`;
+      const action = args.action || "read";
+      const raw = await proStorageGet(key);
+      const saved = typeof raw === "string" ? JSON.parse(raw) : raw;
+      const session = devContext();
+      const same = !!session && session.key === key;
+      const prior = (saved?.tasks || []).map((task: any) => ({
+        ...task,
+        acceptance: task.acceptance || "",
+        status: task.status === "done" || (!same && task.status === "checked") ? "implemented" : task.status,
+        proof: same ? task.proof : null,
+      }));
+      if (action === "read") return "Output of pro_tasks:\n" + JSON.stringify({ project, tasks: prior, summary: devSummary(prior), evidence: same ? devEvidence.map(({ id, tool, time }) => ({ id, tool, time })) : [] });
+      if (!["write", "reset"].includes(action)) return "ERROR: Supported actions are read, write and reset.";
+      if (!devKey()) return "ERROR: Open a saved conversation before starting a tracked plan.";
+      if (session && !same) return "ERROR: This conversation already has an active project plan. Use its project or start a new conversation.";
+      const tasks = devNormalizeTasks(args.tasks, action === "reset" ? [] : prior, same && action !== "reset" ? devEvidence : []);
+      if (A.stop || document.hidden) return "ERROR: Task saving cancelled.";
+      const approved = window.confirm(`ZeroScript Development Engine: ${action === "reset" ? "Replace requirements for" : "Save requirements for"} ${project}?\n\n${tasks.map((task: any) => `[${task.status}] ${task.title}${task.acceptance ? ` - check: ${task.acceptance}` : " - no check defined"}`).join("\n")}\n\nThis only saves a checklist; it does not modify Roblox.`);
+      if (!approved || A.stop) return "ERROR: Task saving cancelled by user.";
+      const data = { project, version: 1, updatedAt: new Date().toISOString(), tasks };
+      const payload = JSON.stringify(data);
+      await proStorageSet(key, payload);
+      if (await proStorageGet(key) !== payload) return "ERROR: Task storage read-back mismatch.";
+      if (!same || action === "reset") devEvidence = [];
+      devSession = { key, chat: devKey(), data };
+      return "Output of pro_tasks:\n" + JSON.stringify({ summary: devSummary(tasks), tasks, meaning: "Checked means a literal acceptance string was observed in a successful read, not verified gameplay." });
+    } catch (error: any) {
+      return "ERROR: " + String(error?.message || error);
+    }
+  }
+
+  async function runTool(call, receipt = null) {
     const name = call.tool;
     const args = call.arguments || {};
     if (!name) return ZS.FEEDBACK.parseError("malformed");
@@ -964,6 +1087,7 @@
     // Blocked commands: refuse up-front with a clear, tailored error so the
     // model abandons it and continues instead of wasting/hanging a turn.
     const bareName = bareToolName(name);
+    if (name === "pro_tasks") return runProTasks(args);
     if (isBlockedTool(name)) {
       if (VISION_TOOLS.has(bareName)) {
         return `ERROR: '${bareName}' is unavailable here - this assistant cannot see images. Do NOT call it again. Inspect the place programmatically instead (e.g. inspect_instance, get_studio_state, search_game_tree, script_read).`;
@@ -1176,6 +1300,7 @@
           : `${r.images.length} image(s) captured.`;
         return `Output of '${name}':\n${caption}\n(The image is attached to THIS message - you can see it directly. Analyse it and continue.)`;
       }
+      if (receipt && typeof r.change === "string" && r.change) receipt.change = r.change.slice(0, 120);
       const text = r.text && r.text.length ? r.text : "(tool returned an empty result)";
       return `Output of '${name}':\n${text}`;
     }
@@ -1366,6 +1491,13 @@
     A.stopping = false; // clean slate: never inherit a stale "Stopping…" from a
                         // Stop click that landed before this loop actually started
     A.loopKey = null; // pinned by syncSessionState once this chat has an id + content
+    // Task tracker storage is best-effort. A storage failure must not leave the
+    // agent loop marked as running before its main try/finally can clean up.
+    try {
+      if (devContext()) await devInvalidate();
+    } catch (err) {
+      diag("proTasks.invalidateFailed", { error: String(err?.message || err) });
+    }
     let truncCount = 0;
     const MAX_TRUNC = 6;
     let amnesiaNudges = 0;
@@ -1531,6 +1663,13 @@
             base = await submitAndGetBase(ZS.FEEDBACK.bridgeAmnesia(amnesiaNudges === 1 ? systemPrompt() : "", cap));
             continue;
           }
+          if (devContext()) {
+            const session = devContext();
+            const summary = devSummary(session.data.tasks);
+            const outstanding = session.data.tasks.filter((task: any) => task.status !== "checked").map((task: any) => task.title).join("; ");
+            ui.banner(summary.complete ? "info" : "warn", `Development Engine: ${summary.checked}/${summary.total} checks observed`,
+              summary.complete ? "All declared literal checks were observed. Gameplay still needs a real playtest." : `INCOMPLETE / UNVERIFIED: ${outstanding}`);
+          }
           break; // final answer
         }
 
@@ -1582,7 +1721,13 @@
           // zloop/zResume markers (see the `executed` map).
           rememberExecuted(res.item);
           diag("tool.start", { name: call.tool });
-          const feedback = await runTool(call);
+          const devTool = bareToolName(call.tool);
+          const devActive = devContext();
+          if (devActive && !devReadTools.has(devTool) && !["pro_tasks", "list_commands", "list_tools", "list_mcp_servers"].includes(devTool)) {
+            await devInvalidate();
+          }
+          const receipt = { change: "" };
+          const feedback = await runTool(call, receipt);
           A.toolRunning = false;
           ui.updateStartGate();
           diag("tool.done", { name: call.tool, ok: !feedback.startsWith("ERROR"), out: feedback.slice(0, 50) });
@@ -1597,6 +1742,11 @@
           }
           const isErr = feedbackIsError(feedback);
           const outBody = stripOutputPrefix(feedback);
+          if (!isErr && devContext() && devReadTools.has(devTool) && !A.pendingImages?.length && outBody.length <= 50000) {
+            const id = `check-${Date.now().toString(36)}-${++devSeq}`;
+            devEvidence.push({ id, tool: devTool, body: outBody, time: new Date().toISOString() });
+            if (devEvidence.length > 40) devEvidence.shift();
+          }
           // Trace the chip's DERIVED phase vs summary. Blender (and any MCP whose
           // output leads with a warning/diagnostic line) resolves ✓ done - the
           // payload starts "Output of…", not "ERROR" - yet outSummary shows its
@@ -1615,8 +1765,9 @@
           const hasImages = !!(A.pendingImages && A.pendingImages.length);
           if (hasImages) rememberImageTool(call.tool);
           const resultCat = hasImages ? "screen" : category;
+          const change = !isErr && !A.userStopped ? receipt.change : "";
           decorate.toolBox(res.item, call.tool, isErr ? "err" : "done", outSummary(feedback),
-            true, outBody, resultCat);
+            true, outBody, resultCat, change);
           // Snapshot the settled outcome. If the site swaps this turn's DOM node
           // while we wait for the model's next turn (wiping the chip AND the
           // zloop ownership dataset), the sweep re-owns the fresh node with this
@@ -1624,7 +1775,7 @@
           // chip on an already-executed call.
           A.toolSettle = {
             phase: isErr ? "err" : "done", detail: outSummary(feedback),
-            body: outBody, category: resultCat, count: P.assistantCount(),
+            body: outBody, category: resultCat, change, count: P.assistantCount(),
             // Node IDENTITY of the settled turn (virtualization-proof), when the
             // provider exposes it. The count guard alone misfires on Qwen: the
             // list virtualizes so assistantCount() doesn't grow for the model's
@@ -1641,6 +1792,10 @@
           // without it looking like a new result to act on. Errors don't count
           // (they already restate what's wrong) and list_commands is redundant.
           let toSend = feedback;
+          if (!isErr && devContext() && devReadTools.has(devTool) && devEvidence.length) {
+            const evidence = devEvidence[devEvidence.length - 1];
+            if (evidence.tool === devTool) toSend += `\nDevelopment Engine observed read ID: ${evidence.id}. Use evidence_id with the exact predeclared acceptance string only if it appeared in this result.`;
+          }
           if (!isErr && call.tool !== "list_commands" && A.toolList.length) {
             A.toolCallsSinceReminder++;
             if (A.toolCallsSinceReminder >= REMIND_TOOLS_EVERY) {
@@ -1835,6 +1990,7 @@
     const localPrompt = (ui.getCustomPrompt() || "").trim();
     const combinedCustom = [globalPrompt, localPrompt].filter(Boolean).join("\n\n");
     return ZS.buildSystemPrompt({
+      includeStartup: P.id !== "chatgpt",
       siteName: P.displayName,
       customPrompt: combinedCustom,
       providerNotes: P.promptExtra || "",
@@ -2043,7 +2199,273 @@
   // ════════════════════════════════════════════════════════════════════════
   //  SESSION BOOTSTRAP  ("Starting Up" animated chip, shown in the conversation)
   // ════════════════════════════════════════════════════════════════════════
+
+  // ChatGPT bootstrap is a bounded exchange, not an ordinary agent turn.
+  // A startup marker, a cleared draft or a quoted command is not a receipt.
+  async function zsStartChatGPT({A,P,ui,diag,ensureTools,systemPrompt,captureSendToken,waitForResponse,
+      bootFailureReason,decorate,runTool,rememberSession}) {
+    if (A.running || A.starting || A.started || A.staleExtension) return;
+    if (!P.chatIsEmpty()) { ui.toast("Open a new chat to start the agent."); return; }
+
+    const gen = ++A.startGen, initialKey = P.conversationKey();
+    A.setupFailure = null;
+    document.querySelector("#zs-root .zs-banner.zs-start-error")?.remove();
+    A.userStopped = A.stop = false;
+    A.starting = true;
+    A.startingKey = null; // The first confirmed conversation URL is assigned after hydration.
+    A.bootBaselineId = P.lastAssistantId();
+    A.toolCallsSinceReminder = 0;
+    const overall = Date.now() + 120000;
+    let dispatched = false, ended = false, cancel = false;
+    let receiptKey = null, verifyFirst = null, receiptStatus = null;
+    const noReceipt = () => {
+      const detail = receiptStatus?.();
+      diag("start.receiptMissing", {status:detail || "missing", routeChanged:P.conversationKey() !== receiptKey});
+      const reasons = {
+        missing: "The original setup message did not finish loading.",
+        ambiguous: "More than one user message appeared during setup.",
+        wrong: "This message does not match the original setup.",
+        expired: "The setup confirmation expired."
+      };
+      return Error((reasons[detail] || "ChatGPT did not restore the verified setup message.") + " Open a new chat and try again.");
+    };
+    const cancellation = () => {
+      if (ended || cancel) return "Setup was cancelled.";
+      if (A.startGen !== gen) return "Another session replaced this setup.";
+      if (A.userStopped) return "You stopped this reply.";
+      if (A.stop) return "ZeroScript stopped waiting for the reply.";
+      if (A.staleExtension) return "The extension changed. Refresh this tab.";
+      const key = P.conversationKey();
+      if (!dispatched && key !== initialKey) return "The chat changed before setup could be sent.";
+      if (A.startingKey != null && key !== A.startingKey)
+        return "You are no longer in the verified setup chat. Open a new chat to start again.";
+      return "";
+    };
+    const isCancelled = () => !!cancellation();
+    A.cancelBootstrap = () => { cancel = true; };
+    const check = () => { if (isCancelled()) throw Error("Startup cancelled."); };
+    const phase = async (label, seconds, work) => {
+      check();
+      A.startStage = label;
+      ui.setStarting(true);
+      const until = Math.min(overall, Date.now() + seconds * 1000);
+      let timer;
+      try {
+        const watchdog = new Promise((_,reject) => {
+          timer = setInterval(() => {
+            if (isCancelled()) reject(Error("Startup cancelled."));
+            else if (Date.now() >= until)
+              reject(Error(label + " timed out. Check the ChatGPT tab and try again in a new chat."));
+          }, 200);
+        });
+        const value = await Promise.race([work(),watchdog]);
+        check();
+        return value;
+      } finally { clearInterval(timer); }
+    };
+    const foreground = async () => {
+      if (!document.hidden) return;
+      await phase("Return to ChatGPT to continue", 45, async () => {
+        while (document.hidden) {
+          check();
+          await new Promise(resolve => setTimeout(resolve, 200));
+        }
+      });
+    };
+    const guardExchange = () => {
+      check();
+      if (verifyFirst && !verifyFirst()) throw noReceipt();
+    };
+    // Read just the receipt, never parse or execute a command in this stage.
+    // The random challenge occurs only at the end of one submission. A folded
+    // user bubble or a missing timeline wrapper cannot prove or disprove it.
+    const receiptText = item => P.classifyText(item,
+      '.zs-chip, .sr-only, button, [role="toolbar"], [aria-hidden="true"], [data-assistant-message-actions]').trimEnd();
+    const receiptId = item => {
+      const key = P.itemKey(item);
+      // A repeated generic test selector is not an identity.
+      return key && key !== "assistant-message" ? key : null;
+    };
+    const confirmCatalog = async (key, challenge, previous, ids, noConflict) => {
+      let changed = 0, candidate = null, last = "";
+      while (true) {
+        check();
+        if (key !== A.startingKey || key !== P.conversationKey())
+          throw Error("The chat changed before the command list could be confirmed.");
+        if (!document.hidden && !P.isGenerating()) {
+          const item = P.lastAssistant();
+          if (item?.isConnected && P.isAssistantItem(item)) {
+            const body = receiptText(item);
+            const stale = previous.has(item) || ids.has(receiptId(item));
+            if (item !== candidate || body !== last) {
+              candidate = item; last = body; changed = Date.now();
+            }
+            if (body && Date.now() - changed >= 500 && (!stale || body === challenge)) {
+              if (stale) throw Error("The command list receipt reused an earlier reply.");
+              if (body !== challenge)
+                throw Error("ChatGPT did not return the exact command list receipt. The list was not resent.");
+              if (item.closest('[data-message-author-role="user"], [data-message-role="user"], [data-turn="user"]') ||
+                  P.allItems().some(other => other !== item && !other.contains(item) && !item.contains(other) &&
+                    P.isAssistantItem(other) && receiptText(other) === challenge))
+                throw Error("The command list receipt did not belong to one new ChatGPT reply.");
+              if (noConflict && !noConflict())
+                throw Error("Another message interrupted the command list. Start in a new chat.");
+              check();
+              diag("start.catalogConfirmed", {matched:true});
+              return {kind:"text", item, text:body};
+            }
+          } else candidate = null;
+        } else candidate = null;
+        await new Promise(resolve => setTimeout(resolve, 160));
+      }
+    };
+    const send = async (label, text, catalogChallenge = "") => {
+      await foreground();
+      guardExchange();
+      const catalogKey = catalogChallenge ? P.conversationKey() : "";
+      const previous = catalogChallenge ? new Set(P.allItems().filter(P.isAssistantItem)) : null;
+      if (previous && P.lastAssistant()) previous.add(P.lastAssistant());
+      const ids = previous ? new Set(Array.from(previous, receiptId).filter(Boolean)) : null;
+      let noConflict = null;
+      const base = await phase(label, 40, async () => {
+        if (document.hidden) throw Error("Bring ChatGPT to the front and start again.");
+        if (!dispatched && !P.chatIsEmpty()) throw Error("The chat changed. Start in a new, empty chat.");
+        captureSendToken();
+        const count = P.assistantCount();
+        A.injecting = true;
+        ui.inputCover(true);
+        if (dispatched) {
+          guardExchange();
+          // The first-only matcher intentionally stops matching as soon as
+          // another user turn appears. Subsequent sends use the pinned key.
+          verifyFirst = null;
+        }
+        dispatched = true;
+        const result = await P.typeAndSend(text, undefined, {isCancelled, catalogChallenge});
+        check();
+        if (!result?.acknowledged) {
+          // A folded catalogue is only a pending delivery, never a reason
+          // to resend. Prove receipt of its hidden tail in the next reply.
+          if (!catalogChallenge || !catalogKey || catalogKey !== A.startingKey ||
+              result?.pendingCatalog !== true || typeof result.matchesCatalog !== "function")
+            throw Error("ChatGPT did not confirm delivery. Check the unsent draft.");
+        }
+        if (catalogChallenge) noConflict = result.matchesCatalog;
+        if (receiptKey == null) {
+          receiptKey = P.conversationKey();
+          if (typeof result.matchesDelivery !== "function")
+            throw Error("Reload the ZeroScript extension and refresh ChatGPT.");
+          verifyFirst = result.matchesDelivery;
+          receiptStatus = result.receiptStatus;
+        }
+        A.injecting = false;
+        diag(result.pendingCatalog ? "start.pendingCatalog" : "start.delivery", {stage:label});
+        P.setInputLock(true);
+        decorate.sweep();
+        return count;
+      });
+      if (catalogChallenge) return phase("Confirming command list", 45,
+        () => confirmCatalog(catalogKey, catalogChallenge, previous, ids, noConflict));
+      const res = await phase("Waiting for ChatGPT", 45, () => waitForResponse(base, isCancelled));
+      if (res.kind === "stopped") throw Error("ChatGPT stopped before a complete setup reply arrived.");
+      const failure = bootFailureReason(res);
+      if (failure) throw Error(failure.body);
+      if (verifyFirst) {
+        // While a reply is streaming the first user bubble can briefly be
+        // absent. Only the response watcher runs in this read-only phase.
+        // A real switch cannot progress: re-prove the unique setup turn
+        // before pinning this chat, loading metadata or posting any follow-up.
+        const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+        if (P.conversationKey() !== receiptKey) await delay(350);
+        check();
+        if (!verifyFirst()) {
+          A.startStage = "Verifying the first message";
+          ui.setStarting(true);
+          const limit = Math.min(overall, Date.now() + 12000);
+          while (Date.now() < limit && !verifyFirst()) { check(); await delay(160); }
+        }
+        guardExchange();
+        if (!res.item || !res.item.isConnected || P.lastAssistant() !== res.item)
+          throw Error("The reply changed before setup finished. Start again in a new chat.");
+        A.startingKey = P.conversationKey();
+      }
+      return res;
+    };
+    const refused = s => /\b(?:cannot|can['’]t|won['’]t|unable|do not have access|don['’]t have access|not able|not allowed|decline|refuse|unavailable|not connected|not ready|not supported|rate limit|quota exceeded)\b/i.test(s || "");
+    const request = "ZeroScript setup: request the local read-only command list. The extension handles the request. Reply with just this JSON block, then wait for the list:\n\x60\x60\x60json\n{\"command\":\"list_commands\"}\n\x60\x60\x60";
+    try {
+      ui.updateStartGate();
+      const tools = await phase("Checking connection", 30, () => ensureTools(true));
+      if (!tools.length || !A.bridge?.connected) throw Error("Open ZeroScript and check the Studio connection, then try again.");
+      const mode = await phase("Finding ChatGPT input", 10, () => P.ensureComposerReady("startup"));
+      if (!mode?.ready) throw Error(mode?.detail || "ChatGPT input is not ready. Refresh the tab and try again.");
+      const prompt = systemPrompt() + "\n\n" + request;
+      if (P.sendCharBudget && prompt.length > P.sendCharBudget) throw Error("Shorten your custom prompt or enabled skills before starting.");
+      let res = await send("Sending setup", prompt);
+      if ((res.kind === "text" || res.kind === "parse_error") && !refused(res.text || res.raw)) {
+        diag("start.nudge", {kind:res.kind, attempt:1});
+        res = await send("Checking the reply format", request);
+      }
+      const call = res.calls?.[0];
+      if (res.kind !== "tool" || res.calls?.length !== 1 ||
+          !["list_commands","list_tools"].includes(call.tool) ||
+          Object.keys(call.arguments || {}).some(k=>k !== "server" || call.arguments[k] !== "roblox")) {
+        diag("start.noListCommands", {kind:res.kind});
+        throw Error("ChatGPT did not return the command list request. No action was run. Try a new chat.");
+      }
+      check();
+      await foreground();
+      guardExchange();
+      if (!res.item?.isConnected || P.lastAssistant() !== res.item)
+        throw Error("ChatGPT switched replies. No command list was sent.");
+      decorate.toolBox(res.item, "Loading commands", "run", "", true);
+      const feedback = await phase("Loading commands", 30, () => runTool(call));
+      if (!/^Output of 'list_(?:commands|tools)':\s*roblox commands \([1-9]\d*\):/.test(feedback)) {
+        decorate.toolBox(res.item, "Loading commands", "err", "Unavailable", true);
+        throw Error("Roblox commands are unavailable. Check the connection to Studio.");
+      }
+      const count = A.toolList.filter(t=>(t.server || "roblox")==="roblox").length;
+      decorate.toolBox(res.item, "Loading commands", "done", count + " commands", true);
+      if (P.sendCharBudget && feedback.length + 256 > P.sendCharBudget) throw Error("The command list is too large for ChatGPT. Shorten the tool list and retry.");
+      // This short, single-use receipt is independent of the provider's
+      // leading tag. It appears only at the very end of this catalogue.
+      const nonce = crypto.getRandomValues(new Uint8Array(12));
+      const challenge = "Ready " + Array.from(nonce, n => n.toString(16).padStart(2,"0")).join("");
+      const ready = await send("Sending command list", feedback +
+        "\n\nConfirm the complete command list, then wait. No further command now. Reply with exactly this one line:\n" +
+        challenge, challenge);
+      if (ready.item === res.item || ready.kind !== "text" || ready.text !== challenge)
+        throw Error("ChatGPT did not acknowledge the command list. Start again in a new chat.");
+      check();
+      A.started = true;
+      const path = P.conversationKey();
+      A.temporaryStart = !path;
+      if (path) rememberSession(path);
+      ui.setStarted(true);
+      ui.toast("Agent ready. Ask ChatGPT to build something in Roblox.");
+    } catch (error) {
+      const stage = A.startStage || "Setup";
+      const reason = cancellation() || error.message || "Try a new chat.";
+      A.setupFailure = {key:A.startingKey || P.conversationKey(), stage, reason};
+      diag("start.failed", {stage, cancelled:isCancelled(), stop:!!A.stop, routePinned:A.startingKey != null, hidden:document.hidden});
+      if (!cancel && !A.userStopped && !A.staleExtension)
+        ui.banner("warn", "Setup failed: " + stage, reason, true);
+    } finally {
+      ended = true;
+      if (A.startGen === gen) {
+        A.starting = A.injecting = false;
+        A.startingKey = A.cancelBootstrap = A.startStage = null;
+        A.injectHideUntil = 0;
+        P.setInputLock(false);
+        ui.inputCover(false);
+        ui.setStarting(false);
+        decorate.sweep();
+      }
+    }
+  }
   async function startSession() {
+    if (P.id === "chatgpt") return zsStartChatGPT({A,P,ui,diag,ensureTools,systemPrompt,captureSendToken,
+      waitForResponse,bootFailureReason,decorate,runTool,rememberSession});
     if (A.running || A.starting) return;
     // "Start session" is allowed ONLY on a blank conversation. Opening an
     // EXISTING conversation must never trigger the bootstrap.
@@ -2152,6 +2574,7 @@
           (firstName === "list_commands" || firstName === "list_tools")) {
         decorate.toolBox(startRes.item, "Loading commands", "run", "", true);
         const toolFeedback = await runTool(startRes.calls[0]);
+        if (P.validateCatalog) P.validateCatalog(toolFeedback);
         if (/Roblox Studio is currently OFFLINE/.test(toolFeedback)) {
           decorate.toolBox(startRes.item, "Loading commands", "err", "Roblox offline", true);
         } else {
@@ -2174,6 +2597,8 @@
             `${P.displayName} received the command list but did not start a reply. Try sending a message or starting a new chat.`);
           return;
         }
+        if (P.strictSession && (readyRes.kind !== 'text' || !readyRes.text?.trim()))
+          throw new Error('The provider did not acknowledge the command list. Start a new chat.');
         const readyFail = bootFailureReason(readyRes);
         if (readyFail) {
           diag("start.readyFailed", { provider: P.id, kind: readyRes.kind, title: readyFail.title });
@@ -2272,6 +2697,18 @@
     delete item.__zsChip;
   }
 
+  function zsEditRecap(chip, opts) {
+    if (opts.phase !== "done" || !opts.change) return;
+    const card = document.createElement("div");
+    card.className = "zs-edit-recap";
+    card.setAttribute("role", "status");
+    const label = document.createElement("strong");
+    label.textContent = "What changed";
+    const detail = document.createElement("bdi");
+    detail.textContent = opts.change;
+    card.append(label, detail);
+    chip.querySelector(".zs-chip-head").after(card);
+  }
   const decorate = {
     // Core renderer. opts: {label, detail, body, category, phase, cls, whole}
     chip(item, opts) {
@@ -2286,7 +2723,7 @@
       // markup ONLY when the rendered content actually changes; otherwise reuse
       // the existing element (and keep its expand/collapse state) so the spinner
       // keeps spinning smoothly. Re-anchoring + masking below still run each pass.
-      const sig = `${category}|${phase}|${cls || ""}|${whole ? 1 : 0}|${label}|${detail}|${hasBody ? body.length : 0}`;
+      const sig = `${category}|${phase}|${cls || ""}|${whole ? 1 : 0}|${label}|${detail}|${hasBody ? body.length : 0}|${opts.change || ""}`;
       if (!chip) chip = document.createElement("div");
       if (chip.dataset.csig !== sig) {
         chip.dataset.csig = sig;
@@ -2304,6 +2741,7 @@
           (hasBody ? `<div class="zs-chip-body"><pre></pre></div>` : "");
         chip.querySelector(".zs-chip-tx").textContent = label;
         if (detail) chip.querySelector(".zs-chip-dt").textContent = detail;
+        zsEditRecap(chip, opts);
         if (hasBody) {
           chip.querySelector(".zs-chip-body pre").textContent = body;
           const head = chip.querySelector(".zs-chip-head");
@@ -2408,7 +2846,7 @@
     },
 
     // owned=true → the agentic loop manages this item; the observer backs off.
-    toolBox(item, name, phase, detail, owned, body, category) {
+    toolBox(item, name, phase, detail, owned, body, category, change = "") {
       if (!item) return;
       // Tracker: every phase TRANSITION of a command chip, with who drove it.
       // "loop" = the agentic loop (authoritative), "sweep" = DOM classification.
@@ -2421,7 +2859,7 @@
       const cls = phase === "run" ? "run" : phase === "err" ? "err" : phase === "idle" ? "idle" : "done";
       this.chip(item, {
         label: name, detail: detail || "", body: body || "",
-        category: category || ZS.toolCategory(name), phase, cls,
+        category: category || ZS.toolCategory(name), phase, cls, change,
       });
       item.dataset.zphase = phase;
       if (owned) item.dataset.zloop = "1";
@@ -2463,9 +2901,13 @@
       // 1. System-prompt bootstrap turn → animated while starting, gear when done.
       if (txt.includes(ZS.SYS_MARKER)) {
         const phase = A.starting ? "run" : "sys";
-        if (item.dataset.zs !== "sys" || item.dataset.zphase !== phase || chipGone) {
-          this.chip(item, { label: "Starting Up", category: "tool", phase, cls: "sys", whole: true });
+        const fault = P.id === "chatgpt" && !A.starting && !A.started;
+        const info = fault && A.setupFailure?.key === P.conversationKey() ? A.setupFailure : null;
+        const label = P.id === "chatgpt" && !A.starting ? (A.started ? "Setup complete" : info ? "Setup incomplete" : "Setup not verified") : "Starting Up";
+        if (item.dataset.zs !== "sys" || item.dataset.zphase !== phase || chipGone || item.dataset.zBootLabel !== label) {
+          this.chip(item, {label, detail:info?.stage || "", body:info?.reason || (fault ? "This chat has no confirmed setup. If the page reloaded during startup, open a new chat and start again." : ""), category:"tool", phase, cls:"sys", whole:true});
           item.dataset.zphase = phase;
+          item.dataset.zBootLabel = label;
         }
         return;
       }
@@ -2598,7 +3040,7 @@
             ZSParse.toolNameFromText(txt) === A.toolName) {
           diag("chip.reown", { name: A.toolName, phase: A.toolSettle.phase });
           this.toolBox(item, A.toolName, A.toolSettle.phase, A.toolSettle.detail,
-            true, A.toolSettle.body, A.toolSettle.category);
+            true, A.toolSettle.body, A.toolSettle.category, A.toolSettle.change);
           return;
         }
         // Is this command turn the IN-FLIGHT call - the one a running loop or the
@@ -2989,6 +3431,7 @@
     async function onActionClick(e) {
       if (e) { e.preventDefault(); e.stopPropagation(); }
       const kind = actionBtn.dataset.kind;
+      if (kind === "starting" && A.cancelBootstrap) { A.cancelBootstrap(); return; }
       if (kind === "start" || kind === "start-degraded") { startSession(); return; }
       if (kind === "switchmode" && P.switchToSupportedMode) {
         try { await P.switchToSupportedMode(); } catch {}
@@ -3347,8 +3790,8 @@
       else if (A.starting) {
         toneClass = "starting";
         indicator = `<span class="zs-spin"></span>`;
-        msg = `Starting the Roblox agent…`;
-        label = "Starting…"; kind = "starting"; disabled = true;
+        msg = A.startStage ? A.startStage + "…" : "Starting the Roblox agent…";
+        label = A.cancelBootstrap ? "Cancel" : "Starting…"; kind = "starting"; disabled = !A.cancelBootstrap;
       } else if (A.started) {
         // Prefer the ADVERTISED list length (A.toolList - the AGGREGATE catalogue
         // across every connected MCP server, already filtered by the vision/blocked
@@ -3515,6 +3958,16 @@
     function setStarted() { renderBar(); }
     function setStarting() { renderBar(); }
 
+    function zsShowPlace(bar, status) {
+      const el = bar?.querySelector("#zs-game-name");
+      if (!el) return;
+      const title = status?.connected && status.studio === true && status.studioApp === true &&
+        status.studioProc !== false && typeof status.placeName === "string"
+        ? status.placeName.trim().replace(/ \(placeId: [0-9]+\)$/, "").slice(0, 100) : "";
+      if (el.textContent !== title) el.textContent = title;
+      el.hidden = !title;
+      el.title = title ? "Connected to " + title : "";
+    }
     function setStatus(s) {
       A.bridge = s;
       if (!dot) return;
@@ -3541,6 +3994,7 @@
       //                         closed mid-session). THIS is the case that used to
       //                         wrongly read "Connected".
       // null/undefined = unknown (old bridge / probe busy) → don't degrade.
+      zsShowPlace(bar, mcpOk && !A.staleExtension ? s : null);
       const studioOff = mcpOk && s.studio === false;
       const noApp = studioOff && s.studioApp === false;
       const noPlace = studioOff && s.studioApp === true;
@@ -3600,6 +4054,7 @@
       // Latch it BEFORE painting, so the bar drops its frozen "Agent active ·
       // N tools" in the same pass and never contradicts the banner.
       A.staleExtension = true;
+      zsShowPlace(bar, null);
       renderBar();
       if (bridgeBannerEl) { bridgeBannerEl.remove(); bridgeBannerEl = null; }
       if (root.querySelector(".zs-banner.zs-stale")) return;
@@ -3642,6 +4097,7 @@
     // caller decides the rest, including native-stop de-duplication.
     function showStop(v) {
       if (!stopBtn) return;
+      ZSComposer.working?.(!!(v && A.started && A.running && !A.starting && !A.stopping && !A.stop && !A.userStopped && !A.parked && !A.staleExtension), A.toolRunning ? A.toolName : "");
       // Stay visible while winding down (A.stopping), so the button doesn't blink
       // off when the live generation signal toggles as the loop drains.
       const allow = (v || A.stopping) && !A.starting;
@@ -4165,9 +4621,9 @@
       setTimeout(() => { t.classList.remove("show"); setTimeout(() => t.remove(), 300); }, 3500);
     }
 
-    function banner(kind, title, msg) {
+    function banner(kind, title, msg, startError = false) {
       const b = document.createElement("div");
-      b.className = `zs-banner ${kind}`;
+      b.className = `zs-banner ${kind}` + (startError ? " zs-start-error" : "");
       b.innerHTML = `<div class="zs-banner-t"></div><div class="zs-banner-m"></div>
         <div class="zs-banner-acts">
           <button type="button" class="zs-banner-x">Close</button>
@@ -4463,7 +4919,7 @@
 
   chrome.runtime.onMessage.addListener((msg) => {
     if (msg && msg.type === "zs-status") {
-      ui.setStatus({ connected: msg.connected, mcpAlive: msg.mcpAlive, studio: msg.studio, studioApp: msg.studioApp, studioProc: msg.studioProc, tools: msg.tools, servers: msg.servers, skills: msg.skills, globalPrompt: msg.globalPrompt });
+      ui.setStatus({ connected: msg.connected, mcpAlive: msg.mcpAlive, studio: msg.studio, placeName: msg.placeName, studioApp: msg.studioApp, studioProc: msg.studioProc, tools: msg.tools, servers: msg.servers, skills: msg.skills, globalPrompt: msg.globalPrompt });
     }
     if (msg && msg.type === "zs-open-menu") {
       ui.openMenu(false); // from the popup's Settings button — opens at the top (Switch AI / custom prompt)
@@ -4499,6 +4955,7 @@
   // scrolls out of the window. So we key "started" by conversation
   // (P.conversationKey()): once we have seen the marker for a key, we remember
   // it (persisted so it survives reloads). We never flip while busy.
+  const sessionKey = P.id === "chatgpt" ? "zsConfirmedChats" : "zsStartedSessions";
   const startedSessions = new Set();
   let lastSyncPath = null;
   function rememberSession(path) {
@@ -4509,13 +4966,13 @@
     if (!path) return;
     if (startedSessions.has(path)) return;
     startedSessions.add(path);
-    try { chrome.storage.local.set({ zsStartedSessions: [...startedSessions].slice(-300) }); } catch {}
+    try { chrome.storage.local.set({ [sessionKey]: [...startedSessions].slice(-300) }); } catch {}
   }
   // Load the persisted set once, then re-sync.
   try {
-    chrome.storage.local.get("zsStartedSessions", (r) => {
-      if (r && Array.isArray(r.zsStartedSessions)) {
-        for (const p of r.zsStartedSessions) startedSessions.add(p);
+    chrome.storage.local.get(sessionKey, (r) => {
+      if (r && Array.isArray(r[sessionKey])) {
+        for (const p of r[sessionKey]) startedSessions.add(p);
         syncSessionState();
       }
     });
@@ -4546,6 +5003,7 @@
     return false;
   }
   function syncSessionState() {
+    if (A.starting && A.cancelBootstrap) return; // Own watchdog checks route changes and releases locks.
     // While a bootstrap runs, track its conversation. The bootstrap chat gets a
     // real id only AFTER the prompt lands (fresh "/app" → "/app/<id>"), so we pin
     // the id the first time the chat has content. A change to a DIFFERENT, EMPTY
@@ -4556,7 +5014,7 @@
       const key = P.conversationKey();
       if (A.startingKey == null) {
         if (key && !P.chatIsEmpty()) A.startingKey = key; // pin the stable id
-      } else if (key !== A.startingKey && P.chatIsEmpty()) {
+      } else if (key !== A.startingKey && (P.strictSession || P.chatIsEmpty())) {
         A.startGen++;
         A.starting = false;
         A.startingKey = null;
@@ -4582,7 +5040,7 @@
       const key = P.conversationKey();
       if (A.loopKey == null) {
         if (key && !P.chatIsEmpty()) A.loopKey = key; // pin the loop's conversation
-      } else if (key !== A.loopKey && P.chatIsEmpty()) {
+      } else if (key !== A.loopKey && (P.id === "chatgpt" || P.strictSession || P.chatIsEmpty())) {
         diag("loop.abandonedNewChat", { from: A.loopKey, to: key });
         A.stop = true;       // the loop breaks at its next checkpoint; its finally
         A.loopKey = null;    // resets A.running / cover / lock, then state recomputes
@@ -4590,7 +5048,12 @@
     }
     if (A.starting || A.injecting || A.running) return;
     const path = P.conversationKey();
-    const markerInDom = domHasZsSignal();
+    // A startup marker alone is not proof that a remote agent actually started.
+    if (P.id === "chatgpt" && A.temporaryStart) {
+      if (!path && !P.chatIsEmpty()) return;
+      A.temporaryStart = false;
+    }
+    const markerInDom = P.id !== "chatgpt" && !P.strictSession && domHasZsSignal();
     if (markerInDom) rememberSession(path);
     let has;
     if (path && path === lastSyncPath) {
@@ -4693,6 +5156,7 @@
       // the loop is allowed to run again.
       A.userStopped = false;
       try { A.lastUserPrompt = (P.editorText ? P.editorText() : "").trim(); } catch { A.lastUserPrompt = ""; }
+      try { ZSComposer.rememberPrompt?.(A.lastUserPrompt); } catch {}
       bumpSys("users");
       captureSendToken(); // identity of the assistant turn before this reply
       // A Stop clicked during this 300ms window sets A.userStopped → honor it and
@@ -4755,7 +5219,7 @@
   // spontaneously fires a command on some later unrelated DOM churn.
   const RESUME_FRESH_MS = 180000;
   setInterval(() => {
-    if (!A.started || A.running || A.starting || A.injecting) return;
+    if (P.strictSession || !A.started || A.running || A.starting || A.injecting) return;
     if (document.hidden) return;                         // AI tab not foreground → don't parse/exec off-screen (agentLoop gates too)
     if (A.userStopped) return;                          // user halted → never relaunch
     if (P.isGenerating()) return;

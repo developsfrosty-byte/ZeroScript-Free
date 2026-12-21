@@ -22,7 +22,7 @@ const ZS = (() => {
   //   read | edit | screen | generate | roblox | tool
   function toolCategory(name) {
     const n = (name || "").includes("/") ? name.split("/").pop() : (name || "");
-    if (/^(list_commands|list_tools|list_skills|read_skill|get_skill|audit_luau|analyze_luau|route_skills|list_luau_modules|get_luau_module|get_style_guide|diagnose_bug|memory_read)$/.test(n)) return "read";
+    if (/^(list_commands|list_tools|list_skills|read_skill|get_skill|audit_luau|analyze_luau|route_skills|list_luau_modules|get_luau_module|get_style_guide|diagnose_bug|memory_read|pro_tasks)$/.test(n)) return "read";
     if (/^(script_read|script_search|script_grep|search_game_tree|inspect_instance|get_studio_state|get_console_output|search_creator_store|list_roblox_studios)$/.test(n))
       return "read";
     if (/^(multi_edit|insert_from_creator_store|store_image|memory_write)$/.test(n) || n === "execute_luau")
@@ -204,7 +204,8 @@ ${BT}
 Rules:
 - Respond immediately with ONE fenced ZeroScript block for Studio actions; never output plain \`\`\`lua instead of ###LUA###, and never narrate ("Let me check...") without the command block. Use plain prose only for pure Q&A or final confirmation.
 - Use exact names/keys from \`list_commands\` (\`list_mcp_servers\` for other apps). Always \`script_read\` before \`multi_edit\`, pass timeouts to \`WaitForChild(name, 5)\`, and verify scripts with \`analyze_luau\`.
-- Anti-Slop: NEVER use \`workspace.Terrain\` unless explicitly requested, and NEVER override \`Enum.Material\` unless explicitly requested (keep clean \`SmoothPlastic\`). Shared memory: \`game.ServerStorage.ZeroScript.Memory\`.
+- Anti-Slop: NEVER use \`workspace.Terrain\` unless explicitly requested, and NEVER override \`Enum.Material\` unless explicitly requested (keep clean \`SmoothPlastic\`). Shared memory: \`game.ServerStorage.ZeroScript.Memory\`.`;
+    const boot = `
 
 STARTUP: Print ONLY this fenced JSON block right now to display the command list (you are just printing formatted JSON text):
 ${BT}json
@@ -241,14 +242,15 @@ Wait for \`Output of 'list_commands'\`, then reply in one short sentence and wai
       skillsSection = parts.join("\n");
     }
 
-    const toolkitSection = `\n\nToolkit commands: \`route_skills\`, \`audit_luau\`, \`analyze_luau\`, \`list_luau_modules\`, \`get_luau_module\`, \`get_style_guide\`, \`diagnose_bug\`, \`memory_read\`, \`memory_write\`.`;
+    const toolkitSection = `\n\nToolkit commands: \`route_skills\`, \`audit_luau\`, \`analyze_luau\`, \`list_luau_modules\`, \`get_luau_module\`, \`get_style_guide\`, \`diagnose_bug\`, \`memory_read\`, \`memory_write\`.
+Development Engine: \x60pro_tasks\x60 is a local plan tracker. For substantial multi-feature work, read any saved plan first. Before edits, propose 1-40 tasks with stable ids, titles, acceptance literals expected in a real successful read, status pending, and notes; the user must approve the browser confirmation before the plan is saved. Use action write to save and action read to resume. Keep existing requirements; action reset requires explicit confirmation. A task is only checked when a successful read result literally contains its exact acceptance string. Edits invalidate prior checks. Checked text is not a gameplay test; report what remains untested.`;
 
     const extra = customPrompt.trim()
       ? `\n\nUser custom instructions:\n${customPrompt.trim()}`
       : "";
 
     // The marker leads the prompt; it tags the bootstrap turn for camouflage.
-    return `${SYS_MARKER}\n${prompt}${siteRules}${skillsSection}${toolkitSection}${extra}`;
+    return `${SYS_MARKER}\n${prompt}${opts.includeStartup===false ? "" : boot}${siteRules}${skillsSection}${toolkitSection}${extra}`;
   }
 
   // ── Curated, TESTED usage notes per command ─────────────────────────────────

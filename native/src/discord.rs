@@ -81,7 +81,7 @@ pub fn build_activity(
                 "timestamps": { "start": start_ts },
                 "assets": {
                     "large_image": image,
-                    "large_text": "ZeroScript v1.9.2 · AI Bridge for Roblox Studio"
+                    "large_text": "ZeroScript v1.9.5 · AI Bridge for Roblox Studio"
                 },
                 "buttons": [
                     { "label": "GitHub", "url": "https://github.com/sebattfg/ZeroScript-Free" },

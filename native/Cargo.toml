@@ -1,6 +1,6 @@
 [package]
 name = "zeroscript"
-version = "1.9.2"
+version = "2.0.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 build = "build.rs"
@@ -9,13 +9,14 @@ build = "build.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2", features = ["tray-icon", "unstable"] }
 tauri-plugin-single-instance = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "process", "io-util", "sync", "time"] }
 tokio-tungstenite = "0.28"
 futures-util = { version = "0.3", features = ["sink"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+url = "2"
 
 [profile.release]
 opt-level = "z"
