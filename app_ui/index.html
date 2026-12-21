@@ -17,7 +17,7 @@
           </svg>
         </span>
         <span class="tb-name">ZeroScript</span>
-        <span class="tb-ver" id="brand-ver">v2.0</span>
+        <span class="tb-ver" id="brand-ver">v2.0.2</span>
       </div>
 
       <div class="tb-tabs" id="tb-tabs">
@@ -27,6 +27,10 @@
       <div class="tb-drag-spacer" id="tb-drag-spacer"></div>
 
       <div class="tb-right">
+        <button class="tb-update hidden" id="btn-tb-update" type="button" title="Click to install latest ZeroScript release">
+          <span class="status-dot on"></span>
+          <span id="tb-update-txt">Update Available</span>
+        </button>
         <button class="tb-status" id="header-pill" type="button" title="Click to refresh Bridge & Roblox Studio">
           <span class="status-dot" id="header-dot"></span>
           <span id="header-pill-txt">Connecting…</span>
@@ -569,6 +573,14 @@
                 <span>Discord Rich Presence</span>
                 <input type="checkbox" id="set-discord" checked />
               </label>
+              <label class="toggle-row">
+                <span>Auto-install updates when new release is published</span>
+                <input type="checkbox" id="set-autoupdate" checked />
+              </label>
+              <div class="inline-row" style="margin-top:8px;justify-content:space-between;">
+                <span class="muted" id="update-status-txt">Version 2.0.2 · Up to date</span>
+                <button class="btn small" id="btn-check-updates" type="button">Check for Updates</button>
+              </div>
             </div>
 
             <div class="card">

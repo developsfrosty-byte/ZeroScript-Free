@@ -22,3 +22,4 @@ Use **Sculta 3D** (`sculta` MCP server via `npx -y -p sculta-3d sculta-mcp`) whe
 4. **Export & Roblox Studio Handoff:**
    - Export `.glb` or `.obj` to a clear local folder (e.g. `exports/sculta/`).
    - Provide clean import/placement instructions or Luau placement code (`MeshPart` anchoring, `CollisionFidelity = Enum.CollisionFidelity.Hull` or `Box` for non-walkable props, `Anchored = true`).
+

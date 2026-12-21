@@ -15,6 +15,7 @@ app_settings.json
 chat_config.json
 provider_storage.json
 webview_profile/
+.update_tmp/
 audiolab/
 logs/
 devtools/

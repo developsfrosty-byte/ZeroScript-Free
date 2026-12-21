@@ -537,6 +537,30 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/diagnostics":
             return self._send_json(200, _build_diagnostics_payload())
 
+        if path == "/api/updater/check":
+            try:
+                req = urllib.request.Request(
+                    "https://api.github.com/repos/developsfrosty-byte/ZeroScript-Free/releases/latest",
+                    headers={"Accept": "application/vnd.github+json", "User-Agent": "ZeroScript-Updater/2.0"},
+                )
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    rel = json.loads(resp.read().decode("utf-8", errors="replace"))
+                tag = str(rel.get("tag_name") or "")
+                cur = "2.0.2"
+                def _sv(v):
+                    p = v.lstrip("vV").split("-", 1)[0].split(".")
+                    return tuple(int(x) if x.isdigit() else 0 for x in (p + ["0", "0", "0"])[:3])
+                return self._send_json(200, {
+                    "ok": True,
+                    "currentVersion": cur,
+                    "latestVersion": tag,
+                    "updateAvailable": bool(tag) and _sv(tag) > _sv(cur),
+                    "releaseName": rel.get("name") or tag,
+                    "htmlUrl": rel.get("html_url") or "https://github.com/developsfrosty-byte/ZeroScript-Free/releases",
+                })
+            except Exception as exc:
+                return self._send_json(200, {"ok": False, "currentVersion": "2.0.2", "updateAvailable": False, "error": str(exc)})
+
         if path == "/api/toolkit/summary":
             sg = zeroscript_kit.get_style_guide()
             bug = zeroscript_kit.diagnose_bug("")

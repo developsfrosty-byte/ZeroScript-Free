@@ -167,6 +167,13 @@ html, body {
 .tb-drag-spacer { flex: 1; height: 100%; }
 
 .tb-right { display: flex; align-items: center; gap: 8px; height: 100%; }
+.tb-update {
+  display: inline-flex; align-items: center; gap: 6px; height: 26px;
+  padding: 0 10px; border-radius: 99px;
+  background: rgba(16,185,129,.16); border: 1px solid rgba(16,185,129,.45);
+  color: var(--green); font-size: 11.5px; font-weight: 600; cursor: pointer;
+}
+.tb-update:hover { background: rgba(16,185,129,.26); }
 .tb-status {
   display: inline-flex; align-items: center; gap: 6px; height: 26px;
   padding: 0 10px; border-radius: 99px;

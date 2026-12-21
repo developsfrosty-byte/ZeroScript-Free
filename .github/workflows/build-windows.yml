@@ -4,6 +4,11 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+  release:
+    types: [published]
+
+permissions:
+  contents: write
 
 jobs:
   build-windows:
@@ -20,8 +25,27 @@ jobs:
           node build-original-ui.mjs
           cargo build --release
           Copy-Item "target\release\zeroscript.exe" "..\ZeroScript.exe" -Force
+      - name: Package Auto-Update Zip
+        run: |
+          $stage = "release_stage"
+          if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          foreach ($f in @("ZeroScript.exe", "config.json", "LICENSE", "README.md", "app.py", "bridge.py", "skills_manager.py", "macos_extras.py")) {
+            if (Test-Path $f) { Copy-Item $f $stage -Force }
+          }
+          foreach ($d in @("app_ui", "skills", "zeroscript-extension", "luau_modules", "intelligence_data")) {
+            if (Test-Path $d) { Copy-Item $d $stage -Recurse -Force }
+          }
+          Compress-Archive -Path "$stage\*" -DestinationPath "ZeroScript-Windows-Update.zip" -Force
       - uses: actions/upload-artifact@v4
         with:
           name: ZeroScript-Windows
           path: |
             ZeroScript.exe
+            ZeroScript-Windows-Update.zip
+      - name: Attach Auto-Update Assets to GitHub Release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ github.event.release.tag_name }}" ZeroScript.exe ZeroScript-Windows-Update.zip --clobber

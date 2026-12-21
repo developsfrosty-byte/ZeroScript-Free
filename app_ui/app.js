@@ -60,6 +60,7 @@
     settings: {},
     status: null,
     modalDepth: 0,
+    updateInfo: null,
   };
 
   function toast(msg) {
@@ -823,8 +824,61 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
       applyTheme(s.uiTheme || localStorage.getItem("zs_theme") || "obsidian", s.accent || localStorage.getItem("zs_accent") || "indigo");
       $("#set-tray").checked = s.minimizeToTray !== false;
       $("#set-discord").checked = s.discordRpc !== false;
+      if ($("#set-autoupdate")) $("#set-autoupdate").checked = s.autoUpdate !== false;
       $("#set-global-prompt").value = s.globalPrompt || "";
     } catch {}
+  }
+
+  // ── Auto-Updater (GitHub Releases) ──────────────────────────────────
+  async function checkForUpdates(opts = {}) {
+    const manual = !!opts.manual;
+    const statusEl = $("#update-status-txt");
+    if (manual && statusEl) statusEl.textContent = "Checking GitHub Releases…";
+    try {
+      const info = await api("/api/updater/check");
+      state.updateInfo = info;
+      if (!info || !info.ok) {
+        if (manual && statusEl) statusEl.textContent = info?.error || "Could not check for updates";
+        return;
+      }
+      if (info.updateAvailable) {
+        const ver = info.latestVersion || "new version";
+        $("#tb-update-txt").textContent = `Install ${ver}`;
+        $("#btn-tb-update").classList.remove("hidden");
+        if (statusEl) statusEl.textContent = `Update ${ver} available!`;
+        const autoOn = state.settings.autoUpdate !== false;
+        if (!manual && autoOn && IS_TAURI && info.downloadUrl) {
+          toast(`New release ${ver} found — updating automatically…`);
+          await applyUpdate();
+        } else if (manual) {
+          toast(`Update ${ver} is available! Click Install ${ver} in the titlebar.`);
+        }
+      } else {
+        $("#btn-tb-update").classList.add("hidden");
+        if (statusEl) statusEl.textContent = `v${info.currentVersion || "2.0.2"} · Up to date`;
+        if (manual) toast("ZeroScript is already up to date!");
+      }
+    } catch (e) {
+      if (manual && statusEl) statusEl.textContent = "Update check unavailable";
+    }
+  }
+
+  async function applyUpdate() {
+    const info = state.updateInfo;
+    if (!IS_TAURI) {
+      if (info && info.htmlUrl) api("/api/open_url", { url: info.htmlUrl });
+      return;
+    }
+    toast("Downloading & installing update… ZeroScript will restart automatically.");
+    try {
+      const r = await api("/api/updater/apply", {
+        downloadUrl: info?.downloadUrl || "",
+        assetName: info?.assetName || "ZeroScript-Windows-Update.zip",
+      });
+      if (!r.ok) toast(r.error || "Update failed");
+    } catch (e) {
+      toast("Update failed: " + e);
+    }
   }
 
   // ── Command Palette ─────────────────────────────────────────────────
@@ -1093,10 +1147,13 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
         accent: document.documentElement.dataset.accent,
         minimizeToTray: $("#set-tray").checked,
         discordRpc: $("#set-discord").checked,
+        autoUpdate: $("#set-autoupdate") ? $("#set-autoupdate").checked : true,
         globalPrompt: $("#set-global-prompt").value,
       });
       toast("Settings saved");
     });
+    $("#btn-check-updates").addEventListener("click", () => checkForUpdates({ manual: true }));
+    $("#btn-tb-update").addEventListener("click", applyUpdate);
     $("#btn-open-root-dir").addEventListener("click", () => api("/api/open_folder", { which: "root" }));
     $("#btn-open-ext-dir").addEventListener("click", () => api("/api/open_folder", { which: "extension" }));
 
@@ -1133,4 +1190,5 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
   loadSettings();
   refreshStatus();
   setInterval(refreshStatus, 5000);
+  setTimeout(() => checkForUpdates({ manual: false }), 5000);
 })();
