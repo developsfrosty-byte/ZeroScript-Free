@@ -529,6 +529,41 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/skills":
             return self._send_json(200, {"ok": True, "skills": skills_manager.list_skills(include_content=True)})
 
+        if path == "/api/auth/local":
+            body = self._read_json()
+            ap = os.path.join(HERE, "auth_profile.json")
+            existing = {}
+            try:
+                existing = json.load(open(ap, "r", encoding="utf-8"))
+            except Exception:
+                pass
+            prof = {
+                "signedIn": True,
+                "provider": "local",
+                "name": str(body.get("name") or "Builder").strip() or "Builder",
+                "email": str(body.get("email") or "").strip(),
+                "picture": "",
+                "clientId": existing.get("clientId", ""),
+            }
+            with open(ap, "w", encoding="utf-8") as f:
+                json.dump(prof, f, indent=2)
+            return self._send_json(200, {"ok": True, "profile": prof})
+
+        if path == "/api/auth/logout":
+            ap = os.path.join(HERE, "auth_profile.json")
+            existing = {}
+            try:
+                existing = json.load(open(ap, "r", encoding="utf-8"))
+            except Exception:
+                pass
+            prof = {"signedIn": False, "provider": "", "name": "", "email": "", "picture": "", "clientId": existing.get("clientId", "")}
+            with open(ap, "w", encoding="utf-8") as f:
+                json.dump(prof, f, indent=2)
+            return self._send_json(200, {"ok": True, "profile": prof})
+
+        if path == "/api/auth/google":
+            return self._send_json(200, {"ok": False, "error": "Use ZeroScript.exe for native Google OAuth sign-in, or use Quick Local Profile below."})
+
         if path == "/api/settings":
             return self._send_json(200, {"ok": True, "settings": skills_manager.load_settings()})
 
@@ -537,6 +572,14 @@ class AppHandler(BaseHTTPRequestHandler):
 
         if path == "/api/diagnostics":
             return self._send_json(200, _build_diagnostics_payload())
+
+        if path == "/api/auth/status":
+            ap = os.path.join(HERE, "auth_profile.json")
+            try:
+                prof = json.load(open(ap, "r", encoding="utf-8"))
+            except Exception:
+                prof = {"signedIn": False, "provider": "", "name": "", "email": "", "picture": "", "clientId": ""}
+            return self._send_json(200, {"ok": True, "profile": prof})
 
         if path == "/api/icons":
             cat_path = os.path.join(HERE, "ui_icons", "catalog.json")
@@ -765,6 +808,41 @@ class AppHandler(BaseHTTPRequestHandler):
             if not ok:
                 return self._send_json(404, {"ok": False, "error": res})
             return self._send_json(200, {"ok": True, "customPrompts": res, "settings": skills_manager.load_settings()})
+
+        if path == "/api/auth/local":
+            body = self._read_json()
+            ap = os.path.join(HERE, "auth_profile.json")
+            existing = {}
+            try:
+                existing = json.load(open(ap, "r", encoding="utf-8"))
+            except Exception:
+                pass
+            prof = {
+                "signedIn": True,
+                "provider": "local",
+                "name": str(body.get("name") or "Builder").strip() or "Builder",
+                "email": str(body.get("email") or "").strip(),
+                "picture": "",
+                "clientId": existing.get("clientId", ""),
+            }
+            with open(ap, "w", encoding="utf-8") as f:
+                json.dump(prof, f, indent=2)
+            return self._send_json(200, {"ok": True, "profile": prof})
+
+        if path == "/api/auth/logout":
+            ap = os.path.join(HERE, "auth_profile.json")
+            existing = {}
+            try:
+                existing = json.load(open(ap, "r", encoding="utf-8"))
+            except Exception:
+                pass
+            prof = {"signedIn": False, "provider": "", "name": "", "email": "", "picture": "", "clientId": existing.get("clientId", "")}
+            with open(ap, "w", encoding="utf-8") as f:
+                json.dump(prof, f, indent=2)
+            return self._send_json(200, {"ok": True, "profile": prof})
+
+        if path == "/api/auth/google":
+            return self._send_json(200, {"ok": False, "error": "Use ZeroScript.exe for native Google OAuth sign-in, or use Quick Local Profile below."})
 
         if path == "/api/settings":
             old_gp = skills_manager.load_settings().get("globalPrompt", "")

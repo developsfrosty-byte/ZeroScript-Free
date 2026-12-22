@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod audit;
 mod audiolab;
+mod auth;
 mod chat;
 mod discord;
 mod mcp;
@@ -9,7 +10,7 @@ mod store;
 mod updater;
 mod workspace;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::{path::PathBuf, sync::Arc};
 use tauri::{
     webview::WebviewBuilder, window::WindowBuilder, LogicalPosition, LogicalSize, Manager,
@@ -28,6 +29,35 @@ async fn request(
         let path = p.and_then(|v| v["path"].as_str()).unwrap_or("");
         if path == "/api/updater/check" {
             return Ok(updater::check_latest().await);
+        }
+        if path == "/api/auth/status" {
+            return Ok(json!({"ok": true, "profile": auth::read_profile(&project_root())}));
+        }
+        if path == "/api/auth/google" {
+            let body = p.and_then(|v| v.get("body")).cloned().unwrap_or_else(|| json!({}));
+            let cid = body["clientId"].as_str().unwrap_or("");
+            let secret = body["clientSecret"].as_str().unwrap_or("");
+            return match auth::start_google_oauth(&project_root(), cid, secret).await {
+                Ok(profile) => Ok(json!({"ok": true, "profile": profile})),
+                Err(error) => Ok(json!({"ok": false, "error": error})),
+            };
+        }
+        if path == "/api/auth/local" {
+            let body = p.and_then(|v| v.get("body")).cloned().unwrap_or_else(|| json!({}));
+            let name = body["name"].as_str().unwrap_or("Builder").trim();
+            let email = body["email"].as_str().unwrap_or("").trim();
+            let profile = json!({
+                "signedIn": true,
+                "provider": "local",
+                "name": if name.is_empty() { "Builder" } else { name },
+                "email": email,
+                "picture": "",
+            });
+            let saved = auth::save_profile(&project_root(), profile)?;
+            return Ok(json!({"ok": true, "profile": saved}));
+        }
+        if path == "/api/auth/logout" {
+            return Ok(json!({"ok": true, "profile": auth::sign_out(&project_root())}));
         }
         if path == "/api/updater/apply" {
             let body = p.and_then(|v| v.get("body")).cloned().unwrap_or_else(|| serde_json::json!({}));

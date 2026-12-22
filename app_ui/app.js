@@ -542,18 +542,117 @@
   }
 
   // ── Unlimited Agents Swarm & Reasoning Levels ───────────────────────
-  async function setReasoningLevel(level, persist = true) {
-    const valid = ["instant", "low", "medium", "high", "max"];
-    const lvl = valid.includes(level) ? level : "medium";
-    state.reasoningLevel = lvl;
-    localStorage.setItem("zs_reasoning", lvl);
-    if ($("#fc-reasoning-pick")) $("#fc-reasoning-pick").value = lvl;
+  const REASON_LEVELS = ["instant", "low", "medium", "high", "max"];
+  const REASON_LABELS = { instant: "Instant", low: "Low", medium: "Medium", high: "High", max: "Max" };
+
+  function syncReasoningUi(lvl) {
+    const idx = Math.max(0, REASON_LEVELS.indexOf(lvl));
+    const pct = (idx / (REASON_LEVELS.length - 1)) * 100;
+    const provId = ($("#fc-provider-pick") && $("#fc-provider-pick").value) || "deepseek";
+    const provName = providerById(provId)?.name || "DeepSeek";
+    const label = REASON_LABELS[lvl] || "Medium";
+
+    if ($("#fc-reason-pill-txt")) $("#fc-reason-pill-txt").textContent = `${provName} ${label}`;
+    if ($("#rp-model-name")) $("#rp-model-name").textContent = provName;
+    const titleEl = $("#rp-level-title");
+    if (titleEl) {
+      titleEl.textContent = label;
+      titleEl.classList.remove("bump");
+      void titleEl.offsetWidth;
+      titleEl.classList.add("bump");
+      setTimeout(() => titleEl.classList.remove("bump"), 190);
+    }
+    if ($("#rp-fill")) $("#rp-fill").style.width = `${Math.max(10, pct)}%`;
+    if ($("#rp-thumb")) $("#rp-thumb").style.left = `${Math.min(95, Math.max(5, pct))}%`;
     if ($("#chat-reasoning-pick")) $("#chat-reasoning-pick").value = lvl;
     $$("[data-reason-val]").forEach((b) => b.classList.toggle("active", b.dataset.reasonVal === lvl));
+  }
+
+  async function setReasoningLevel(level, persist = true) {
+    const lvl = REASON_LEVELS.includes(level) ? level : "medium";
+    state.reasoningLevel = lvl;
+    localStorage.setItem("zs_reasoning", lvl);
+    syncReasoningUi(lvl);
     if (persist) {
       api("/api/settings", { reasoningLevel: lvl }).catch(() => {});
-      toast(`Reasoning level set to ${lvl.toUpperCase()}`);
+      toast(`Reasoning level: ${REASON_LABELS[lvl]}`);
     }
+  }
+
+  // ── Christmas Falling Snow Engine ───────────────────────────────────
+  let snowRaf = null;
+  let snowflakes = [];
+  function syncChristmasSnow(theme) {
+    const canvas = $("#snow-canvas");
+    if (!canvas) return;
+    if (theme !== "christmas") {
+      if (snowRaf) { cancelAnimationFrame(snowRaf); snowRaf = null; }
+      return;
+    }
+    const ctx = canvas.getContext("2d");
+    const resize = () => {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    };
+    resize();
+    if (!snowflakes.length) {
+      snowflakes = Array.from({ length: 65 }, () => ({
+        x: Math.random() * canvas.width,
+        y: Math.random() * canvas.height,
+        r: 1.2 + Math.random() * 2.6,
+        vy: 0.55 + Math.random() * 1.15,
+        vx: (Math.random() - 0.5) * 0.45,
+        a: 0.35 + Math.random() * 0.55,
+      }));
+    }
+    if (snowRaf) return;
+    const tick = () => {
+      if (document.documentElement.dataset.theme !== "christmas") {
+        snowRaf = null;
+        return;
+      }
+      if (canvas.width !== window.innerWidth || canvas.height !== window.innerHeight) resize();
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      for (const f of snowflakes) {
+        f.y += f.vy;
+        f.x += f.vx + Math.sin(f.y * 0.012) * 0.25;
+        if (f.y > canvas.height + 6) { f.y = -6; f.x = Math.random() * canvas.width; }
+        if (f.x < -6) f.x = canvas.width + 6;
+        if (f.x > canvas.width + 6) f.x = -6;
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255,255,255,${f.a})`;
+        ctx.fill();
+      }
+      snowRaf = requestAnimationFrame(tick);
+    };
+    snowRaf = requestAnimationFrame(tick);
+  }
+
+  // ── Google Account Auth ─────────────────────────────────────────────
+  function renderAuthProfile(prof) {
+    const signed = !!(prof && prof.signedIn);
+    const chip = $("#rail-avatar-chip");
+    const lg = $("#auth-avatar-lg");
+    const initial = ((prof && prof.name) || "G").trim().charAt(0).toUpperCase() || "G";
+    const imgHtml = prof && prof.picture ? `<img src="${esc(prof.picture)}" alt="" />` : esc(initial);
+    if (chip) chip.innerHTML = signed ? imgHtml : "G";
+    if (lg) lg.innerHTML = imgHtml;
+    if ($("#auth-user-name")) $("#auth-user-name").textContent = (prof && prof.name) || "Builder";
+    if ($("#auth-user-email")) $("#auth-user-email").textContent = (prof && prof.email) || "Local Profile";
+    if ($("#auth-provider-badge")) $("#auth-provider-badge").textContent = prof && prof.provider === "google" ? "Google Account" : "Local Profile";
+    if ($("#auth-google-cid") && prof && prof.clientId && !$("#auth-google-cid").value) {
+      $("#auth-google-cid").value = prof.clientId;
+    }
+    if ($("#auth-signed-in-view")) $("#auth-signed-in-view").classList.toggle("hidden", !signed);
+    if ($("#auth-signed-out-view")) $("#auth-signed-out-view").classList.toggle("hidden", signed);
+  }
+
+  async function loadAuthStatus() {
+    try {
+      const r = await api("/api/auth/status");
+      if (r && r.profile) renderAuthProfile(r.profile);
+    } catch {}
   }
 
   function renderSwarmList() {
@@ -1021,6 +1120,7 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
   function applyTheme(theme, accent) {
     if (theme) {
       document.documentElement.dataset.theme = theme;
+      syncChristmasSnow(theme);
       renderProviderGrid();
       renderOverviewQuickAI();
     }
@@ -1177,7 +1277,96 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
       $("#fc-btn-api-chat").addEventListener("click", () => switchView("chat"));
     }
 
-    if ($("#fc-reasoning-pick")) $("#fc-reasoning-pick").addEventListener("change", (e) => setReasoningLevel(e.target.value, true));
+    // Animated Reasoning Slider Popover (Click + Drag)
+    const rpPop = $("#reason-popover");
+    const rpTrack = $("#rp-track");
+    if ($("#btn-reason-pill") && rpPop && rpTrack) {
+      $("#btn-reason-pill").addEventListener("click", (e) => {
+        e.stopPropagation();
+        rpPop.classList.toggle("hidden");
+        syncReasoningUi(state.reasoningLevel);
+      });
+      document.addEventListener("click", (e) => {
+        if (!rpPop.classList.contains("hidden") && !e.target.closest(".reason-anchor")) {
+          rpPop.classList.add("hidden");
+        }
+      });
+      if ($("#rp-model-btn")) {
+        $("#rp-model-btn").addEventListener("click", () => {
+          rpPop.classList.add("hidden");
+          if ($("#fc-provider-pick")) $("#fc-provider-pick").focus();
+        });
+      }
+      if ($("#fc-provider-pick")) {
+        $("#fc-provider-pick").addEventListener("change", () => syncReasoningUi(state.reasoningLevel));
+      }
+      let dragging = false;
+      const pickFromClientX = (clientX, persist) => {
+        const rect = rpTrack.getBoundingClientRect();
+        const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+        const idx = Math.round(ratio * (REASON_LEVELS.length - 1));
+        const lvl = REASON_LEVELS[idx] || "medium";
+        if (lvl !== state.reasoningLevel || persist) {
+          setReasoningLevel(lvl, persist);
+        }
+      };
+      rpTrack.addEventListener("pointerdown", (e) => {
+        dragging = true;
+        rpTrack.setPointerCapture(e.pointerId);
+        pickFromClientX(e.clientX, false);
+      });
+      rpTrack.addEventListener("pointermove", (e) => {
+        if (dragging) pickFromClientX(e.clientX, false);
+      });
+      rpTrack.addEventListener("pointerup", (e) => {
+        if (!dragging) return;
+        dragging = false;
+        pickFromClientX(e.clientX, true);
+      });
+    }
+
+    // Google Account Auth Modal
+    if ($("#btn-account-open")) {
+      $("#btn-account-open").addEventListener("click", async () => {
+        await loadAuthStatus();
+        openModal($("#auth-modal"));
+      });
+    }
+    if ($("#btn-close-auth-modal")) $("#btn-close-auth-modal").addEventListener("click", () => closeModal($("#auth-modal")));
+    if ($("#auth-modal")) $("#auth-modal").addEventListener("click", (e) => { if (e.target === $("#auth-modal")) closeModal($("#auth-modal")); });
+    if ($("#btn-auth-google")) {
+      $("#btn-auth-google").addEventListener("click", async () => {
+        const clientId = ($("#auth-google-cid").value || "").trim();
+        const clientSecret = ($("#auth-google-secret").value || "").trim();
+        toast("Opening Google Sign-In in your browser…");
+        const r = await api("/api/auth/google", { clientId, clientSecret });
+        if (r && r.ok && r.profile) {
+          renderAuthProfile(r.profile);
+          toast(`Signed in as ${r.profile.name}`);
+        } else {
+          toast((r && r.error) || "Google Sign-In failed");
+        }
+      });
+    }
+    if ($("#btn-auth-local")) {
+      $("#btn-auth-local").addEventListener("click", async () => {
+        const name = ($("#auth-local-name").value || "").trim() || "Builder";
+        const email = ($("#auth-local-email").value || "").trim();
+        const r = await api("/api/auth/local", { name, email });
+        if (r && r.ok && r.profile) {
+          renderAuthProfile(r.profile);
+          toast(`Signed in as ${r.profile.name}`);
+        }
+      });
+    }
+    if ($("#btn-auth-logout")) {
+      $("#btn-auth-logout").addEventListener("click", async () => {
+        const r = await api("/api/auth/logout", {});
+        if (r && r.profile) renderAuthProfile(r.profile);
+        toast("Signed out");
+      });
+    }
+
     if ($("#chat-reasoning-pick")) $("#chat-reasoning-pick").addEventListener("change", (e) => setReasoningLevel(e.target.value, true));
     $$("[data-reason-val]").forEach((b) => b.addEventListener("click", () => setReasoningLevel(b.dataset.reasonVal, true)));
 
@@ -1566,6 +1755,7 @@ icon.Parent = btn`;
   renderProviderGrid();
   renderOverviewQuickAI();
   loadSettings();
+  loadAuthStatus();
   refreshStatus();
   setInterval(refreshStatus, 5000);
   setTimeout(() => checkForUpdates({ manual: false }), 5000);

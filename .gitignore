@@ -13,6 +13,7 @@ probe.py
 .env
 app_settings.json
 chat_config.json
+auth_profile.json
 provider_storage.json
 webview_profile/
 .update_tmp/

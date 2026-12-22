@@ -73,6 +73,49 @@
   -webkit-backdrop-filter: blur(14px);
 }
 
+[data-theme="christmas"] {
+  --bg: #07120d;
+  --chrome: rgba(10, 22, 16, 0.88);
+  --surface: rgba(14, 29, 22, 0.82);
+  --surface-2: rgba(20, 41, 31, 0.86);
+  --surface-hover: rgba(28, 55, 42, 0.9);
+  --border: rgba(251, 191, 36, 0.18);
+  --border-strong: rgba(248, 113, 113, 0.42);
+  --text: #fefce8;
+  --text-2: #cbd5c0;
+  --text-3: #86a392;
+  --accent: #ef4444;
+  --accent-soft: rgba(239, 68, 68, 0.2);
+  --accent-border: rgba(251, 191, 36, 0.55);
+}
+
+[data-theme="christmas"] body,
+[data-theme="christmas"] .app-frame {
+  background:
+    radial-gradient(620px 320px at 12% 0%, rgba(239, 68, 68, 0.22), transparent 65%),
+    radial-gradient(620px 340px at 88% 100%, rgba(16, 185, 129, 0.2), transparent 65%),
+    radial-gradient(480px 260px at 50% 10%, rgba(251, 191, 36, 0.12), transparent 70%),
+    #06110c;
+}
+[data-theme="christmas"] .stage { background: transparent; }
+[data-theme="christmas"] .titlebar,
+[data-theme="christmas"] .rail,
+[data-theme="christmas"] .statusbar,
+[data-theme="christmas"] .card,
+[data-theme="christmas"] .kpi-card,
+[data-theme="christmas"] .prov-card,
+[data-theme="christmas"] .skill-card,
+[data-theme="christmas"] .floating-composer {
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+#snow-canvas {
+  position: fixed; inset: 0; width: 100vw; height: 100vh;
+  pointer-events: none; z-index: 40; display: none;
+}
+[data-theme="christmas"] #snow-canvas { display: block; }
+
 [data-theme="light"] {
   --bg: #f6f7fb;
   --chrome: #ffffff;
@@ -559,3 +602,100 @@ html, body {
 .modal-card { width: 600px; max-width: 95vw; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 12px; padding: 18px 20px; animation: modalPop 180ms cubic-bezier(0.16, 1, 0.3, 1) both; }
 .toast-host { position: fixed; right: 14px; bottom: 32px; z-index: 999; display: flex; flex-direction: column; gap: 6px; }
 .toast { background: var(--surface-2); border: 1px solid var(--border-strong); color: var(--text); padding: 8px 13px; border-radius: 8px; font-size: 12px; animation: toastIn 200ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+
+/* ── Reference-Matched Animated Reasoning Slider Popover ───────────── */
+.reason-anchor { position: relative; display: inline-flex; align-items: center; }
+.fc-reason-pill {
+  height: 26px; padding: 0 11px; border-radius: 99px;
+  background: var(--surface-2); border: 1px solid var(--border-strong);
+  color: var(--text); font-size: 11.5px; font-weight: 600; cursor: pointer;
+  transition: background .15s, border-color .15s, transform .12s;
+}
+.fc-reason-pill:hover { background: var(--surface-hover); border-color: #38bdf8; }
+.fc-reason-pill:active { transform: scale(0.96); }
+
+.reason-popover {
+  position: absolute; bottom: calc(100% + 12px); right: -12px;
+  width: 268px; padding: 14px 16px 16px; border-radius: 16px;
+  background: rgba(34, 38, 46, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
+  text-align: center; z-index: 120;
+  transform-origin: bottom right;
+  animation: popoverSpring 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes popoverSpring {
+  0% { opacity: 0; transform: translateY(10px) scale(0.92); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+.rp-level {
+  font-size: 16px; font-weight: 700; color: #7dd3fc;
+  letter-spacing: -0.015em; transition: transform .18s cubic-bezier(0.22, 1, 0.36, 1), color .18s;
+}
+.rp-level.bump { transform: scale(1.1); }
+.rp-model {
+  margin: 2px auto 14px; background: none; border: none;
+  color: rgba(255, 255, 255, 0.78); font-size: 12px; font-weight: 500;
+  cursor: pointer; display: inline-flex; align-items: center; gap: 3px;
+}
+.rp-model:hover { color: #fff; }
+.rp-track {
+  position: relative; height: 22px; border-radius: 99px;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  cursor: pointer; touch-action: none;
+}
+.rp-fill {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 50%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #0284c7, #0ea5e9, #38bdf8);
+  box-shadow: 0 0 16px rgba(14, 165, 233, 0.55);
+  transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.rp-dots {
+  position: absolute; inset: 0; display: flex; align-items: center;
+  justify-content: space-between; padding: 0 10px; pointer-events: none;
+}
+.rp-dot {
+  width: 4px; height: 4px; border-radius: 99px;
+  background: rgba(255, 255, 255, 0.55);
+}
+.rp-thumb {
+  position: absolute; top: 50%; left: 50%;
+  width: 24px; height: 24px; border-radius: 99px;
+  background: #ffffff;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45), 0 0 0 2px rgba(255, 255, 255, 0.35);
+  transform: translate(-50%, -50%);
+  transition: left 260ms cubic-bezier(0.22, 1, 0.36, 1), transform 140ms ease;
+  pointer-events: none;
+}
+.rp-track:active .rp-thumb { transform: translate(-50%, -50%) scale(1.14); }
+
+/* ── Google Account Auth UI ────────────────────────────────────────── */
+.avatar-chip {
+  width: 20px; height: 20px; border-radius: 99px;
+  background: var(--accent); color: #fff; font-size: 10.5px; font-weight: 700;
+  display: grid; place-items: center; overflow: hidden;
+}
+.avatar-chip img { width: 100%; height: 100%; object-fit: cover; }
+.auth-profile-card {
+  display: flex; align-items: center; gap: 14px;
+  padding: 12px 14px; border-radius: 10px;
+  background: var(--surface-2); border: 1px solid var(--border);
+}
+.auth-avatar-lg {
+  width: 46px; height: 46px; border-radius: 99px;
+  background: var(--accent); color: #fff; font-size: 18px; font-weight: 700;
+  display: grid; place-items: center; overflow: hidden; flex-shrink: 0;
+}
+.auth-avatar-lg img { width: 100%; height: 100%; object-fit: cover; }
+.btn-google {
+  width: 100%; height: 36px; border-radius: 8px;
+  border: 1px solid var(--border-strong); background: #ffffff; color: #111827;
+  font-size: 13px; font-weight: 600; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: 9px;
+  transition: transform .12s, filter .12s;
+}
+.btn-google:hover { filter: brightness(0.96); }
+.btn-google:active { transform: scale(0.98); }
