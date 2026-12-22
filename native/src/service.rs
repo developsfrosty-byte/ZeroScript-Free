@@ -524,7 +524,23 @@ impl Service {
         let studio = self.studio.read().await.clone();
         let health = self.health().await;
         let alive = health.iter().any(|s| s["alive"] == true);
-        json!({"type":kind,"id":id,"ok":true,"app":"zeroscript","port":self.port.load(Ordering::Relaxed),"mcp_alive":alive,"studio":studio["place"],"studio_app":studio["app"],"studio_proc":null,"servers":health,"tools":self.tools().await,"skills":self.skill_summary(),"globalPrompt":read_json(self.root.join("app_settings.json"))["globalPrompt"].as_str().unwrap_or("")})
+        let settings = read_json(self.root.join("app_settings.json"));
+        let base_prompt = settings["globalPrompt"].as_str().unwrap_or("").trim();
+        let reasoning = settings["reasoningLevel"].as_str().unwrap_or("medium");
+        let reasoning_note = match reasoning {
+            "instant" => "REASONING LEVEL: INSTANT — Respond immediately with direct, minimal-latency tool calls and concise answers.",
+            "low" => "REASONING LEVEL: LOW — Keep planning brief and execute clean Studio changes quickly.",
+            "high" => "REASONING LEVEL: HIGH — Think carefully step by step before editing, verify edge cases and security, and test changes in Studio.",
+            "max" => "REASONING LEVEL: MAX — Perform deep architectural planning, exhaustive edge-case & security auditing, and verify every change thoroughly until 100% solid.",
+            _ => "",
+        };
+        let combined_prompt = match (base_prompt.is_empty(), reasoning_note.is_empty()) {
+            (true, true) => String::new(),
+            (false, true) => base_prompt.to_string(),
+            (true, false) => reasoning_note.to_string(),
+            (false, false) => format!("{base_prompt}\n\n{reasoning_note}"),
+        };
+        json!({"type":kind,"id":id,"ok":true,"app":"zeroscript","port":self.port.load(Ordering::Relaxed),"mcp_alive":alive,"studio":studio["place"],"studio_app":studio["app"],"studio_proc":null,"servers":health,"tools":self.tools().await,"skills":self.skill_summary(),"globalPrompt":combined_prompt,"reasoningLevel":reasoning})
     }
     async fn call(&self, name: &str, args: Value, millis: u64) -> Value {
         let tools = self.tools().await;

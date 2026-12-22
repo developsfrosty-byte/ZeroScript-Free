@@ -23,6 +23,7 @@
   }
 
   const PROVIDERS = [
+    { id: "swarm", name: "Unlimited Agents (Swarm)", url: "", tag: "Unlimited ∞", category: "Swarm", vision: true, badge: "∞", color: "#10b981", desc: "Spawn unlimited parallel Roblox Studio AI agents (Architect, Scripter, UI, 3D, QA) using any free engine." },
     { id: "deepseek", name: "DeepSeek", url: "https://chat.deepseek.com/", tag: "Recommended", category: "Coding", vision: true, badge: "DS", color: "#4f7cff", desc: "Unified reasoning model with live Studio screenshots and clean command output." },
     { id: "claude", name: "Claude", url: "https://claude.ai/new", tag: "Top Coding", category: "Coding", vision: true, badge: "CL", color: "#d97757", desc: "Anthropic Claude for ultra-clean Luau architecture and multi-step UI edits." },
     { id: "chatgpt", name: "ChatGPT", url: "https://chatgpt.com/", tag: "Popular", category: "Coding", vision: false, badge: "OA", color: "#10a37f", desc: "OpenAI GPT with CodeMirror reading, amnesia recovery, and persistence." },
@@ -67,6 +68,9 @@
     iconLimit: 60,
     selectedIcon: null,
     iconCache: {},
+    reasoningLevel: "medium",
+    tabMeta: {},
+    swarmSeq: 1,
   };
 
   function toast(msg) {
@@ -147,35 +151,50 @@
     await tauriInvoke("workspace_hide_all").catch(() => {});
   }
 
-  async function openProviderInApp(id) {
+  async function openProviderInApp(id, opts = {}) {
+    if (id === "swarm") {
+      switchView("swarm");
+      return;
+    }
     const prov = providerById(id);
     if (!prov) return;
+    const tabId = opts.tabId || id;
+    const label = opts.label || prov.name;
+    state.tabMeta[tabId] = {
+      tabId,
+      providerId: prov.id,
+      label,
+      role: opts.role || "",
+      reasoning: opts.reasoning || state.reasoningLevel,
+    };
 
     if (!IS_TAURI) {
       api("/api/open_url", { url: prov.url }).catch(() => window.open(prov.url, "_blank"));
-      toast(`Opened ${prov.name} in browser (use ZeroScript.exe for in-app mode)`);
+      toast(`Opened ${label} in browser (use ZeroScript.exe for in-app mode)`);
+      renderSwarmList();
       return;
     }
 
-    state.activeTab = id;
-    if (!state.openTabs.includes(id)) state.openTabs.push(id);
+    state.activeTab = tabId;
+    if (!state.openTabs.includes(tabId)) state.openTabs.push(tabId);
 
     switchView("workspace", { keepActiveTab: true });
     $("#ws-launcher").classList.add("hidden");
     $("#ws-browser").classList.remove("hidden");
-    $("#ws-active-name").textContent = prov.name;
+    $("#ws-active-name").textContent = label;
     const logo = providerLogoUrl(prov.id);
     $("#ws-active-icon").innerHTML = logo
-      ? `<img src="${logo}" alt="${esc(prov.name)}" />`
+      ? `<img src="${logo}" alt="${esc(label)}" />`
       : `<span class="tb-tab-dot" style="background:${prov.color}"></span>`;
     renderTitlebarTabs();
+    renderSwarmList();
 
     requestAnimationFrame(async () => {
       const b = getViewportBounds();
       try {
-        await tauriInvoke("workspace_open", { id: prov.id, url: prov.url, ...b });
+        await tauriInvoke("workspace_open", { id: prov.id, tabId, url: prov.url, ...b });
       } catch (e) {
-        toast(`Failed to open ${prov.name}: ${e}`);
+        toast(`Failed to open ${label}: ${e}`);
       }
     });
   }
@@ -194,35 +213,40 @@
     }
     state.openTabs = state.openTabs.filter((t) => t !== id);
     if (state.activeTab === id) {
+      delete state.tabMeta[id];
       const next = state.openTabs[state.openTabs.length - 1] || null;
       if (next) {
-        await openProviderInApp(next);
+        const nm = state.tabMeta[next] || { providerId: next };
+        await openProviderInApp(nm.providerId, nm);
       } else {
         await showProviderPicker();
       }
     } else {
+      delete state.tabMeta[id];
       renderTitlebarTabs();
     }
+    renderSwarmList();
   }
 
   function renderTitlebarTabs() {
     const host = $("#tb-tabs");
     host.innerHTML = "";
-    for (const id of state.openTabs) {
-      const p = providerById(id);
+    for (const tabId of state.openTabs) {
+      const meta = state.tabMeta[tabId] || { providerId: tabId, label: providerById(tabId)?.name || tabId };
+      const p = providerById(meta.providerId);
       if (!p) continue;
       const btn = document.createElement("div");
-      btn.className = "tb-tab" + (state.view === "workspace" && state.activeTab === id ? " active" : "");
+      btn.className = "tb-tab" + (state.view === "workspace" && state.activeTab === tabId ? " active" : "");
       const logo = providerLogoUrl(p.id);
       const iconPart = logo ? `<img class="tb-tab-logo" src="${logo}" alt="" />` : `<span class="tb-tab-dot" style="background:${p.color}"></span>`;
-      btn.innerHTML = `${iconPart}<span>${esc(p.name)}</span><span class="tb-tab-x" data-close="${p.id}" title="Close tab">×</span>`;
+      btn.innerHTML = `${iconPart}<span>${esc(meta.label)}</span><span class="tb-tab-x" data-close="${esc(tabId)}" title="Close tab">×</span>`;
       btn.addEventListener("click", (e) => {
         if (e.target.dataset.close) {
           e.stopPropagation();
           closeProviderTab(e.target.dataset.close);
           return;
         }
-        openProviderInApp(p.id);
+        openProviderInApp(meta.providerId, meta);
       });
       host.appendChild(btn);
     }
@@ -306,7 +330,8 @@
       $("#ws-browser").classList.remove("hidden");
       requestAnimationFrame(() => {
         const b = getViewportBounds();
-        tauriInvoke("workspace_open", { id: state.activeTab, ...b }).catch(() => {});
+        const meta = state.tabMeta[state.activeTab] || { providerId: state.activeTab, tabId: state.activeTab };
+        tauriInvoke("workspace_open", { id: meta.providerId, tabId: meta.tabId, ...b }).catch(() => {});
       });
     } else {
       await hideEmbeddedWebviews();
@@ -315,6 +340,7 @@
     renderTitlebarTabs();
 
     if (view === "skills") loadSkills();
+    if (view === "swarm") renderSwarmList();
     if (view === "toolkit") { loadIcons(); loadModules(); loadMemory(); renderVfxCode(); renderScultaCode(); syncScultaStatus(); }
     if (view === "audiolab") loadAudioLab();
     if (view === "activity") loadActivityAndLogs();
@@ -513,6 +539,71 @@
     $("#sk-content").value = skill ? skill.content || "" : "# New Skill\n\n- Rules and patterns here.\n";
     $("#btn-delete-skill").classList.toggle("hidden", !skill || skill.builtin);
     openModal($("#skill-modal"));
+  }
+
+  // ── Unlimited Agents Swarm & Reasoning Levels ───────────────────────
+  async function setReasoningLevel(level, persist = true) {
+    const valid = ["instant", "low", "medium", "high", "max"];
+    const lvl = valid.includes(level) ? level : "medium";
+    state.reasoningLevel = lvl;
+    localStorage.setItem("zs_reasoning", lvl);
+    if ($("#fc-reasoning-pick")) $("#fc-reasoning-pick").value = lvl;
+    if ($("#chat-reasoning-pick")) $("#chat-reasoning-pick").value = lvl;
+    $$("[data-reason-val]").forEach((b) => b.classList.toggle("active", b.dataset.reasonVal === lvl));
+    if (persist) {
+      api("/api/settings", { reasoningLevel: lvl }).catch(() => {});
+      toast(`Reasoning level set to ${lvl.toUpperCase()}`);
+    }
+  }
+
+  function renderSwarmList() {
+    const box = $("#swarm-agent-list");
+    const agents = Object.values(state.tabMeta).filter((m) => String(m.tabId).startsWith("swarm-"));
+    if ($("#swarm-active-count")) $("#swarm-active-count").textContent = `${agents.length} active`;
+    if ($("#nav-swarm-badge")) $("#nav-swarm-badge").textContent = agents.length ? String(agents.length) : "∞";
+    if (!box) return;
+    if (!agents.length) {
+      box.innerHTML = `<div class="muted">No swarm agents running yet. Spawn one on the left or click "Spawn 3-Agent Starter Team".</div>`;
+      return;
+    }
+    box.innerHTML = agents
+      .map((a) => {
+        const p = providerById(a.providerId);
+        return `
+        <div class="server-item">
+          <div>
+            <strong>${esc(a.label)}</strong>
+            <div class="muted">${esc(p ? p.name : a.providerId)} · Reasoning: ${esc((a.reasoning || "medium").toUpperCase())}</div>
+          </div>
+          <div class="inline-row">
+            <button class="btn small sw-open" data-tid="${esc(a.tabId)}" type="button">Open Tab</button>
+            <button class="btn small danger sw-close" data-tid="${esc(a.tabId)}" type="button">Close</button>
+          </div>
+        </div>`;
+      })
+      .join("");
+    $$(".sw-open", box).forEach((b) =>
+      b.addEventListener("click", () => {
+        const m = state.tabMeta[b.dataset.tid];
+        if (m) openProviderInApp(m.providerId, m);
+      })
+    );
+    $$(".sw-close", box).forEach((b) => b.addEventListener("click", () => closeProviderTab(b.dataset.tid)));
+  }
+
+  async function spawnSwarmAgent(name, providerId, reasoning, brief = "") {
+    const seq = state.swarmSeq++;
+    const tabId = `swarm-${seq}`;
+    const label = (name || `Agent #${seq}`).trim();
+    await setReasoningLevel(reasoning || state.reasoningLevel, true);
+    if (brief) {
+      const fullBrief = `[AGENT ROLE: ${label} | REASONING: ${(reasoning || state.reasoningLevel).toUpperCase()}]\n${brief}`;
+      navigator.clipboard.writeText(fullBrief).catch(() => {});
+      toast(`Spawned ${label} — role brief copied to clipboard!`);
+    } else {
+      toast(`Spawned ${label} (${providerById(providerId)?.name || providerId})`);
+    }
+    await openProviderInApp(providerId, { tabId, label, role: label, reasoning });
   }
 
   // ── UI Icons Library & Style Remixer ────────────────────────────────
@@ -947,6 +1038,7 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
       $("#set-tray").checked = s.minimizeToTray !== false;
       $("#set-discord").checked = s.discordRpc !== false;
       if ($("#set-autoupdate")) $("#set-autoupdate").checked = s.autoUpdate !== false;
+      setReasoningLevel(s.reasoningLevel || localStorage.getItem("zs_reasoning") || "medium", false);
       $("#set-global-prompt").value = s.globalPrompt || "";
     } catch {}
   }
@@ -1058,16 +1150,18 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     if ($("#btn-foot-refresh")) $("#btn-foot-refresh").addEventListener("click", () => { refreshStatus(); toast("Refreshed Studio & Bridge"); });
     if ($("#session-search")) $("#session-search").addEventListener("input", renderSidebarSessions);
 
-    // Floating Task Composer
+    // Floating Task Composer & Reasoning Selector
     const fcPick = $("#fc-provider-pick");
     if (fcPick) {
-      fcPick.innerHTML = PROVIDERS.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
+      fcPick.innerHTML = PROVIDERS.filter((p) => p.id !== "swarm")
+        .map((p) => `<option value="${p.id}">${esc(p.name)}</option>`)
+        .join("");
       const launchFromComposer = () => {
         const task = ($("#fc-task-input").value || "").trim();
         const pid = fcPick.value || "deepseek";
         if (task) {
           navigator.clipboard.writeText(task).catch(() => {});
-          toast(`Task copied — launching ${providerById(pid)?.name || pid}…`);
+          toast(`Task copied — launching ${providerById(pid)?.name || pid} (${state.reasoningLevel.toUpperCase()})…`);
           $("#fc-task-input").value = "";
         }
         openProviderInApp(pid);
@@ -1081,6 +1175,42 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
         if (scBtn) scBtn.click();
       });
       $("#fc-btn-api-chat").addEventListener("click", () => switchView("chat"));
+    }
+
+    if ($("#fc-reasoning-pick")) $("#fc-reasoning-pick").addEventListener("change", (e) => setReasoningLevel(e.target.value, true));
+    if ($("#chat-reasoning-pick")) $("#chat-reasoning-pick").addEventListener("change", (e) => setReasoningLevel(e.target.value, true));
+    $$("[data-reason-val]").forEach((b) => b.addEventListener("click", () => setReasoningLevel(b.dataset.reasonVal, true)));
+
+    // Unlimited Agents Swarm controls
+    const swEng = $("#swarm-engine-pick");
+    if (swEng) {
+      swEng.innerHTML = PROVIDERS.filter((p) => p.id !== "swarm")
+        .map((p) => `<option value="${p.id}">${esc(p.name)} (${esc(p.tag)})</option>`)
+        .join("");
+    }
+    if ($("#btn-swarm-spawn")) {
+      $("#btn-swarm-spawn").addEventListener("click", () => {
+        const name = $("#swarm-agent-name").value.trim() || $("#swarm-role-preset").value;
+        const eng = $("#swarm-engine-pick").value || "deepseek";
+        const reason = $("#swarm-reasoning-pick").value || "high";
+        const brief = $("#swarm-agent-brief").value.trim();
+        spawnSwarmAgent(name, eng, reason, brief);
+      });
+    }
+    if ($("#btn-swarm-spawn-team")) {
+      $("#btn-swarm-spawn-team").addEventListener("click", async () => {
+        const eng = $("#swarm-engine-pick").value || "deepseek";
+        await spawnSwarmAgent("Architect Agent", eng, "max", "Plan the Roblox game architecture and write key decisions to project memory.");
+        await spawnSwarmAgent("Luau Scripter", eng, "high", "Implement clean server-authoritative Luau scripts in ServerScriptService & ReplicatedStorage.");
+        await spawnSwarmAgent("UI & Icons Designer", eng, "high", "Design polished StarterGui screens using ZeroScript's 983 UI icons.");
+      });
+    }
+    if ($("#btn-swarm-close-all")) {
+      $("#btn-swarm-close-all").addEventListener("click", async () => {
+        const tids = Object.keys(state.tabMeta).filter((k) => k.startsWith("swarm-"));
+        for (const t of tids) await closeProviderTab(t);
+        toast("Closed all swarm agents");
+      });
     }
 
     $("#btn-toggle-rail").addEventListener("click", () => {
@@ -1131,7 +1261,8 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     });
     $("#ws-btn-reinject").addEventListener("click", async () => {
       if (!state.activeTab) return;
-      await tauriInvoke("workspace_reinject", { id: state.activeTab }).catch(() => {});
+      const meta = state.tabMeta[state.activeTab] || { providerId: state.activeTab };
+      await tauriInvoke("workspace_reinject", { id: state.activeTab, provider: meta.providerId }).catch(() => {});
       toast("Re-injected ZeroScript bar");
     });
     $("#ws-btn-external").addEventListener("click", () => {
@@ -1390,6 +1521,7 @@ icon.Parent = btn`;
         minimizeToTray: $("#set-tray").checked,
         discordRpc: $("#set-discord").checked,
         autoUpdate: $("#set-autoupdate") ? $("#set-autoupdate").checked : true,
+        reasoningLevel: state.reasoningLevel,
         globalPrompt: $("#set-global-prompt").value,
       });
       toast("Settings saved");

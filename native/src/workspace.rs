@@ -181,8 +181,13 @@ fn find_spec(id: &str) -> Option<&'static ProviderSpec> {
     PROVIDERS.iter().find(|p| p.id == id)
 }
 
-fn label_for(id: &str) -> String {
-    format!("ai-{id}")
+fn label_for(tab_id: &str) -> String {
+    let clean: String = tab_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(40)
+        .collect();
+    format!("ai-{}", if clean.is_empty() { "default".to_string() } else { clean })
 }
 
 fn read_ext_file(root: &Path, rel: &str) -> String {
@@ -363,7 +368,13 @@ fn inject_into_webview(webview: &Webview, root: &Path, spec: &'static ProviderSp
     let _ = webview.eval(&bundle);
 }
 
-fn hide_all_providers(app: &AppHandle) {
+fn hide_all_providers(app: &AppHandle, state: &WorkspaceState) {
+    let open = state.open.lock().expect("open lock poisoned").clone();
+    for tab in open {
+        if let Some(wv) = app.get_webview(&label_for(&tab)) {
+            let _ = wv.hide();
+        }
+    }
     for p in PROVIDERS {
         if let Some(wv) = app.get_webview(&label_for(p.id)) {
             let _ = wv.hide();
@@ -376,8 +387,8 @@ pub fn broadcast_status_to_providers(app: &AppHandle, status: &Value) {
         return;
     };
     let script = format!("window.__zsDispatchBg && window.__zsDispatchBg({json_str});");
-    for p in PROVIDERS {
-        if let Some(wv) = app.get_webview(&label_for(p.id)) {
+    for (label, wv) in app.webviews() {
+        if label.starts_with("ai-") {
             let _ = wv.eval(&script);
         }
     }
@@ -388,6 +399,7 @@ pub async fn workspace_open(
     app: AppHandle,
     state: tauri::State<'_, WorkspaceState>,
     id: String,
+    tab_id: Option<String>,
     url: Option<String>,
     x: f64,
     y: f64,
@@ -400,11 +412,12 @@ pub async fn workspace_open(
     let Some(main_win) = app.get_window("main") else {
         return Err("Main window unavailable".into());
     };
-    let label = label_for(spec.id);
+    let slot = tab_id.unwrap_or_else(|| spec.id.to_string());
+    let label = label_for(&slot);
     let pos = LogicalPosition::new(x.max(0.0), y.max(0.0));
     let size = LogicalSize::new(width.max(320.0), height.max(240.0));
 
-    hide_all_providers(&app);
+    hide_all_providers(&app, &state);
 
     if let Some(existing) = app.get_webview(&label) {
         let _ = existing.set_position(pos);
@@ -436,14 +449,14 @@ pub async fn workspace_open(
         let _ = wv.set_focus();
 
         let mut open = state.open.lock().expect("open lock poisoned");
-        if !open.iter().any(|item| item == spec.id) {
-            open.push(spec.id.to_string());
+        if !open.iter().any(|item| item == &slot) {
+            open.push(slot.clone());
         }
     }
 
-    *state.active.lock().expect("active lock poisoned") = Some(spec.id.to_string());
+    *state.active.lock().expect("active lock poisoned") = Some(slot.clone());
     let open_list = state.open.lock().expect("open lock poisoned").clone();
-    Ok(json!({ "ok": true, "active": spec.id, "open": open_list }))
+    Ok(json!({ "ok": true, "active": slot, "open": open_list }))
 }
 
 #[tauri::command]
@@ -456,8 +469,8 @@ pub async fn workspace_bounds(
     height: f64,
 ) -> Result<Value, String> {
     let active = state.active.lock().expect("active lock poisoned").clone();
-    if let Some(id) = active {
-        if let Some(wv) = app.get_webview(&label_for(&id)) {
+    if let Some(slot) = active {
+        if let Some(wv) = app.get_webview(&label_for(&slot)) {
             let _ = wv.set_position(LogicalPosition::new(x.max(0.0), y.max(0.0)));
             let _ = wv.set_size(LogicalSize::new(width.max(320.0), height.max(240.0)));
         }
@@ -470,7 +483,7 @@ pub async fn workspace_hide_all(
     app: AppHandle,
     state: tauri::State<'_, WorkspaceState>,
 ) -> Result<Value, String> {
-    hide_all_providers(&app);
+    hide_all_providers(&app, &state);
     *state.active.lock().expect("active lock poisoned") = None;
     Ok(json!({ "ok": true }))
 }
@@ -481,10 +494,7 @@ pub async fn workspace_reload(
     state: tauri::State<'_, WorkspaceState>,
     id: String,
 ) -> Result<Value, String> {
-    let Some(spec) = find_spec(&id) else {
-        return Err(format!("Unknown provider: {id}"));
-    };
-    if let Some(wv) = app.get_webview(&label_for(spec.id)) {
+    if let Some(wv) = app.get_webview(&label_for(&id)) {
         let _ = wv.eval("window.__ZS_BOOTED__ = false; location.reload();");
         let _ = state.root.clone();
     }
@@ -497,10 +507,7 @@ pub async fn workspace_navigate(
     id: String,
     url: String,
 ) -> Result<Value, String> {
-    let Some(spec) = find_spec(&id) else {
-        return Err(format!("Unknown provider: {id}"));
-    };
-    if let Some(wv) = app.get_webview(&label_for(spec.id)) {
+    if let Some(wv) = app.get_webview(&label_for(&id)) {
         let parsed = url::Url::parse(&url).map_err(|e| e.to_string())?;
         wv.navigate(parsed).map_err(|e| e.to_string())?;
     }
@@ -512,11 +519,13 @@ pub async fn workspace_reinject(
     app: AppHandle,
     state: tauri::State<'_, WorkspaceState>,
     id: String,
+    provider: Option<String>,
 ) -> Result<Value, String> {
-    let Some(spec) = find_spec(&id) else {
-        return Err(format!("Unknown provider: {id}"));
+    let prov_id = provider.as_deref().unwrap_or(&id);
+    let Some(spec) = find_spec(prov_id) else {
+        return Err(format!("Unknown provider: {prov_id}"));
     };
-    if let Some(wv) = app.get_webview(&label_for(spec.id)) {
+    if let Some(wv) = app.get_webview(&label_for(&id)) {
         let _ = wv.eval("window.__ZS_BOOTED__ = false;");
         inject_into_webview(&wv, &state.root, spec);
     }

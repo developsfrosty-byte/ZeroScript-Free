@@ -82,7 +82,12 @@
           <button class="rail-item active" data-view="workspace" type="button">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
             <span class="rail-label">Providers</span>
-            <span class="rail-badge" id="nav-providers-badge">17</span>
+            <span class="rail-badge" id="nav-providers-badge">18</span>
+          </button>
+          <button class="rail-item" data-view="swarm" type="button">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="6" r="2.5"/><circle cx="6" cy="17" r="2.5"/><circle cx="18" cy="17" r="2.5"/><path d="M12 8.5L7.5 14.8M12 8.5L16.5 14.8M8.5 17h7"/></svg>
+            <span class="rail-label">Unlimited Agents</span>
+            <span class="rail-badge" id="nav-swarm-badge">∞</span>
           </button>
           <button class="rail-item" data-view="toolkit" type="button">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
@@ -163,7 +168,8 @@
                   <input type="text" id="prov-search" placeholder="Search 17 providers (DeepSeek, Claude, ChatGPT, Gemini, Duck.ai...)" />
                 </div>
                 <div class="pill-group" id="prov-filters">
-                  <button class="pill active" data-cat="all" type="button">All (17)</button>
+                  <button class="pill active" data-cat="all" type="button">All (18)</button>
+                  <button class="pill" data-cat="Swarm" type="button">Unlimited Agents</button>
                   <button class="pill" data-cat="Coding" type="button">Coding</button>
                   <button class="pill" data-cat="Vision" type="button">Vision</button>
                   <button class="pill" data-cat="Fast" type="button">Fast</button>
@@ -185,6 +191,13 @@
                   </div>
                   <div class="fc-right">
                     <span class="fc-mode">Full Access</span>
+                    <select class="fc-select" id="fc-reasoning-pick" title="Reasoning effort level">
+                      <option value="instant">Instant</option>
+                      <option value="low">Low</option>
+                      <option value="medium" selected>Medium</option>
+                      <option value="high">High</option>
+                      <option value="max">Max</option>
+                    </select>
                     <select class="fc-select" id="fc-provider-pick" title="Choose AI provider"></select>
                     <button class="fc-send" id="fc-send-btn" type="button" title="Launch AI session">↑</button>
                   </div>
@@ -218,6 +231,69 @@
               <div class="ws-viewport-placeholder">
                 <div class="spinner"></div>
                 <span>Connecting embedded AI workspace…</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 1B: UNLIMITED AI AGENTS (SWARM ORCHESTRATOR) -->
+        <section class="view scroll-view" id="view-swarm">
+          <div class="page-head">
+            <div>
+              <div class="eyebrow">UNLIMITED MULTI-AGENT SWARM</div>
+              <h1 class="h1">Spawn Unlimited AI Agents</h1>
+              <p class="sub">Run as many parallel Roblox Studio AI agents as you want — each with its own dedicated tab, role, reasoning level, and shared Studio MCP bridge.</p>
+            </div>
+            <div class="head-actions">
+              <button class="btn" id="btn-swarm-spawn-team" type="button">Spawn 3-Agent Starter Team</button>
+            </div>
+          </div>
+
+          <div class="two-col">
+            <div class="card">
+              <div class="card-head">
+                <h2>Spawn Custom Agent (No Limit)</h2>
+                <span class="rail-badge" id="swarm-active-count">0 active</span>
+              </div>
+              <div class="form-grid">
+                <label>Agent Name / Role<input class="input" id="swarm-agent-name" placeholder="e.g. Combat Scripter, Shop UI Designer" /></label>
+                <label>AI Engine
+                  <select class="select" id="swarm-engine-pick" style="width:100%;"></select>
+                </label>
+                <label>Reasoning Level
+                  <select class="select" id="swarm-reasoning-pick" style="width:100%;">
+                    <option value="instant">Instant (Fastest)</option>
+                    <option value="low">Low</option>
+                    <option value="medium">Medium</option>
+                    <option value="high" selected>High</option>
+                    <option value="max">Max (Deepest)</option>
+                  </select>
+                </label>
+                <label>Specialty Preset
+                  <select class="select" id="swarm-role-preset" style="width:100%;">
+                    <option value="Game Architect">Game Architect &amp; Planner</option>
+                    <option value="Luau Scripter">Luau Systems &amp; Combat Scripter</option>
+                    <option value="UI & Icons Designer">UI &amp; 983 Icons Designer</option>
+                    <option value="Sculta 3D Builder">Sculta 3D Asset &amp; Map Builder</option>
+                    <option value="VFX & Audio Artist">VFX, Lighting &amp; AudioLab Artist</option>
+                    <option value="QA & Bug Auditor">QA, Security &amp; Bug Auditor</option>
+                  </select>
+                </label>
+              </div>
+              <label class="field-label" style="margin-top:10px;">Agent Task Brief (optional — auto-copied on launch)</label>
+              <textarea class="textarea" id="swarm-agent-brief" rows="2" placeholder="e.g. Build the server-authoritative sword combat system in ServerScriptService/Combat..."></textarea>
+              <div class="row-end">
+                <button class="btn primary" id="btn-swarm-spawn" type="button">+ Spawn AI Agent</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h2>Active Swarm Agents</h2>
+                <button class="btn small danger" id="btn-swarm-close-all" type="button">Close All Agents</button>
+              </div>
+              <div class="activity-list" id="swarm-agent-list">
+                <div class="muted">No swarm agents running yet. Spawn one on the left or click "Spawn 3-Agent Starter Team".</div>
               </div>
             </div>
           </div>
@@ -335,6 +411,13 @@
                 <div class="fc-left"><span class="muted">Direct API Mode</span></div>
                 <div class="fc-right">
                   <span class="fc-mode">Full Access</span>
+                  <select class="fc-select" id="chat-reasoning-pick" title="Reasoning effort level">
+                    <option value="instant">Instant</option>
+                    <option value="low">Low</option>
+                    <option value="medium" selected>Medium</option>
+                    <option value="high">High</option>
+                    <option value="max">Max</option>
+                  </select>
                   <button class="fc-send" id="btn-chat-send" type="button" title="Send">↑</button>
                 </div>
               </div>
@@ -634,6 +717,15 @@
                 <button class="swatch" data-accent-val="rose" style="--sw:#f43f5e" type="button"></button>
               </div>
               <div class="divider"></div>
+              <label class="field-label">Default Reasoning Level (All AIs)</label>
+              <div class="pill-group" id="reasoning-picks">
+                <button class="pill" data-reason-val="instant" type="button">Instant</button>
+                <button class="pill" data-reason-val="low" type="button">Low</button>
+                <button class="pill active" data-reason-val="medium" type="button">Medium</button>
+                <button class="pill" data-reason-val="high" type="button">High</button>
+                <button class="pill" data-reason-val="max" type="button">Max</button>
+              </div>
+              <div class="divider"></div>
               <label class="toggle-row"><span>Minimize to system tray on close</span><input type="checkbox" id="set-tray" checked /></label>
               <label class="toggle-row"><span>Discord Rich Presence</span><input type="checkbox" id="set-discord" checked /></label>
               <label class="toggle-row"><span>Auto-install updates on new release</span><input type="checkbox" id="set-autoupdate" checked /></label>
@@ -667,8 +759,8 @@
       <div class="sb-right">
         <span id="sb-counts">160 skills · 983 icons</span>
         <span class="sb-sep">·</span>
-        <span>core 2.0.5</span>
-        <span>v2.0.5</span>
+        <span>core 2.1.0</span>
+        <span>v2.1.0</span>
       </div>
     </footer>
   </div>
