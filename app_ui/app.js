@@ -1144,7 +1144,7 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
       reader.onerror = () => reject(new Error("Could not read image"));
       reader.onload = () => {
         const img = new Image();
-        img.onerror = () => resolve(String(reader.result || ""));
+        img.onerror = () => resolve({ dataUrl: String(reader.result || ""), summary: "" });
         img.onload = () => {
           const maxSide = 768;
           let w = img.width || 512;
@@ -1159,7 +1159,29 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
           canvas.height = h;
           const ctx = canvas.getContext("2d");
           ctx.drawImage(img, 0, 0, w, h);
-          resolve(canvas.toDataURL("image/jpeg", 0.82));
+          let summary = `Reference image (${w}x${h})`;
+          try {
+            const small = document.createElement("canvas");
+            small.width = 24;
+            small.height = 24;
+            const sctx = small.getContext("2d");
+            sctx.drawImage(img, 0, 0, 24, 24);
+            const data = sctx.getImageData(0, 0, 24, 24).data;
+            const buckets = new Map();
+            for (let i = 0; i < data.length; i += 4) {
+              const r = Math.round(data[i] / 32) * 32;
+              const g = Math.round(data[i + 1] / 32) * 32;
+              const b = Math.round(data[i + 2] / 32) * 32;
+              const hex = "#" + [r, g, b].map((v) => Math.min(255, v).toString(16).padStart(2, "0")).join("");
+              buckets.set(hex, (buckets.get(hex) || 0) + 1);
+            }
+            const topColors = Array.from(buckets.entries())
+              .sort((a, b) => b[1] - a[1])
+              .slice(0, 6)
+              .map(([hex]) => hex);
+            summary = `Reference image (${w}x${h}), dominant color palette: ${topColors.join(", ")}`;
+          } catch {}
+          resolve({ dataUrl: canvas.toDataURL("image/jpeg", 0.82), summary });
         };
         img.src = String(reader.result || "");
       };
@@ -1204,8 +1226,8 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
         break;
       }
       try {
-        const dataUrl = await compressRefImage(file);
-        state.chatRefImages.push({ name: file.name || "reference.jpg", dataUrl });
+        const info = await compressRefImage(file);
+        state.chatRefImages.push({ name: file.name || "reference.jpg", dataUrl: info.dataUrl, summary: info.summary || "" });
       } catch {}
     }
     if (state.chatRefImages.length) {
@@ -1292,24 +1314,29 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     if (text === "/sculta") { input.value = ""; switchView("toolkit"); const b = $('[data-tab="sculta"]'); if (b) b.click(); return; }
 
     input.value = "";
+    const attached = state.chatRefImages.map((x) => x.dataUrl);
+    const imageMeta = state.chatRefImages.map((x) => x.summary).filter(Boolean).join(" | ");
     state.chatRefImages = [];
     renderRefStrip();
     const useSculta = state.scultaMode || attached.length > 0;
 
-    state.chatMessages.push({ role: "user", content: text, images: attached });
+    state.chatMessages.push({ role: "user", content: text, images: attached, imageMeta });
     const aiMsg = { role: "assistant", content: "", tools: [], model: $("#chat-model-select")?.value || "kilo-auto/free", pending: true, completed: false };
     state.chatMessages.push(aiMsg);
     renderChatFeed();
 
     state.chatBusy = true;
     const mode = $("#chat-mode-select")?.value || "build";
-    const apiMessages = state.chatMessages
-      .filter((m) => !m.pending)
-      .map((m) => {
-        const out = { role: m.role, content: m.content };
-        if (m.images && m.images.length) out.images = m.images;
-        return out;
-      });
+    const nonPending = state.chatMessages.filter((m) => !m.pending);
+    const apiMessages = nonPending.map((m, i) => {
+      const isLatestUser = i === nonPending.length - 1 && m.role === "user";
+      const out = {
+        role: m.role,
+        content: m.imageMeta ? `${m.content}\n[${m.imageMeta}]` : m.content,
+      };
+      if (isLatestUser && m.images && m.images.length) out.images = m.images;
+      return out;
+    });
 
     let finishedCleanly = false;
     try {

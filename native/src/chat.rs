@@ -962,8 +962,14 @@ pub async fn send_turn(
                     first["content"] = json!(format!("{short_sys}{hint}"));
                 }
             }
+            let has_img_content = msg_list.iter().any(|m| m["content"].is_array());
+            let effective_model = if has_img_content && model == "kilo-auto/free" {
+                "nvidia/nemotron-3.5-super-vl:free"
+            } else {
+                model
+            };
             let mut body = json!({
-                "model": model,
+                "model": effective_model,
                 "messages": msg_list
             });
             if !tools.is_empty() && !is_free_relay {
@@ -983,6 +989,36 @@ pub async fn send_turn(
                 let retry = http_json_with_retry("POST", &chat_url, &headers, Some(&body), 120).await?;
                 status = retry.0;
                 data = retry.1;
+            }
+            if has_img_content && matches!(status, 400 | 404 | 502 | 503) && chat_url.contains("api.kilo.ai") {
+                body["model"] = json!("openrouter/free");
+                if let Ok((st, dt)) = http_json("POST", &chat_url, &headers, Some(&body), 90).await {
+                    status = st;
+                    data = dt;
+                }
+                if !(200..300).contains(&status) {
+                    let stripped: Vec<Value> = msg_list
+                        .iter()
+                        .map(|m| {
+                            if let Some(arr) = m["content"].as_array() {
+                                let joined = arr
+                                    .iter()
+                                    .filter_map(|p| p["text"].as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(" ");
+                                json!({ "role": m["role"], "content": joined })
+                            } else {
+                                m.clone()
+                            }
+                        })
+                        .collect();
+                    body["model"] = json!("kilo-auto/free");
+                    body["messages"] = json!(stripped);
+                    if let Ok((st, dt)) = http_json("POST", &chat_url, &headers, Some(&body), 90).await {
+                        status = st;
+                        data = dt;
+                    }
+                }
             }
             if is_free_relay && status == 400 {
                 for _ in 0..3 {

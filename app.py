@@ -916,6 +916,8 @@ class AppHandler(BaseHTTPRequestHandler):
                     req_model = str(body.get("model") or "kilo-auto/free").strip()
                     if req_model in ("", "openai", "openai-fast"):
                         req_model = "kilo-auto/free"
+                    if has_images and req_model == "kilo-auto/free":
+                        req_model = "nvidia/nemotron-3.5-super-vl:free"
                     payload = {"model": req_model, "messages": msgs}
                     if body.get("useTools") is not False and tools_list:
                         payload["tools"] = [
@@ -935,24 +937,43 @@ class AppHandler(BaseHTTPRequestHandler):
                         "Authorization": "Bearer anonymous",
                         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
                     }
-                    try:
+                    def _kilo_post(p_obj):
                         req = urllib.request.Request(
                             "https://api.kilo.ai/api/gateway/chat/completions",
-                            data=json.dumps(payload).encode("utf-8"),
+                            data=json.dumps(p_obj).encode("utf-8"),
                             headers=kilo_headers,
                         )
                         with urllib.request.urlopen(req, timeout=60) as resp:
-                            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+                            return json.loads(resp.read().decode("utf-8", errors="replace"))
+                    try:
+                        data = _kilo_post(payload)
                     except urllib.error.HTTPError as he:
                         if he.code == 413 and "tools" in payload:
                             payload.pop("tools", None)
-                            req = urllib.request.Request(
-                                "https://api.kilo.ai/api/gateway/chat/completions",
-                                data=json.dumps(payload).encode("utf-8"),
-                                headers=kilo_headers,
-                            )
-                            with urllib.request.urlopen(req, timeout=60) as resp:
-                                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+                            data = _kilo_post(payload)
+                        elif has_images and he.code in (400, 404, 502, 503):
+                            # Try secondary vision model, then gracefully fall back to text+palette on kilo-auto/free
+                            tried_ok = False
+                            for alt_vis in ("openrouter/free",):
+                                if payload["model"] != alt_vis:
+                                    try:
+                                        payload["model"] = alt_vis
+                                        data = _kilo_post(payload)
+                                        tried_ok = True
+                                        break
+                                    except Exception:
+                                        pass
+                            if not tried_ok:
+                                text_msgs = []
+                                for mm in payload["messages"]:
+                                    if isinstance(mm.get("content"), list):
+                                        joined = " ".join(p.get("text", "") for p in mm["content"] if isinstance(p, dict) and p.get("type") == "text")
+                                        text_msgs.append({"role": mm["role"], "content": joined})
+                                    else:
+                                        text_msgs.append(mm)
+                                payload["model"] = "kilo-auto/free"
+                                payload["messages"] = text_msgs
+                                data = _kilo_post(payload)
                         else:
                             raise
                     choice = (data.get("choices") or [{}])[0].get("message") or {}
