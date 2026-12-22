@@ -1210,7 +1210,12 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
           messages: apiMessages,
         });
         if (!r || r.ok === false) {
-          aiMsg.content = (r && r.error) || "Could not reach AI endpoint. Check internet or configure a custom API key (✎).";
+          const rawErr = String((r && r.error) || "");
+          if (/FREE_LIMIT|402|429|rate.?limit/i.test(rawErr)) {
+            aiMsg.content = "Free relay cooldown (1 message every ~45s). Wait a moment and retry, or click ✎ below to add a free API key (Groq / OpenRouter / Gemini) for instant unlimited replies, or use Web Providers in the sidebar.";
+          } else {
+            aiMsg.content = rawErr || "Could not reach AI endpoint. Check internet or configure a custom API key (✎).";
+          }
           break;
         }
         aiMsg.model = r.model || aiMsg.model;
