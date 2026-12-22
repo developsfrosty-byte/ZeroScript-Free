@@ -1092,7 +1092,13 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
   const FREE_PROFILE = {
     id: "zeroscript-free",
     name: "ZeroScript Free",
-    models: ["openai", "openai-fast"],
+    models: [
+      "kilo-auto/free",
+      "nvidia/nemotron-3.5-super-vl:free",
+      "nvidia/nemotron-3-ultra-550b-a55b:free",
+      "scaledown/toolcall-fast:free",
+      "prime-intellect/intellect-4:free",
+    ],
   };
 
   async function loadChatProfiles() {
@@ -1202,9 +1208,10 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
         const isFree = selPid === "zeroscript-free";
         const r = await api("/api/chat/turn", {
           profileId: selPid,
-          baseUrl: isFree ? "https://text.pollinations.ai/openai" : undefined,
+          baseUrl: isFree ? "https://api.kilo.ai/api/gateway" : undefined,
+          apiKey: isFree ? "anonymous" : undefined,
           kind: isFree ? "openai" : undefined,
-          model: $("#chat-model-select")?.value || "openai",
+          model: $("#chat-model-select")?.value || "kilo-auto/free",
           useTools: state.fullAutonomy && mode !== "ask",
           reasoningLevel: state.reasoningLevel,
           messages: apiMessages,
@@ -1220,7 +1227,7 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
         }
         aiMsg.model = r.model || aiMsg.model;
         if (r.usage && r.usage.total_tokens) aiMsg.tokens = r.usage.total_tokens;
-        const replyText = r.content || r.reply || "";
+        const replyText = r.content || r.text || r.reply || "";
         const calls = Array.isArray(r.toolCalls) ? r.toolCalls : [];
 
         if (!calls.length || !state.fullAutonomy) {

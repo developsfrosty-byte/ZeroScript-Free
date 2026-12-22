@@ -881,7 +881,7 @@ class AppHandler(BaseHTTPRequestHandler):
                         f"You are ZeroScript, an autonomous Roblox Studio AI coding agent. "
                         f"Studio connected: {bool(st.get('place'))}. MCP tools available: {len(tools_list)}. "
                         f"Reasoning effort: {body.get('reasoningLevel') or settings_obj.get('reasoningLevel') or 'medium'}. "
-                        f"When building or editing in Roblox Studio, respond clearly or emit tool calls. "
+                        f"When building or editing in Roblox Studio, respond clearly or invoke the Roblox Studio MCP tools directly. "
                         f"{settings_obj.get('globalPrompt') or ''}"
                     )
                     msgs = [{"role": "system", "content": sys_msg}] + [
@@ -889,27 +889,48 @@ class AppHandler(BaseHTTPRequestHandler):
                         for m in (body.get("messages") or [])
                         if isinstance(m, dict)
                     ]
-                    payload = {"model": str(body.get("model") or "openai"), "messages": msgs}
+                    req_model = str(body.get("model") or "kilo-auto/free").strip()
+                    if req_model in ("", "openai", "openai-fast"):
+                        req_model = "kilo-auto/free"
+                    payload = {"model": req_model, "messages": msgs}
                     if body.get("useTools") is not False and tools_list:
                         payload["tools"] = [
                             {
                                 "type": "function",
                                 "function": {
                                     "name": t.get("name", ""),
-                                    "description": (t.get("description") or "")[:300],
+                                    "description": (t.get("description") or "")[:240],
                                     "parameters": t.get("inputSchema") or {"type": "object", "properties": {}},
                                 },
                             }
-                            for t in tools_list[:24]
+                            for t in tools_list[:16]
                             if t.get("name")
                         ]
-                    req = urllib.request.Request(
-                        "https://text.pollinations.ai/openai",
-                        data=json.dumps(payload).encode("utf-8"),
-                        headers={"Content-Type": "application/json", "User-Agent": "ZeroScript/2.3"},
-                    )
-                    with urllib.request.urlopen(req, timeout=60) as resp:
-                        data = json.loads(resp.read().decode("utf-8", errors="replace"))
+                    kilo_headers = {
+                        "Content-Type": "application/json",
+                        "Authorization": "Bearer anonymous",
+                        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+                    }
+                    try:
+                        req = urllib.request.Request(
+                            "https://api.kilo.ai/api/gateway/chat/completions",
+                            data=json.dumps(payload).encode("utf-8"),
+                            headers=kilo_headers,
+                        )
+                        with urllib.request.urlopen(req, timeout=60) as resp:
+                            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+                    except urllib.error.HTTPError as he:
+                        if he.code == 413 and "tools" in payload:
+                            payload.pop("tools", None)
+                            req = urllib.request.Request(
+                                "https://api.kilo.ai/api/gateway/chat/completions",
+                                data=json.dumps(payload).encode("utf-8"),
+                                headers=kilo_headers,
+                            )
+                            with urllib.request.urlopen(req, timeout=60) as resp:
+                                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+                        else:
+                            raise
                     choice = (data.get("choices") or [{}])[0].get("message") or {}
                     tool_calls = []
                     for tc in choice.get("tool_calls") or []:

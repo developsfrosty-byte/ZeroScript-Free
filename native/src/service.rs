@@ -1168,12 +1168,12 @@ impl Service {
                 let raw_base = body["baseUrl"].as_str().or_else(|| saved.and_then(|p| p["baseUrl"].as_str())).unwrap_or("");
                 let use_free = pid == "zeroscript-free" || raw_base.trim().is_empty();
                 let base_url = if use_free {
-                    "https://text.pollinations.ai/openai"
+                    "https://api.kilo.ai/api/gateway"
                 } else {
                     raw_base
                 };
                 let api_key = if use_free {
-                    ""
+                    "anonymous"
                 } else {
                     body["apiKey"].as_str().or_else(|| saved.and_then(|p| p["apiKey"].as_str())).unwrap_or("")
                 };
@@ -1182,8 +1182,8 @@ impl Service {
                     .filter(|s| !s.trim().is_empty())
                     .or_else(|| saved.and_then(|p| p["defaultModel"].as_str()))
                     .unwrap_or(cfg["activeModel"].as_str().unwrap_or(""));
-                let model = if raw_model.trim().is_empty() {
-                    "openai"
+                let model = if raw_model.trim().is_empty() || (use_free && (raw_model == "openai" || raw_model == "openai-fast")) {
+                    "kilo-auto/free"
                 } else {
                     raw_model
                 };
@@ -1201,7 +1201,8 @@ impl Service {
                     .or_else(|| settings["reasoningLevel"].as_str())
                     .unwrap_or("medium");
                 let full_prompt = format!("{base_prompt}\nReasoning effort: {reasoning}.");
-                let sys = crate::chat::build_system_prompt(studio_app, studio_place, mcp_tools.len(), &skills, &full_prompt, use_tools);
+                let sys_skills: Vec<Value> = if use_free { vec![] } else { skills };
+                let sys = crate::chat::build_system_prompt(studio_app, studio_place, mcp_tools.len(), &sys_skills, &full_prompt, use_tools);
                 let tool_specs = if use_tools {
                     crate::chat::build_tool_specs(&mcp_tools)
                 } else {

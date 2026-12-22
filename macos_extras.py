@@ -250,6 +250,8 @@ def _endpoint_urls(kind: str, base_url: str, model: str = "") -> tuple[str, str]
         m = (model or "").strip().removeprefix("models/")
         chat = f"{root}/models/{m}:generateContent" if m else f"{root}/models"
         return chat, f"{root}/models"
+    if "text.pollinations.ai/openai" in raw:
+        return "https://text.pollinations.ai/openai", "https://text.pollinations.ai/models"
     if raw.endswith("/chat/completions"):
         root = raw[:-17].rstrip("/")
         return raw, f"{root}/models"
@@ -261,7 +263,9 @@ def _endpoint_urls(kind: str, base_url: str, model: str = "") -> tuple[str, str]
 
 def _http_json(method: str, url: str, headers: dict, body: dict | None = None, timeout: int = 120) -> tuple[int, dict]:
     data = json.dumps(body).encode("utf-8") if body is not None else None
-    req = urllib.request.Request(url, data=data, method=method, headers=headers)
+    req_headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"}
+    req_headers.update(headers or {})
+    req = urllib.request.Request(url, data=data, method=method, headers=req_headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
@@ -636,7 +640,18 @@ def send_chat_turn(root: str, body: dict, mcp_tools: list, skills: list, global_
     headers = {"Content-Type": "application/json"}
     if key:
         headers["Authorization"] = f"Bearer {key}"
-    msg_list = [{"role": "system", "content": system_prompt}]
+    is_free_relay = "text.pollinations.ai" in chat_url
+    effective_sys = system_prompt
+    if is_free_relay:
+        studio_line = f"Roblox Studio MCP is CONNECTED ({len(mcp_tools)} tools; studio_open={s_app}, place_ready={s_place})." if use_tools else "Direct chat mode (Studio tools paused)."
+        tool_hint = (
+            ' To run Luau in Studio, output ###LUA###\\n<luau code>\\n###END_LUA###. '
+            'To call a Studio tool (e.g. search_game_tree, inspect_instance, script_read, multi_edit, start_stop_play), '
+            'output {"command":"tool_name","params":{...}}.'
+            if use_tools else ""
+        )
+        effective_sys = f"You are ZeroScript Studio AI inside the ZeroScript desktop app. {studio_line}{tool_hint} Keep replies concise and helpful."
+    msg_list = [{"role": "system", "content": effective_sys}]
     for m in messages:
         role = m.get("role") or "user"
         if role == "tool":
@@ -651,7 +666,7 @@ def send_chat_turn(root: str, body: dict, mcp_tools: list, skills: list, global_
                 "role": "assistant",
                 "content": None if (not txt and native_tcalls) else (txt or "Executed Studio command."),
             }
-            if native_tcalls:
+            if native_tcalls and not is_free_relay:
                 entry["tool_calls"] = [
                     {"id": tc.get("id") or "tool_1", "type": "function", "function": {"name": tc.get("name") or "", "arguments": json.dumps(tc.get("arguments") or {})}}
                     for tc in native_tcalls
@@ -660,10 +675,21 @@ def send_chat_turn(root: str, body: dict, mcp_tools: list, skills: list, global_
         else:
             msg_list.append({"role": "user", "content": m.get("content") or ""})
     payload = {"model": model, "messages": msg_list}
-    if tools:
+    if tools and not is_free_relay:
         payload["tools"] = [{"type": "function", "function": t} for t in tools]
         payload["tool_choice"] = "auto"
     status, data = _http_json_retry("POST", chat_url, headers, payload, 120)
+    if status == 413 and "tools" in payload:
+        payload.pop("tools", None)
+        payload.pop("tool_choice", None)
+        status, data = _http_json_retry("POST", chat_url, headers, payload, 120)
+    if is_free_relay and status == 400:
+        for _ in range(3):
+            time.sleep(0.5)
+            payload["model"] = "openai"
+            status, data = _http_json("POST", chat_url, headers, payload, 120)
+            if 200 <= status < 300:
+                break
     if not (200 <= status < 300):
         raise RuntimeError(_provider_error(status, data))
     choice = ((data.get("choices") or [{}])[0])

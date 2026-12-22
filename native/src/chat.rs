@@ -106,6 +106,7 @@ async fn http_json(
     cfg.push_str("silent\nshow-error\nlocation\n");
     cfg.push_str(&format!("max-time = {timeout_secs}\n"));
     cfg.push_str("write-out = \"\\n%{http_code}\"\n");
+    cfg.push_str("user-agent = \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36\"\n");
     for (k, v) in headers {
         let line = format!("{k}: {v}");
         cfg.push_str(&format!("header = {}\n", escape_curl_val(&line)));
@@ -862,11 +863,23 @@ pub async fn send_turn(
                     msg_list.push(json!({ "role": "user", "content": m["content"].as_str().unwrap_or("") }));
                 }
             }
+            let is_free_relay = chat_url.contains("text.pollinations.ai");
+            if is_free_relay {
+                if let Some(first) = msg_list.first_mut() {
+                    let short_sys: String = system_prompt.chars().take(900).collect();
+                    let hint = if !tools.is_empty() {
+                        "\nTo run Luau in Roblox Studio, wrap code in ###LUA###\\n...\\n###END_LUA###. To call a Studio tool (search_game_tree, inspect_instance, script_read, multi_edit, start_stop_play), output {\"command\":\"tool_name\",\"params\":{...}}."
+                    } else {
+                        ""
+                    };
+                    first["content"] = json!(format!("{short_sys}{hint}"));
+                }
+            }
             let mut body = json!({
                 "model": model,
                 "messages": msg_list
             });
-            if !tools.is_empty() {
+            if !tools.is_empty() && !is_free_relay {
                 let oa_tools: Vec<_> = tools
                     .iter()
                     .map(|t| json!({ "type": "function", "function": t }))
@@ -874,7 +887,29 @@ pub async fn send_turn(
                 body["tools"] = json!(oa_tools);
                 body["tool_choice"] = json!("auto");
             }
-            let (status, data) = http_json_with_retry("POST", &chat_url, &headers, Some(&body), 120).await?;
+            let (mut status, mut data) = http_json_with_retry("POST", &chat_url, &headers, Some(&body), 120).await?;
+            if status == 413 && body.get("tools").is_some() {
+                if let Some(obj) = body.as_object_mut() {
+                    obj.remove("tools");
+                    obj.remove("tool_choice");
+                }
+                let retry = http_json_with_retry("POST", &chat_url, &headers, Some(&body), 120).await?;
+                status = retry.0;
+                data = retry.1;
+            }
+            if is_free_relay && status == 400 {
+                for _ in 0..3 {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    body["model"] = json!("openai");
+                    if let Ok((st, dt)) = http_json("POST", &chat_url, &headers, Some(&body), 120).await {
+                        status = st;
+                        data = dt;
+                        if (200..300).contains(&status) {
+                            break;
+                        }
+                    }
+                }
+            }
             if !(200..300).contains(&status) {
                 return Err(provider_error(status, &data));
             }
