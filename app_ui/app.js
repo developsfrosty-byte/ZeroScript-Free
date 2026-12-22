@@ -48,6 +48,8 @@
     openTabs: [],
     activeTab: null,
     fullAutonomy: true,
+    scultaMode: false,
+    chatRefImages: [],
     chatBusy: false,
     provFilter: "all",
     provQuery: "",
@@ -1128,29 +1130,124 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     }
   }
 
+  function setScultaMode(on) {
+    state.scultaMode = !!on;
+    const btn = $("#btn-sculta-mode");
+    const dot = $("#sculta-dot");
+    if (btn) btn.classList.toggle("sculta-on", state.scultaMode);
+    if (dot) dot.className = "status-dot " + (state.scultaMode ? "on" : "off");
+  }
+
+  function compressRefImage(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("Could not read image"));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => resolve(String(reader.result || ""));
+        img.onload = () => {
+          const maxSide = 768;
+          let w = img.width || 512;
+          let h = img.height || 512;
+          if (w > maxSide || h > maxSide) {
+            const scale = maxSide / Math.max(w, h);
+            w = Math.max(1, Math.round(w * scale));
+            h = Math.max(1, Math.round(h * scale));
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL("image/jpeg", 0.82));
+        };
+        img.src = String(reader.result || "");
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function renderRefStrip() {
+    const strip = $("#chat-ref-strip");
+    if (!strip) return;
+    if (!state.chatRefImages.length) {
+      strip.classList.add("hidden");
+      strip.innerHTML = "";
+      return;
+    }
+    strip.classList.remove("hidden");
+    strip.innerHTML =
+      state.chatRefImages
+        .map(
+          (img, idx) => `
+        <div class="ref-thumb-card" title="${esc(img.name || "Reference image")}">
+          <img src="${img.dataUrl}" alt="Reference" />
+          <button class="ref-thumb-rm" data-rm-ref="${idx}" type="button" title="Remove">×</button>
+        </div>`
+        )
+        .join("") +
+      `<span class="ref-sculta-tag">Sculta 3D Reference Active</span>`;
+    $$("[data-rm-ref]", strip).forEach((b) =>
+      b.addEventListener("click", () => {
+        state.chatRefImages.splice(Number(b.dataset.rmRef), 1);
+        renderRefStrip();
+      })
+    );
+  }
+
+  async function addRefImageFiles(files) {
+    const list = Array.from(files || []).filter((f) => f && f.type && f.type.startsWith("image/"));
+    if (!list.length) return;
+    for (const file of list) {
+      if (state.chatRefImages.length >= 4) {
+        toast("Max 4 reference images per prompt");
+        break;
+      }
+      try {
+        const dataUrl = await compressRefImage(file);
+        state.chatRefImages.push({ name: file.name || "reference.jpg", dataUrl });
+      } catch {}
+    }
+    if (state.chatRefImages.length) {
+      setScultaMode(true);
+      const modeSel = $("#chat-mode-select");
+      if (modeSel && modeSel.value === "ask") modeSel.value = "build";
+      toast("Reference image attached — Sculta 3D mode enabled");
+    }
+    renderRefStrip();
+  }
+
   function renderChatFeed() {
     const feed = $("#chat-feed");
     if (!state.chatMessages.length) {
-      feed.innerHTML = `<div class="empty-state"><div style="font-size:18px;font-weight:700;color:var(--text);margin-bottom:6px;">ZeroScript Studio Agent</div><div>Ask anything to build, edit, or inspect directly in Roblox Studio — 100% inside the app, no browser needed.</div></div>`;
+      feed.innerHTML = `<div class="empty-state"><div style="font-size:18px;font-weight:700;color:var(--text);margin-bottom:6px;">ZeroScript Studio Agent</div><div>Ask anything to build, edit, or inspect directly in Roblox Studio — or attach a reference picture to generate 3D assets with Sculta 3D.</div></div>`;
       return;
     }
     feed.innerHTML = state.chatMessages
       .map((m, idx) => {
         if (m.role === "user") {
-          return `<div class="chat-row user"><div class="chat-msg user">${esc(m.content)}</div></div>`;
+          const imgsHtml = (m.images || []).length
+            ? `<div class="chat-ref-gallery">${m.images.map((u) => `<img src="${u}" alt="Reference" />`).join("")}</div>`
+            : "";
+          return `<div class="chat-row user">${imgsHtml}<div class="chat-msg user">${esc(m.content)}</div></div>`;
         }
         const toolsHtml = (m.tools || [])
           .map((t) => `<div class="chat-tool-chip ${t.ok ? "ok" : "err"}">${t.ok ? "✓" : "✕"} ${esc(t.name)}</div>`)
           .join("");
+        const okCount = (m.tools || []).filter((t) => t.ok).length;
+        const doneBanner = m.completed
+          ? `<div class="chat-completed-banner">✓ Task Completed${okCount ? ` · ${okCount} Studio action${okCount === 1 ? "" : "s"} ran` : ""}</div>`
+          : "";
         const tok = m.tokens ? ` · ~${m.tokens} tokens` : "";
         return `
           <div class="chat-row assistant">
             <div class="chat-ai-head">[Z]</div>
             ${toolsHtml}
+            ${doneBanner}
             <div class="chat-msg assistant">${esc(m.content || (m.pending ? "Thinking…" : ""))}</div>
             ${!m.pending ? `
               <div class="chat-meta-bar">
-                <span class="chat-meta-model">${esc(m.model || "openai")}</span>
+                <span class="chat-meta-model">${esc(m.model || "kilo-auto/free")}</span>
                 <span>${esc(tok)}</span>
               </div>
               <div class="chat-actions">
@@ -1181,18 +1278,26 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
   async function sendNativeChatTurn() {
     if (state.chatBusy) return;
     const input = $("#chat-input");
-    const text = (input.value || "").trim();
-    if (!text) return;
+    let text = (input.value || "").trim();
+    const attached = state.chatRefImages.map((x) => x.dataUrl);
+    if (!text && !attached.length) return;
+    if (!text && attached.length) {
+      text = "Build this 3D object/asset from the attached reference picture using Sculta 3D and place it in Roblox Studio Workspace.";
+    }
 
     // Built-in slash commands
-    if (text === "/clear") { state.chatMessages = []; input.value = ""; renderChatFeed(); return; }
+    if (text === "/clear") { state.chatMessages = []; state.chatRefImages = []; renderRefStrip(); input.value = ""; renderChatFeed(); return; }
     if (text === "/icons") { input.value = ""; switchView("toolkit"); return; }
     if (text === "/skills") { input.value = ""; switchView("skills"); return; }
     if (text === "/sculta") { input.value = ""; switchView("toolkit"); const b = $('[data-tab="sculta"]'); if (b) b.click(); return; }
 
     input.value = "";
-    state.chatMessages.push({ role: "user", content: text });
-    const aiMsg = { role: "assistant", content: "", tools: [], model: $("#chat-model-select")?.value || "openai", pending: true };
+    state.chatRefImages = [];
+    renderRefStrip();
+    const useSculta = state.scultaMode || attached.length > 0;
+
+    state.chatMessages.push({ role: "user", content: text, images: attached });
+    const aiMsg = { role: "assistant", content: "", tools: [], model: $("#chat-model-select")?.value || "kilo-auto/free", pending: true, completed: false };
     state.chatMessages.push(aiMsg);
     renderChatFeed();
 
@@ -1200,8 +1305,13 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     const mode = $("#chat-mode-select")?.value || "build";
     const apiMessages = state.chatMessages
       .filter((m) => !m.pending)
-      .map((m) => ({ role: m.role, content: m.content }));
+      .map((m) => {
+        const out = { role: m.role, content: m.content };
+        if (m.images && m.images.length) out.images = m.images;
+        return out;
+      });
 
+    let finishedCleanly = false;
     try {
       for (let step = 0; step < 8; step++) {
         const selPid = $("#chat-profile-select")?.value || "zeroscript-free";
@@ -1213,16 +1323,18 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
           kind: isFree ? "openai" : undefined,
           model: $("#chat-model-select")?.value || "kilo-auto/free",
           useTools: state.fullAutonomy && mode !== "ask",
+          useSculta,
           reasoningLevel: state.reasoningLevel,
           messages: apiMessages,
         });
         if (!r || r.ok === false) {
           const rawErr = String((r && r.error) || "");
           if (/FREE_LIMIT|402|429|rate.?limit/i.test(rawErr)) {
-            aiMsg.content = "Free relay cooldown (1 message every ~45s). Wait a moment and retry, or click ✎ below to add a free API key (Groq / OpenRouter / Gemini) for instant unlimited replies, or use Web Providers in the sidebar.";
+            aiMsg.content = "Free relay cooldown. Wait a moment and retry, or click ✎ below to add a free API key (Groq / OpenRouter / Gemini), or use Web Providers in the sidebar.";
           } else {
             aiMsg.content = rawErr || "Could not reach AI endpoint. Check internet or configure a custom API key (✎).";
           }
+          finishedCleanly = true;
           break;
         }
         aiMsg.model = r.model || aiMsg.model;
@@ -1231,7 +1343,8 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
         const calls = Array.isArray(r.toolCalls) ? r.toolCalls : [];
 
         if (!calls.length || !state.fullAutonomy) {
-          aiMsg.content = replyText || "(Done)";
+          aiMsg.content = replyText || "Done! All requested changes have been applied in Roblox Studio.";
+          finishedCleanly = true;
           break;
         }
 
@@ -1247,6 +1360,38 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
             content: `Tool "${tc.name}" result (${toolRes && toolRes.ok ? "OK" : "ERROR"}): ${(toolRes && (toolRes.text || toolRes.error)) || ""}`,
           });
         }
+      }
+
+      // If tools ran and we hit the step cap or ended mid-thought, generate a crisp Task Completed summary
+      if (aiMsg.tools.length > 0) {
+        const needsSummary = !finishedCleanly || !aiMsg.content || /:\s*$/.test(aiMsg.content.trim());
+        if (needsSummary) {
+          try {
+            const selPid = $("#chat-profile-select")?.value || "zeroscript-free";
+            const isFree = selPid === "zeroscript-free";
+            apiMessages.push({
+              role: "user",
+              content: "Summarize what you just built/changed in Roblox Studio in 1-2 short sentences as a final completion confirmation. Do not call any more tools.",
+            });
+            const sumRes = await api("/api/chat/turn", {
+              profileId: selPid,
+              baseUrl: isFree ? "https://api.kilo.ai/api/gateway" : undefined,
+              apiKey: isFree ? "anonymous" : undefined,
+              kind: isFree ? "openai" : undefined,
+              model: $("#chat-model-select")?.value || "kilo-auto/free",
+              useTools: false,
+              useSculta,
+              reasoningLevel: "low",
+              messages: apiMessages,
+            });
+            const sumText = sumRes && (sumRes.content || sumRes.text || sumRes.reply);
+            if (sumText) aiMsg.content = sumText;
+            else aiMsg.content = `Completed ${aiMsg.tools.filter((t) => t.ok).length} Roblox Studio action(s). Check your Workspace in Studio!`;
+          } catch {
+            aiMsg.content = `Completed ${aiMsg.tools.filter((t) => t.ok).length} Roblox Studio action(s). Check your Workspace in Studio!`;
+          }
+        }
+        aiMsg.completed = true;
       }
     } catch (e) {
       aiMsg.content = "Chat error: " + String(e);
@@ -1817,6 +1962,41 @@ icon.Parent = btn`;
         $("#btn-full-autonomy").classList.toggle("active", state.fullAutonomy);
         if ($("#auto-dot")) $("#auto-dot").className = "status-dot " + (state.fullAutonomy ? "on" : "off");
         toast(state.fullAutonomy ? "Full Autonomy ON (auto-runs Roblox Studio tools)" : "Full Autonomy OFF");
+      });
+    }
+    if ($("#btn-sculta-mode")) {
+      $("#btn-sculta-mode").addEventListener("click", () => {
+        setScultaMode(!state.scultaMode);
+        toast(state.scultaMode ? "Sculta 3D Mode ON — AI will build assets using Sculta 3D" : "Sculta 3D Mode OFF");
+      });
+    }
+    if ($("#btn-chat-attach") && $("#chat-file-input")) {
+      $("#btn-chat-attach").addEventListener("click", () => $("#chat-file-input").click());
+      $("#chat-file-input").addEventListener("change", async (e) => {
+        await addRefImageFiles(e.target.files);
+        e.target.value = "";
+      });
+    }
+    if ($("#chat-input")) {
+      $("#chat-input").addEventListener("paste", async (e) => {
+        const items = e.clipboardData && e.clipboardData.items ? Array.from(e.clipboardData.items) : [];
+        const imgs = items.filter((it) => it.type && it.type.startsWith("image/")).map((it) => it.getAsFile()).filter(Boolean);
+        if (imgs.length) {
+          e.preventDefault();
+          await addRefImageFiles(imgs);
+        }
+      });
+    }
+    const astroComp = $("#astro-composer");
+    if (astroComp) {
+      astroComp.addEventListener("dragover", (e) => { e.preventDefault(); astroComp.classList.add("drag-over"); });
+      astroComp.addEventListener("dragleave", () => astroComp.classList.remove("drag-over"));
+      astroComp.addEventListener("drop", async (e) => {
+        e.preventDefault();
+        astroComp.classList.remove("drag-over");
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+          await addRefImageFiles(e.dataTransfer.files);
+        }
       });
     }
     // Inline Think Reasoning Popover in Native Chat

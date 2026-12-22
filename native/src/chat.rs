@@ -663,7 +663,39 @@ pub async fn send_turn(
                         msg_list.push(json!({ "role": "assistant", "content": blocks }));
                     }
                 } else {
-                    msg_list.push(json!({ "role": "user", "content": m["content"].as_str().unwrap_or("") }));
+                    let txt = m["content"].as_str().unwrap_or("");
+                    let imgs: Vec<&str> = m["images"]
+                        .as_array()
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|v| v.as_str())
+                                .filter(|s| s.starts_with("data:image/"))
+                                .take(4)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if !imgs.is_empty() {
+                        let mut parts = Vec::new();
+                        for u in imgs {
+                            if let Some((meta, b64)) = u.split_once(",") {
+                                let mime = meta
+                                    .strip_prefix("data:")
+                                    .and_then(|s| s.strip_suffix(";base64"))
+                                    .unwrap_or("image/jpeg");
+                                parts.push(json!({
+                                    "type": "image",
+                                    "source": { "type": "base64", "media_type": mime, "data": b64 }
+                                }));
+                            }
+                        }
+                        parts.push(json!({
+                            "type": "text",
+                            "text": if txt.is_empty() { "Build this reference object using Sculta 3D in Roblox Studio." } else { txt }
+                        }));
+                        msg_list.push(json!({ "role": "user", "content": parts }));
+                    } else {
+                        msg_list.push(json!({ "role": "user", "content": txt }));
+                    }
                 }
             }
             let mut body = json!({
@@ -893,7 +925,29 @@ pub async fn send_turn(
                     }
                     msg_list.push(entry);
                 } else {
-                    msg_list.push(json!({ "role": "user", "content": m["content"].as_str().unwrap_or("") }));
+                    let txt = m["content"].as_str().unwrap_or("");
+                    let imgs: Vec<&str> = m["images"]
+                        .as_array()
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|v| v.as_str())
+                                .filter(|s| s.starts_with("data:image/"))
+                                .take(4)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if !imgs.is_empty() {
+                        let mut parts = vec![json!({
+                            "type": "text",
+                            "text": if txt.is_empty() { "Build this reference object using Sculta 3D in Roblox Studio." } else { txt }
+                        })];
+                        for u in imgs {
+                            parts.push(json!({ "type": "image_url", "image_url": { "url": u } }));
+                        }
+                        msg_list.push(json!({ "role": "user", "content": parts }));
+                    } else {
+                        msg_list.push(json!({ "role": "user", "content": txt }));
+                    }
                 }
             }
             let is_free_relay = chat_url.contains("text.pollinations.ai");

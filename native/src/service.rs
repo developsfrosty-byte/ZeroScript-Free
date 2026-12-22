@@ -1200,7 +1200,17 @@ impl Service {
                     .as_str()
                     .or_else(|| settings["reasoningLevel"].as_str())
                     .unwrap_or("medium");
-                let full_prompt = format!("{base_prompt}\nReasoning effort: {reasoning}.");
+                let messages = body["messages"].as_array().cloned().unwrap_or_default();
+                let has_images = messages.iter().any(|m| {
+                    m["images"].as_array().map(|a| !a.is_empty()).unwrap_or(false)
+                });
+                let use_sculta = body["useSculta"].as_bool().unwrap_or(false) || has_images;
+                let sculta_note = if use_sculta {
+                    "\nSCULTA 3D ASSET MODE ACTIVE: Inspect the user's reference image(s) carefully (shape, silhouette, proportions, materials, colors) and MUST use Sculta 3D MCP tools (sculta_* / mesh / boolean / export) to create the 3D object/asset and place it into Roblox Studio Workspace. If Sculta MCP tools are not connected yet, construct a detailed multi-part 3D model matching the reference in Workspace via execute_luau and mention Studio Tools -> Sculta 3D for direct .glb/.obj export. Always finish with a concise 1-2 sentence completion summary."
+                } else {
+                    "\nAlways finish tool-assisted tasks with a concise 1-2 sentence completion summary."
+                };
+                let full_prompt = format!("{base_prompt}\nReasoning effort: {reasoning}.{sculta_note}");
                 let sys_skills: Vec<Value> = if use_free { vec![] } else { skills };
                 let sys = crate::chat::build_system_prompt(studio_app, studio_place, mcp_tools.len(), &sys_skills, &full_prompt, use_tools);
                 let tool_specs = if use_tools {
@@ -1208,7 +1218,6 @@ impl Service {
                 } else {
                     vec![]
                 };
-                let messages = body["messages"].as_array().cloned().unwrap_or_default();
                 crate::chat::send_turn(kind, base_url, api_key, model, &sys, &messages, &tool_specs).await
             }
             "/api/chat/tool" => {

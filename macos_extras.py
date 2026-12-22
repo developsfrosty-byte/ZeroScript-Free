@@ -684,7 +684,15 @@ def send_chat_turn(root: str, body: dict, mcp_tools: list, skills: list, global_
                 ]
             msg_list.append(entry)
         else:
-            msg_list.append({"role": "user", "content": m.get("content") or ""})
+            imgs = m.get("images") if isinstance(m.get("images"), list) else []
+            if imgs:
+                parts = [{"type": "text", "text": m.get("content") or "Build this reference object using Sculta 3D in Roblox Studio."}]
+                for u in imgs[:4]:
+                    if isinstance(u, str) and u.startswith("data:image/"):
+                        parts.append({"type": "image_url", "image_url": {"url": u}})
+                msg_list.append({"role": "user", "content": parts})
+            else:
+                msg_list.append({"role": "user", "content": m.get("content") or ""})
     payload = {"model": model, "messages": msg_list}
     if tools and not is_free_relay:
         payload["tools"] = [{"type": "function", "function": t} for t in tools]

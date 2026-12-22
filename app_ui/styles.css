@@ -622,6 +622,45 @@ html, body {
   border: 1px solid var(--border); color: var(--text-2); font-size: 11px; cursor: pointer;
 }
 .astro-auto-btn.active { border-color: rgba(34, 197, 94, 0.4); color: var(--text); background: rgba(34, 197, 94, 0.1); }
+.astro-auto-btn.sculta-on { border-color: rgba(56, 189, 248, 0.55); color: #bae6fd; background: rgba(56, 189, 248, 0.14); }
+.astro-composer.drag-over { border-color: #38bdf8; box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.25); }
+.fc-attach-btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px;
+  border-radius: 7px; border: 1px solid var(--border); background: var(--surface-2);
+  color: var(--text-2); font-size: 11.5px; font-weight: 500; cursor: pointer;
+  transition: background .14s, border-color .14s, color .14s;
+}
+.fc-attach-btn:hover { background: var(--surface-hover); border-color: var(--border-strong); color: var(--text); }
+.ref-strip {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 6px 8px 4px; border-bottom: 1px solid var(--border);
+}
+.ref-thumb-card {
+  position: relative; width: 52px; height: 52px; border-radius: 8px; overflow: hidden;
+  border: 1px solid var(--border-strong); background: #0b0c10; flex-shrink: 0;
+}
+.ref-thumb-card img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ref-thumb-rm {
+  position: absolute; top: 2px; right: 2px; width: 16px; height: 16px; border-radius: 99px;
+  border: none; background: rgba(0, 0, 0, 0.78); color: #fff; font-size: 11px; line-height: 1;
+  cursor: pointer; display: grid; place-items: center;
+}
+.ref-sculta-tag {
+  font-size: 11px; color: #7dd3fc; background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 99px; padding: 3px 9px; font-weight: 600;
+}
+.chat-ref-gallery { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; justify-content: flex-end; }
+.chat-ref-gallery img {
+  max-width: 150px; max-height: 110px; border-radius: 8px;
+  border: 1px solid var(--border-strong); object-fit: cover;
+}
+.chat-completed-banner {
+  display: inline-flex; align-items: center; gap: 7px; margin: 6px 0 8px;
+  padding: 5px 11px; border-radius: 8px; font-size: 12px; font-weight: 600;
+  color: #86efac; background: rgba(34, 197, 94, 0.14);
+  border: 1px solid rgba(34, 197, 94, 0.38);
+  animation: fadeSlideUp 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
 .empty-state { margin: auto; color: var(--text-3); text-align: center; max-width: 460px; }
 
 /* ── Forms, Rows, Icons Grid, Modals ───────────────────────────────── */

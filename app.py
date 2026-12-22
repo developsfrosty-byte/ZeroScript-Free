@@ -877,18 +877,42 @@ class AppHandler(BaseHTTPRequestHandler):
                 base_url = str(body.get("baseUrl") or "").strip()
                 if pid == "zeroscript-free" or not base_url:
                     tools_list = bridge.mgr.list_tools() if getattr(bridge, "mgr", None) else []
+                    # Prioritize Sculta 3D tools first when building 3D assets
+                    tools_list = sorted(
+                        tools_list,
+                        key=lambda t: (0 if "sculta" in str(t.get("name", "")).lower() else 1),
+                    )
+                    raw_msgs = [m for m in (body.get("messages") or []) if isinstance(m, dict)]
+                    has_images = any(bool(m.get("images")) for m in raw_msgs)
+                    use_sculta = bool(body.get("useSculta")) or has_images
+                    sculta_note = (
+                        " SCULTA 3D ASSET MODE ACTIVE: The user attached a reference picture or enabled Sculta 3D. "
+                        "Inspect the reference image carefully (shape, silhouette, proportions, materials, colors) and MUST use Sculta 3D MCP tools "
+                        "(any sculta_* / mesh / boolean / export tools in your tool list) to create the 3D object/asset and import/place it into Roblox Studio Workspace. "
+                        "If Sculta MCP tools are not yet connected, build a detailed multi-part 3D model matching the reference directly in Workspace using execute_luau and mention that connecting Sculta 3D in Studio Tools unlocks direct .glb/.obj mesh export."
+                        if use_sculta else ""
+                    )
                     sys_msg = (
-                        f"You are ZeroScript, an autonomous Roblox Studio AI coding agent. "
+                        f"You are ZeroScript, an autonomous Roblox Studio AI coding & 3D asset agent. "
                         f"Studio connected: {bool(st.get('place'))}. MCP tools available: {len(tools_list)}. "
                         f"Reasoning effort: {body.get('reasoningLevel') or settings_obj.get('reasoningLevel') or 'medium'}. "
-                        f"When building or editing in Roblox Studio, respond clearly or invoke the Roblox Studio MCP tools directly. "
+                        f"When building or editing in Roblox Studio, invoke the Roblox Studio MCP tools directly, then finish with a clear 1-2 sentence completion summary."
+                        f"{sculta_note} "
                         f"{settings_obj.get('globalPrompt') or ''}"
                     )
-                    msgs = [{"role": "system", "content": sys_msg}] + [
-                        {"role": m.get("role", "user"), "content": str(m.get("content") or "")}
-                        for m in (body.get("messages") or [])
-                        if isinstance(m, dict)
-                    ]
+                    msgs = [{"role": "system", "content": sys_msg}]
+                    for m in raw_msgs:
+                        role = m.get("role", "user")
+                        txt = str(m.get("content") or "")
+                        imgs = m.get("images") if isinstance(m.get("images"), list) else []
+                        if role == "user" and imgs:
+                            parts = [{"type": "text", "text": txt or "Build this reference object using Sculta 3D in Roblox Studio."}]
+                            for u in imgs[:4]:
+                                if isinstance(u, str) and u.startswith("data:image/"):
+                                    parts.append({"type": "image_url", "image_url": {"url": u}})
+                            msgs.append({"role": "user", "content": parts})
+                        else:
+                            msgs.append({"role": role, "content": txt})
                     req_model = str(body.get("model") or "kilo-auto/free").strip()
                     if req_model in ("", "openai", "openai-fast"):
                         req_model = "kilo-auto/free"
@@ -903,7 +927,7 @@ class AppHandler(BaseHTTPRequestHandler):
                                     "parameters": t.get("inputSchema") or {"type": "object", "properties": {}},
                                 },
                             }
-                            for t in tools_list[:16]
+                            for t in tools_list[:20]
                             if t.get("name")
                         ]
                     kilo_headers = {
