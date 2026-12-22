@@ -873,6 +873,61 @@ class AppHandler(BaseHTTPRequestHandler):
                 with _studio_lock:
                     st = {"place": _studio_cache["place"], "app": _studio_cache["app"]}
                 settings_obj = skills_manager.load_settings()
+                pid = str(body.get("profileId") or "zeroscript-free")
+                base_url = str(body.get("baseUrl") or "").strip()
+                if pid == "zeroscript-free" or not base_url:
+                    tools_list = bridge.mgr.list_tools() if getattr(bridge, "mgr", None) else []
+                    sys_msg = (
+                        f"You are ZeroScript, an autonomous Roblox Studio AI coding agent. "
+                        f"Studio connected: {bool(st.get('place'))}. MCP tools available: {len(tools_list)}. "
+                        f"Reasoning effort: {body.get('reasoningLevel') or settings_obj.get('reasoningLevel') or 'medium'}. "
+                        f"When building or editing in Roblox Studio, respond clearly or emit tool calls. "
+                        f"{settings_obj.get('globalPrompt') or ''}"
+                    )
+                    msgs = [{"role": "system", "content": sys_msg}] + [
+                        {"role": m.get("role", "user"), "content": str(m.get("content") or "")}
+                        for m in (body.get("messages") or [])
+                        if isinstance(m, dict)
+                    ]
+                    payload = {"model": str(body.get("model") or "openai"), "messages": msgs}
+                    if body.get("useTools") is not False and tools_list:
+                        payload["tools"] = [
+                            {
+                                "type": "function",
+                                "function": {
+                                    "name": t.get("name", ""),
+                                    "description": (t.get("description") or "")[:300],
+                                    "parameters": t.get("inputSchema") or {"type": "object", "properties": {}},
+                                },
+                            }
+                            for t in tools_list[:24]
+                            if t.get("name")
+                        ]
+                    req = urllib.request.Request(
+                        "https://text.pollinations.ai/openai",
+                        data=json.dumps(payload).encode("utf-8"),
+                        headers={"Content-Type": "application/json", "User-Agent": "ZeroScript/2.3"},
+                    )
+                    with urllib.request.urlopen(req, timeout=60) as resp:
+                        data = json.loads(resp.read().decode("utf-8", errors="replace"))
+                    choice = (data.get("choices") or [{}])[0].get("message") or {}
+                    tool_calls = []
+                    for tc in choice.get("tool_calls") or []:
+                        fn = tc.get("function") or {}
+                        raw_args = fn.get("arguments") or "{}"
+                        try:
+                            parsed_args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+                        except Exception:
+                            parsed_args = {}
+                        tool_calls.append({"id": tc.get("id") or "call_1", "name": fn.get("name") or "", "arguments": parsed_args})
+                    usage = data.get("usage") or {}
+                    return self._send_json(200, {
+                        "ok": True,
+                        "content": choice.get("content") or "",
+                        "toolCalls": tool_calls,
+                        "model": data.get("model") or payload["model"],
+                        "usage": usage,
+                    })
                 res = macos_extras.send_chat_turn(
                     HERE,
                     body,

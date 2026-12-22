@@ -1162,16 +1162,31 @@ impl Service {
             }
             "/api/chat/turn" => {
                 let cfg = read_json(self.root.join("chat_config.json"));
-                let pid = body["profileId"].as_str().unwrap_or(cfg["activeProfileId"].as_str().unwrap_or(""));
+                let pid = body["profileId"].as_str().unwrap_or(cfg["activeProfileId"].as_str().unwrap_or("zeroscript-free"));
                 let saved = cfg["profiles"].as_array().and_then(|a| a.iter().find(|x| x["id"] == pid));
                 let kind = body["kind"].as_str().or_else(|| saved.and_then(|p| p["kind"].as_str())).unwrap_or("openai");
-                let base_url = body["baseUrl"].as_str().or_else(|| saved.and_then(|p| p["baseUrl"].as_str())).unwrap_or("");
-                let api_key = body["apiKey"].as_str().or_else(|| saved.and_then(|p| p["apiKey"].as_str())).unwrap_or("");
-                let model = body["model"]
+                let raw_base = body["baseUrl"].as_str().or_else(|| saved.and_then(|p| p["baseUrl"].as_str())).unwrap_or("");
+                let use_free = pid == "zeroscript-free" || raw_base.trim().is_empty();
+                let base_url = if use_free {
+                    "https://text.pollinations.ai/openai"
+                } else {
+                    raw_base
+                };
+                let api_key = if use_free {
+                    ""
+                } else {
+                    body["apiKey"].as_str().or_else(|| saved.and_then(|p| p["apiKey"].as_str())).unwrap_or("")
+                };
+                let raw_model = body["model"]
                     .as_str()
                     .filter(|s| !s.trim().is_empty())
                     .or_else(|| saved.and_then(|p| p["defaultModel"].as_str()))
                     .unwrap_or(cfg["activeModel"].as_str().unwrap_or(""));
+                let model = if raw_model.trim().is_empty() {
+                    "openai"
+                } else {
+                    raw_model
+                };
                 let use_tools = body["useTools"].as_bool().unwrap_or(true);
 
                 let studio = self.studio.read().await.clone();
@@ -1180,8 +1195,13 @@ impl Service {
                 let mcp_tools = self.tools().await;
                 let skills = self.skills();
                 let settings = read_json(self.root.join("app_settings.json"));
-                let global_prompt = settings["globalPrompt"].as_str().unwrap_or("");
-                let sys = crate::chat::build_system_prompt(studio_app, studio_place, mcp_tools.len(), &skills, global_prompt, use_tools);
+                let base_prompt = settings["globalPrompt"].as_str().unwrap_or("");
+                let reasoning = body["reasoningLevel"]
+                    .as_str()
+                    .or_else(|| settings["reasoningLevel"].as_str())
+                    .unwrap_or("medium");
+                let full_prompt = format!("{base_prompt}\nReasoning effort: {reasoning}.");
+                let sys = crate::chat::build_system_prompt(studio_app, studio_place, mcp_tools.len(), &skills, &full_prompt, use_tools);
                 let tool_specs = if use_tools {
                     crate::chat::build_tool_specs(&mcp_tools)
                 } else {

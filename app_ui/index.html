@@ -70,9 +70,9 @@
         </div>
 
         <nav class="rail-nav" id="side-nav">
-          <button class="rail-item" id="btn-new-session" type="button">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 5v14M5 12h14"/></svg>
-            <span class="rail-label">New session</span>
+          <button class="rail-item active" data-view="chat" type="button">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span class="rail-label">Studio Chat</span>
             <kbd class="rail-kbd">Ctrl N</kbd>
           </button>
           <button class="rail-item" data-view="skills" type="button">
@@ -80,9 +80,9 @@
             <span class="rail-label">Capabilities</span>
             <span class="rail-badge" id="nav-skills-badge">0</span>
           </button>
-          <button class="rail-item active" data-view="workspace" type="button">
+          <button class="rail-item" data-view="workspace" type="button">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
-            <span class="rail-label">Providers</span>
+            <span class="rail-label">Web Providers</span>
             <span class="rail-badge" id="nav-providers-badge">18</span>
           </button>
           <button class="rail-item" data-view="swarm" type="button">
@@ -159,7 +159,7 @@
       <!-- ── Main Stage ──────────────────────────────────────────────── -->
       <main class="stage">
         <!-- VIEW 1: IN-APP AI WORKSPACE (Providers + Live Embedded AI) -->
-        <section class="view active view-workspace" id="view-workspace">
+        <section class="view view-workspace" id="view-workspace">
           <div class="ws-launcher" id="ws-launcher">
             <div class="ws-center-head">
               <div class="ws-hero-top">
@@ -389,27 +389,18 @@
           </div>
         </section>
 
-        <!-- VIEW 3: DIRECT API CHAT (Reference-style centered chat!) -->
-        <section class="view chat-view" id="view-chat">
-          <div class="page-head compact">
-            <div class="inline-row">
-              <h1 class="h1" style="font-size:15px;">Studio API Session</h1>
-              <span class="muted">Direct OpenAI-compatible chat</span>
+        <!-- VIEW 3: NATIVE IN-APP CHAT (DEFAULT — Astro-style, Zero Browser!) -->
+        <section class="view active chat-view" id="view-chat">
+          <div class="card hidden" id="chat-config-panel" style="margin:12px auto 0;max-width:740px;width:calc(100% - 32px);">
+            <div class="card-head">
+              <h2>Custom OpenAI-Compatible API Profile (Optional)</h2>
+              <button class="btn small" id="btn-chat-close-cfg" type="button">Close</button>
             </div>
-            <div class="head-actions">
-              <select class="select" id="chat-profile-select"></select>
-              <select class="select" id="chat-model-select"></select>
-              <button class="btn small" id="btn-chat-config" type="button">Configure API</button>
-              <button class="btn small" id="btn-chat-clear" type="button">New context</button>
-            </div>
-          </div>
-
-          <div class="card hidden" id="chat-config-panel" style="margin:12px 24px 0;">
             <div class="form-grid">
               <label>Profile Name<input class="input" id="cfg-chat-name" placeholder="OpenRouter / Ollama / OpenAI" /></label>
               <label>Base URL<input class="input" id="cfg-chat-url" placeholder="https://api.openai.com/v1" /></label>
               <label>API Key<input class="input" id="cfg-chat-key" type="password" placeholder="sk-... (optional for local)" /></label>
-              <label>Models (comma-separated)<input class="input" id="cfg-chat-models" placeholder="gpt-4o, claude-3.7-sonnet" /></label>
+              <label>Models (comma-separated)<input class="input" id="cfg-chat-models" placeholder="gpt-4o, deepseek-chat" /></label>
             </div>
             <div class="row-end">
               <button class="btn small" id="btn-chat-fetch-models" type="button">Fetch Models</button>
@@ -418,25 +409,60 @@
           </div>
 
           <div class="chat-feed" id="chat-feed">
-            <div class="empty-state">Use <strong>Providers</strong> for 17 free in-app web AIs, or configure any OpenAI-compatible API endpoint here.</div>
+            <div class="empty-state">
+              <div style="font-size:18px;font-weight:700;color:var(--text);margin-bottom:6px;">ZeroScript Studio Agent</div>
+              <div>Ask anything to build, edit, or inspect directly in Roblox Studio — 100% inside the app, no browser needed.</div>
+            </div>
           </div>
 
-          <div class="floating-composer-wrap" style="padding:12px 24px 16px;">
-            <div class="floating-composer">
-              <textarea class="fc-textarea" id="chat-input" rows="2" placeholder="Give ZeroScript a task"></textarea>
+          <div class="astro-composer-wrap">
+            <div class="astro-composer">
+              <textarea class="fc-textarea" id="chat-input" rows="2" placeholder="Ask anything, / for commands, @ for context..."></textarea>
               <div class="fc-bar">
-                <div class="fc-left"><span class="muted">Direct API Mode</span></div>
-                <div class="fc-right">
-                  <span class="fc-mode">Full Access</span>
-                  <select class="fc-select" id="chat-reasoning-pick" title="Reasoning effort level">
-                    <option value="instant">Instant</option>
-                    <option value="low">Low</option>
-                    <option value="medium" selected>Medium</option>
-                    <option value="high">High</option>
-                    <option value="max">Max</option>
+                <div class="fc-left">
+                  <select class="fc-select" id="chat-mode-select" title="Agent mode">
+                    <option value="build">Build</option>
+                    <option value="plan">Plan</option>
+                    <option value="ask">Ask</option>
                   </select>
-                  <button class="fc-send" id="btn-chat-send" type="button" title="Send">↑</button>
+                  <select class="fc-select" id="chat-profile-select" title="AI Engine"></select>
+                  <select class="fc-select" id="chat-model-select" title="Model"></select>
                 </div>
+                <div class="fc-right">
+                  <div class="reason-anchor">
+                    <div class="reason-popover hidden" id="chat-reason-popover" role="dialog">
+                      <div class="rp-level" id="crp-level-title">Medium</div>
+                      <div class="rp-model" id="crp-model-name">ZeroScript Free</div>
+                      <div class="rp-track" id="crp-track">
+                        <div class="rp-fill" id="crp-fill"></div>
+                        <div class="rp-dots">
+                          <span class="rp-dot"></span><span class="rp-dot"></span><span class="rp-dot"></span><span class="rp-dot"></span><span class="rp-dot"></span>
+                        </div>
+                        <div class="rp-thumb" id="crp-thumb"></div>
+                      </div>
+                    </div>
+                    <button class="astro-think-pill" id="btn-chat-think" type="button" title="Adjust reasoning effort">
+                      <span class="muted">Think</span>
+                      <span class="mini-bar"><span class="mini-bar-fill" id="chat-think-fill"></span></span>
+                      <span id="chat-think-lbl">Medium</span>
+                    </button>
+                  </div>
+                  <button class="fc-send" id="btn-chat-send" type="button" title="Send (Enter)">↑</button>
+                </div>
+              </div>
+            </div>
+            <div class="astro-subbar">
+              <div class="inline-row">
+                <span class="astro-brand-chip">Z</span>
+                <span class="muted">ZeroScript.exe</span>
+              </div>
+              <div class="inline-row">
+                <button class="astro-auto-btn active" id="btn-full-autonomy" type="button" title="Automatically execute Roblox Studio MCP tools">
+                  <span class="status-dot on" id="auto-dot"></span>
+                  <span>Full Autonomy</span>
+                </button>
+                <button class="rail-ico" id="btn-chat-clear" type="button" title="New chat">↻</button>
+                <button class="rail-ico" id="btn-chat-config" type="button" title="Add custom API key / Ollama">✎</button>
               </div>
             </div>
           </div>
@@ -777,8 +803,8 @@
       <div class="sb-right">
         <span id="sb-counts">160 skills · 983 icons</span>
         <span class="sb-sep">·</span>
-        <span>core 2.2.1</span>
-        <span>v2.2.1</span>
+        <span>core 2.3.0</span>
+        <span>v2.3.0</span>
       </div>
     </footer>
   </div>

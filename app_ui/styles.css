@@ -549,17 +549,80 @@ html, body {
 }
 .code-out.tall { max-height: 400px; }
 
-/* ── Chat View (Reference-Matched Centered Stream) ─────────────────── */
+/* ── Chat View (Astro-Style Native In-App Chat) ────────────────────── */
 .chat-view { height: 100%; }
 .chat-feed {
-  flex: 1; overflow-y: auto; padding: 22px 24px;
-  display: flex; flex-direction: column; gap: 14px;
-  max-width: 780px; width: 100%; margin: 0 auto;
+  flex: 1; overflow-y: auto; padding: 26px 24px 16px;
+  display: flex; flex-direction: column; gap: 18px;
+  max-width: 760px; width: 100%; margin: 0 auto;
 }
-.chat-msg { padding: 11px 14px; border-radius: 10px; font-size: 13px; white-space: pre-wrap; user-select: text; }
-.chat-msg.user { background: var(--surface); border: 1px solid var(--border-strong); }
-.chat-msg.assistant { background: transparent; padding: 4px 2px; }
-.empty-state { margin: auto; color: var(--text-3); text-align: center; max-width: 420px; }
+.chat-row { display: flex; flex-direction: column; gap: 6px; animation: cardRise 200ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.chat-row.user { align-items: flex-end; }
+.chat-msg { font-size: 13.5px; line-height: 1.55; white-space: pre-wrap; user-select: text; }
+.chat-msg.user {
+  max-width: 78%; padding: 10px 15px; border-radius: 14px;
+  background: #232433; border: 1px solid rgba(255, 255, 255, 0.08); color: #f4f4f8;
+}
+[data-theme="light"] .chat-msg.user { background: #e2e8f0; color: #0f172a; }
+.chat-msg.assistant { background: transparent; padding: 2px 0; color: var(--text); }
+.chat-ai-head { font-family: var(--mono); font-size: 12px; font-weight: 700; color: var(--text-2); margin-bottom: 4px; }
+.chat-tool-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 10px; border-radius: 7px; font-family: var(--mono); font-size: 11.5px;
+  background: var(--surface); border: 1px solid var(--border-strong); color: var(--text-2);
+  width: fit-content; margin-bottom: 4px;
+}
+.chat-tool-chip.ok { border-color: rgba(34, 197, 94, 0.35); color: #86efac; }
+.chat-tool-chip.err { border-color: rgba(244, 63, 94, 0.35); color: #fda4af; }
+.chat-meta-bar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding-top: 8px; margin-top: 6px; border-top: 1px solid var(--border);
+  font-size: 11px; color: var(--text-3);
+}
+.chat-meta-model { font-weight: 600; color: var(--text-2); }
+.chat-actions { display: flex; gap: 6px; margin-top: 4px; }
+.chat-act-btn {
+  height: 24px; padding: 0 9px; border-radius: 6px;
+  background: var(--surface); border: 1px solid var(--border);
+  color: var(--text-2); font-size: 11px; cursor: pointer;
+}
+.chat-act-btn:hover { background: var(--surface-2); color: var(--text); border-color: var(--border-strong); }
+
+.astro-composer-wrap {
+  max-width: 760px; width: 100%; margin: 0 auto; padding: 8px 24px 14px;
+}
+.astro-composer {
+  background: #171822; border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 13px; padding: 10px 12px 9px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+}
+[data-theme="christmas"] .astro-composer { background: rgba(14, 30, 22, 0.88); }
+[data-theme="doomsday"] .astro-composer { background: rgba(13, 20, 16, 0.88); }
+[data-theme="light"] .astro-composer { background: #ffffff; border-color: rgba(15, 23, 42, 0.14); }
+.astro-think-pill {
+  display: inline-flex; align-items: center; gap: 7px; height: 26px;
+  padding: 0 9px; border-radius: 7px; background: var(--surface-2);
+  border: 1px solid var(--border); color: var(--text); font-size: 11.5px; cursor: pointer;
+}
+.astro-think-pill:hover { border-color: #38bdf8; }
+.mini-bar { width: 34px; height: 4px; border-radius: 99px; background: rgba(255,255,255,0.16); overflow: hidden; display: inline-block; }
+.mini-bar-fill { display: block; height: 100%; width: 55%; background: #38bdf8; border-radius: 99px; transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1); }
+.astro-subbar {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 6px 4px 0; font-size: 11.5px;
+}
+.astro-brand-chip {
+  width: 18px; height: 18px; border-radius: 5px;
+  background: var(--surface-2); border: 1px solid var(--border-strong);
+  display: inline-grid; place-items: center; font-size: 10.5px; font-weight: 800;
+}
+.astro-auto-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 24px;
+  padding: 0 9px; border-radius: 99px; background: transparent;
+  border: 1px solid var(--border); color: var(--text-2); font-size: 11px; cursor: pointer;
+}
+.astro-auto-btn.active { border-color: rgba(34, 197, 94, 0.4); color: var(--text); background: rgba(34, 197, 94, 0.1); }
+.empty-state { margin: auto; color: var(--text-3); text-align: center; max-width: 460px; }
 
 /* ── Forms, Rows, Icons Grid, Modals ───────────────────────────────── */
 .form-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }

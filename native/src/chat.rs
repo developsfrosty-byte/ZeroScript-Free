@@ -68,7 +68,12 @@ pub fn endpoint_urls(kind: &str, base_url: &str, model: &str) -> Result<(String,
             Ok((chat, format!("{root}/models")))
         }
         _ => {
-            if raw.ends_with("/chat/completions") {
+            if raw.contains("text.pollinations.ai/openai") {
+                Ok((
+                    "https://text.pollinations.ai/openai".to_string(),
+                    "https://text.pollinations.ai/models".to_string(),
+                ))
+            } else if raw.ends_with("/chat/completions") {
                 let root = raw.strip_suffix("/chat/completions").unwrap_or(raw).trim_end_matches('/');
                 Ok((raw.to_string(), format!("{root}/models")))
             } else if raw.ends_with("/responses") {

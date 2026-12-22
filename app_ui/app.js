@@ -44,9 +44,11 @@
   ];
 
   const state = {
-    view: "workspace",
+    view: "chat",
     openTabs: [],
     activeTab: null,
+    fullAutonomy: true,
+    chatBusy: false,
     provFilter: "all",
     provQuery: "",
     skills: [],
@@ -564,6 +566,11 @@
     }
     if ($("#rp-fill")) $("#rp-fill").style.width = `${Math.max(10, pct)}%`;
     if ($("#rp-thumb")) $("#rp-thumb").style.left = `${Math.min(95, Math.max(5, pct))}%`;
+    if ($("#crp-level-title")) $("#crp-level-title").textContent = label;
+    if ($("#crp-fill")) $("#crp-fill").style.width = `${Math.max(10, pct)}%`;
+    if ($("#crp-thumb")) $("#crp-thumb").style.left = `${Math.min(95, Math.max(5, pct))}%`;
+    if ($("#chat-think-lbl")) $("#chat-think-lbl").textContent = label;
+    if ($("#chat-think-fill")) $("#chat-think-fill").style.width = `${Math.max(15, pct)}%`;
     if ($("#chat-reasoning-pick")) $("#chat-reasoning-pick").value = lvl;
     $$("[data-reason-val]").forEach((b) => b.classList.toggle("active", b.dataset.reasonVal === lvl));
   }
@@ -1081,39 +1088,158 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     } catch {}
   }
 
-  // ── Direct API Chat ─────────────────────────────────────────────────
+  // ── Native In-App Chat (Zero-Key + Full Autonomy Studio MCP Loop) ───
+  const FREE_PROFILE = {
+    id: "zeroscript-free",
+    name: "ZeroScript Free",
+    models: ["openai", "openai-fast"],
+  };
+
   async function loadChatProfiles() {
+    let custom = [];
     try {
       const res = await api("/api/chat/profiles");
-      state.chatProfiles = res.profiles || [];
-      state.chatSelectedProfile = res.selectedProfile || (state.chatProfiles[0] && state.chatProfiles[0].id) || "";
-      const sel = $("#chat-profile-select");
-      sel.innerHTML = state.chatProfiles.length
-        ? state.chatProfiles.map((p) => `<option value="${esc(p.id)}" ${p.id === state.chatSelectedProfile ? "selected" : ""}>${esc(p.name)}</option>`).join("")
-        : `<option value="">No API Profile</option>`;
-      syncChatModels();
+      custom = Array.isArray(res.profiles) ? res.profiles : [];
     } catch {}
+    state.chatProfiles = [FREE_PROFILE, ...custom];
+    if (!state.chatSelectedProfile) state.chatSelectedProfile = "zeroscript-free";
+    const sel = $("#chat-profile-select");
+    if (sel) {
+      sel.innerHTML = state.chatProfiles
+        .map((p) => `<option value="${esc(p.id)}" ${p.id === state.chatSelectedProfile ? "selected" : ""}>${esc(p.name)}</option>`)
+        .join("");
+    }
+    syncChatModels();
   }
 
   function syncChatModels() {
-    const prof = state.chatProfiles.find((p) => p.id === $("#chat-profile-select").value);
+    const sel = $("#chat-profile-select");
+    const prof = state.chatProfiles.find((p) => p.id === (sel ? sel.value : "zeroscript-free")) || FREE_PROFILE;
     const mSel = $("#chat-model-select");
-    const models = (prof && prof.models) || [];
-    mSel.innerHTML = models.length
-      ? models.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("")
-      : `<option value="">No models</option>`;
+    const models = (prof && prof.models && prof.models.length) ? prof.models : ["openai"];
+    if (mSel) {
+      mSel.innerHTML = models.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("");
+    }
   }
 
   function renderChatFeed() {
     const feed = $("#chat-feed");
     if (!state.chatMessages.length) {
-      feed.innerHTML = `<div class="empty-state">Use <strong>AI Workspace</strong> for free web AIs, or configure any OpenAI-compatible API endpoint here.</div>`;
+      feed.innerHTML = `<div class="empty-state"><div style="font-size:18px;font-weight:700;color:var(--text);margin-bottom:6px;">ZeroScript Studio Agent</div><div>Ask anything to build, edit, or inspect directly in Roblox Studio — 100% inside the app, no browser needed.</div></div>`;
       return;
     }
     feed.innerHTML = state.chatMessages
-      .map((m) => `<div class="chat-msg ${m.role === "user" ? "user" : "assistant"}">${esc(m.content)}</div>`)
+      .map((m, idx) => {
+        if (m.role === "user") {
+          return `<div class="chat-row user"><div class="chat-msg user">${esc(m.content)}</div></div>`;
+        }
+        const toolsHtml = (m.tools || [])
+          .map((t) => `<div class="chat-tool-chip ${t.ok ? "ok" : "err"}">${t.ok ? "✓" : "✕"} ${esc(t.name)}</div>`)
+          .join("");
+        const tok = m.tokens ? ` · ~${m.tokens} tokens` : "";
+        return `
+          <div class="chat-row assistant">
+            <div class="chat-ai-head">[Z]</div>
+            ${toolsHtml}
+            <div class="chat-msg assistant">${esc(m.content || (m.pending ? "Thinking…" : ""))}</div>
+            ${!m.pending ? `
+              <div class="chat-meta-bar">
+                <span class="chat-meta-model">${esc(m.model || "openai")}</span>
+                <span>${esc(tok)}</span>
+              </div>
+              <div class="chat-actions">
+                <button class="chat-act-btn" data-copy-msg="${idx}" type="button">Copy reply</button>
+                <button class="chat-act-btn" data-quote-msg="${idx}" type="button">Quote</button>
+              </div>` : ""}
+          </div>`;
+      })
       .join("");
+    $$("[data-copy-msg]", feed).forEach((b) =>
+      b.addEventListener("click", () => {
+        const msg = state.chatMessages[Number(b.dataset.copyMsg)];
+        if (msg) { navigator.clipboard.writeText(msg.content || ""); toast("Copied reply"); }
+      })
+    );
+    $$("[data-quote-msg]", feed).forEach((b) =>
+      b.addEventListener("click", () => {
+        const msg = state.chatMessages[Number(b.dataset.quoteMsg)];
+        if (msg) {
+          $("#chat-input").value = `> ${(msg.content || "").slice(0, 140)}\n\n`;
+          $("#chat-input").focus();
+        }
+      })
+    );
     feed.scrollTop = feed.scrollHeight;
+  }
+
+  async function sendNativeChatTurn() {
+    if (state.chatBusy) return;
+    const input = $("#chat-input");
+    const text = (input.value || "").trim();
+    if (!text) return;
+
+    // Built-in slash commands
+    if (text === "/clear") { state.chatMessages = []; input.value = ""; renderChatFeed(); return; }
+    if (text === "/icons") { input.value = ""; switchView("toolkit"); return; }
+    if (text === "/skills") { input.value = ""; switchView("skills"); return; }
+    if (text === "/sculta") { input.value = ""; switchView("toolkit"); const b = $('[data-tab="sculta"]'); if (b) b.click(); return; }
+
+    input.value = "";
+    state.chatMessages.push({ role: "user", content: text });
+    const aiMsg = { role: "assistant", content: "", tools: [], model: $("#chat-model-select")?.value || "openai", pending: true };
+    state.chatMessages.push(aiMsg);
+    renderChatFeed();
+
+    state.chatBusy = true;
+    const mode = $("#chat-mode-select")?.value || "build";
+    const apiMessages = state.chatMessages
+      .filter((m) => !m.pending)
+      .map((m) => ({ role: m.role, content: m.content }));
+
+    try {
+      for (let step = 0; step < 8; step++) {
+        const r = await api("/api/chat/turn", {
+          profileId: $("#chat-profile-select")?.value || "zeroscript-free",
+          model: $("#chat-model-select")?.value || "openai",
+          useTools: state.fullAutonomy && mode !== "ask",
+          reasoningLevel: state.reasoningLevel,
+          messages: apiMessages,
+        });
+        if (!r || r.ok === false) {
+          aiMsg.content = (r && r.error) || "Could not reach AI endpoint. Check internet or configure a custom API key (✎).";
+          break;
+        }
+        aiMsg.model = r.model || aiMsg.model;
+        if (r.usage && r.usage.total_tokens) aiMsg.tokens = r.usage.total_tokens;
+        const replyText = r.content || r.reply || "";
+        const calls = Array.isArray(r.toolCalls) ? r.toolCalls : [];
+
+        if (!calls.length || !state.fullAutonomy) {
+          aiMsg.content = replyText || "(Done)";
+          break;
+        }
+
+        if (replyText) aiMsg.content = replyText;
+        apiMessages.push({ role: "assistant", content: replyText || "Executing Studio tools…" });
+
+        for (const tc of calls) {
+          const toolRes = await api("/api/chat/tool", { name: tc.name, arguments: tc.arguments || {} });
+          aiMsg.tools.push({ name: tc.name, ok: !!(toolRes && toolRes.ok) });
+          renderChatFeed();
+          apiMessages.push({
+            role: "user",
+            content: `Tool "${tc.name}" result (${toolRes && toolRes.ok ? "OK" : "ERROR"}): ${(toolRes && (toolRes.text || toolRes.error)) || ""}`,
+          });
+        }
+      }
+    } catch (e) {
+      aiMsg.content = "Chat error: " + String(e);
+    } finally {
+      aiMsg.pending = false;
+      state.chatBusy = false;
+      renderChatFeed();
+      refreshStatus();
+    }
   }
 
   // ── Settings ────────────────────────────────────────────────────────
@@ -1661,10 +1787,53 @@ icon.Parent = btn`;
       loadConnections();
     });
 
-    // Direct API Chat
+    // Direct / Native In-App Chat
     $("#btn-chat-config").addEventListener("click", () => $("#chat-config-panel").classList.toggle("hidden"));
-    $("#chat-profile-select").addEventListener("change", syncChatModels);
-    $("#btn-chat-clear").addEventListener("click", () => { state.chatMessages = []; renderChatFeed(); });
+    if ($("#btn-chat-close-cfg")) $("#btn-chat-close-cfg").addEventListener("click", () => $("#chat-config-panel").classList.add("hidden"));
+    $("#chat-profile-select").addEventListener("change", () => {
+      state.chatSelectedProfile = $("#chat-profile-select").value;
+      syncChatModels();
+    });
+    $("#btn-chat-clear").addEventListener("click", () => { state.chatMessages = []; renderChatFeed(); toast("Started fresh chat"); });
+    if ($("#btn-full-autonomy")) {
+      $("#btn-full-autonomy").addEventListener("click", () => {
+        state.fullAutonomy = !state.fullAutonomy;
+        $("#btn-full-autonomy").classList.toggle("active", state.fullAutonomy);
+        if ($("#auto-dot")) $("#auto-dot").className = "status-dot " + (state.fullAutonomy ? "on" : "off");
+        toast(state.fullAutonomy ? "Full Autonomy ON (auto-runs Roblox Studio tools)" : "Full Autonomy OFF");
+      });
+    }
+    // Inline Think Reasoning Popover in Native Chat
+    const crp = $("#chat-reason-popover");
+    const crpTrack = $("#crp-track");
+    if ($("#btn-chat-think") && crp && crpTrack) {
+      $("#btn-chat-think").addEventListener("click", (e) => {
+        e.stopPropagation();
+        crp.classList.toggle("hidden");
+        syncReasoningUi(state.reasoningLevel);
+      });
+      document.addEventListener("click", (e) => {
+        if (!crp.classList.contains("hidden") && !e.target.closest(".reason-anchor")) crp.classList.add("hidden");
+      });
+      let cDrag = false;
+      const pickChatReason = (clientX, persist) => {
+        const rect = crpTrack.getBoundingClientRect();
+        const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+        const idx = Math.round(ratio * (REASON_LEVELS.length - 1));
+        setReasoningLevel(REASON_LEVELS[idx] || "medium", persist);
+      };
+      crpTrack.addEventListener("pointerdown", (e) => { cDrag = true; crpTrack.setPointerCapture(e.pointerId); pickChatReason(e.clientX, false); });
+      crpTrack.addEventListener("pointermove", (e) => { if (cDrag) pickChatReason(e.clientX, false); });
+      crpTrack.addEventListener("pointerup", (e) => { if (!cDrag) return; cDrag = false; pickChatReason(e.clientX, true); });
+    }
+    $("#btn-chat-send").addEventListener("click", sendNativeChatTurn);
+    $("#chat-input").addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        sendNativeChatTurn();
+      }
+    });
+    // Save/Fetch custom chat profile
     $("#btn-chat-save-profile").addEventListener("click", async () => {
       const name = $("#cfg-chat-name").value.trim();
       const baseUrl = $("#cfg-chat-url").value.trim();
@@ -1683,20 +1852,6 @@ icon.Parent = btn`;
       } else {
         toast(r.error || "Could not fetch models");
       }
-    });
-    $("#btn-chat-send").addEventListener("click", async () => {
-      const text = $("#chat-input").value.trim();
-      if (!text) return;
-      state.chatMessages.push({ role: "user", content: text });
-      $("#chat-input").value = "";
-      renderChatFeed();
-      const r = await api("/api/chat/turn", {
-        profileId: $("#chat-profile-select").value,
-        model: $("#chat-model-select").value,
-        messages: state.chatMessages,
-      });
-      state.chatMessages.push({ role: "assistant", content: r.reply || r.content || r.error || "No response" });
-      renderChatFeed();
     });
 
     // Settings
@@ -1765,6 +1920,7 @@ icon.Parent = btn`;
   renderOverviewQuickAI();
   loadSettings();
   loadAuthStatus();
+  loadChatProfiles();
   refreshStatus();
   setInterval(refreshStatus, 5000);
   setTimeout(() => checkForUpdates({ manual: false }), 5000);
