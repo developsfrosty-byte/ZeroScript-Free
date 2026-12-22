@@ -1198,8 +1198,12 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
 
     try {
       for (let step = 0; step < 8; step++) {
+        const selPid = $("#chat-profile-select")?.value || "zeroscript-free";
+        const isFree = selPid === "zeroscript-free";
         const r = await api("/api/chat/turn", {
-          profileId: $("#chat-profile-select")?.value || "zeroscript-free",
+          profileId: selPid,
+          baseUrl: isFree ? "https://text.pollinations.ai/openai" : undefined,
+          kind: isFree ? "openai" : undefined,
           model: $("#chat-model-select")?.value || "openai",
           useTools: state.fullAutonomy && mode !== "ask",
           reasoningLevel: state.reasoningLevel,
