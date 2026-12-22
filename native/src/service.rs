@@ -306,17 +306,20 @@ impl Service {
                 }
                 if let Ok(mut holder) = server.client.try_lock() {
                     if let Some(client) = holder.as_mut() {
-                        if let Ok(Ok(result)) =
-                            timeout(Duration::from_secs(4), client.rpc("tools/list", json!({})))
-                                .await
-                        {
-                            client.tools = result["tools"].as_array().cloned().unwrap_or_default();
-                            *server.tools.write().await = client.tools.clone();
+                        if client.tools.is_empty() {
+                            if let Ok(Ok(result)) =
+                                timeout(Duration::from_secs(4), client.rpc("tools/list", json!({})))
+                                    .await
+                            {
+                                client.tools = result["tools"].as_array().cloned().unwrap_or_default();
+                                *server.tools.write().await = client.tools.clone();
+                            }
                         }
                     }
                 }
                 service.probe_studio().await;
-                tokio::time::sleep(Duration::from_secs(3)).await;
+                let ready = service.studio.read().await["place"] == true;
+                tokio::time::sleep(Duration::from_secs(if ready { 6 } else { 2 })).await;
             }
         });
         *tracking.worker.lock().expect("Worker lock poisoned") = Some(worker);
@@ -449,10 +452,16 @@ impl Service {
                     *self.studio.write().await = json!({"app":false,"place":false});
                     return;
                 }
+                let first_place = data["studios"]
+                    .as_array()
+                    .and_then(|a| a.first())
+                    .and_then(|s| s["place_name"].as_str().or(s["placeName"].as_str()).or(s["name"].as_str()))
+                    .unwrap_or("")
+                    .to_string();
                 let mut place = Value::Null;
                 if client.tools.iter().any(|t| t["name"] == "get_studio_state") {
                     if let Ok(Ok(result)) = timeout(
-                        Duration::from_secs(4),
+                        Duration::from_secs(3),
                         client.rpc(
                             "tools/call",
                             json!({"name":"get_studio_state","arguments":{}}),
@@ -471,7 +480,7 @@ impl Service {
                         .any(|m| text.contains(m)));
                     }
                 }
-                *self.studio.write().await = json!({"app":true,"place":place});
+                *self.studio.write().await = json!({"app":true,"place":place,"placeName":first_place});
             }
         }
     }

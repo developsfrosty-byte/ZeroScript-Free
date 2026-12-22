@@ -15,7 +15,14 @@ pub struct Client {
 impl Client {
     pub async fn launch(root: &Path, config: &Value) -> Result<Self, String> {
         let program = config["command"].as_str().ok_or("Missing MCP command")?;
-        let program = if program == "roblox-studio" || program.ends_with("launch_studio_mcp.py") {
+        let args_contain_launcher = config["args"]
+            .as_array()
+            .map(|a| a.iter().any(|v| v.as_str().map(|s| s.ends_with("launch_studio_mcp.py")).unwrap_or(false)))
+            .unwrap_or(false);
+        let is_roblox_builtin = program == "roblox-studio"
+            || program.ends_with("launch_studio_mcp.py")
+            || args_contain_launcher;
+        let program = if is_roblox_builtin {
             find_studio()?
         } else if root.join(program).is_file() {
             root.join(program).to_string_lossy().into_owned()
@@ -23,9 +30,11 @@ impl Client {
             program.to_owned()
         };
         let mut cmd = Command::new(program);
-        if let Some(args) = config["args"].as_array() {
-            for arg in args {
-                cmd.arg(arg.as_str().ok_or("MCP arguments must be strings")?);
+        if !is_roblox_builtin {
+            if let Some(args) = config["args"].as_array() {
+                for arg in args {
+                    cmd.arg(arg.as_str().ok_or("MCP arguments must be strings")?);
+                }
             }
         }
         if let Some(env) = config["env"].as_object() {
@@ -174,19 +183,39 @@ fn find_studio() -> Result<String, String> {
     }
     #[cfg(windows)]
     {
-        let base = std::env::var("LOCALAPPDATA").map_err(|_| "LOCALAPPDATA unavailable")?;
-        let versions = Path::new(&base).join("Roblox/Versions");
-        let mut paths: Vec<_> = std::fs::read_dir(versions)
-            .map_err(|_| "Install Roblox Studio and enable its MCP server")?
-            .flatten()
-            .map(|e| e.path().join("StudioMCP.exe"))
-            .filter(|p| p.is_file())
-            .collect();
+        let mut roots = vec![];
+        if let Ok(base) = std::env::var("LOCALAPPDATA") {
+            roots.push(Path::new(&base).join("Roblox/Versions"));
+        }
+        if let Ok(pf86) = std::env::var("ProgramFiles(x86)") {
+            roots.push(Path::new(&pf86).join("Roblox/Versions"));
+        }
+        if let Ok(pf) = std::env::var("ProgramFiles") {
+            roots.push(Path::new(&pf).join("Roblox/Versions"));
+        }
+        let mut paired = vec![];
+        let mut fallback = vec![];
+        for versions in roots {
+            if let Ok(entries) = std::fs::read_dir(versions) {
+                for e in entries.flatten() {
+                    let dir = e.path();
+                    let mcp = dir.join("StudioMCP.exe");
+                    if mcp.is_file() {
+                        if dir.join("RobloxStudioBeta.exe").is_file() {
+                            paired.push(mcp);
+                        } else {
+                            fallback.push(mcp);
+                        }
+                    }
+                }
+            }
+        }
+        let mut paths = if !paired.is_empty() { paired } else { fallback };
         paths.sort_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
         return paths
             .pop()
             .map(|p| p.to_string_lossy().into_owned())
-            .ok_or("StudioMCP.exe not found".into());
+            .ok_or("StudioMCP.exe not found — install Roblox Studio and enable Studio as MCP Server".into());
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     Err("Roblox Studio MCP discovery is only supported on Windows and macOS".into())

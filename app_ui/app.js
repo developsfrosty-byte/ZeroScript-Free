@@ -236,6 +236,29 @@
       showProviderPicker();
     });
     host.appendChild(add);
+    renderSidebarSessions();
+  }
+
+  function renderSidebarSessions() {
+    const box = $("#sidebar-sessions-list");
+    if (!box) return;
+    const q = ($("#session-search") ? $("#session-search").value : "").trim().toLowerCase();
+    const list = state.openTabs.length ? state.openTabs : ["deepseek", "claude", "chatgpt"];
+    const rows = list
+      .map((id) => providerById(id))
+      .filter((p) => p && (!q || p.name.toLowerCase().includes(q)));
+    box.innerHTML = rows
+      .map((p) => {
+        const isOpen = state.openTabs.includes(p.id);
+        const isActive = state.view === "workspace" && state.activeTab === p.id;
+        const logo = providerLogoUrl(p.id);
+        const ico = logo ? `<img class="tb-tab-logo" src="${logo}" alt="" />` : `<span class="tb-tab-dot" style="background:${p.color}"></span>`;
+        return `<button class="session-row${isActive ? " active" : ""}" data-sess="${p.id}" type="button"><span class="session-row-left">${ico}<span class="session-row-name">${esc(p.name)}</span></span><span class="session-row-tag">${isOpen ? "live" : "open"}</span></button>`;
+      })
+      .join("");
+    $$("[data-sess]", box).forEach((b) =>
+      b.addEventListener("click", () => openProviderInApp(b.dataset.sess))
+    );
   }
 
   function renderProviderGrid() {
@@ -315,10 +338,13 @@
 
       dot.className = "status-dot " + (studioPlace ? "on" : online ? "warn" : "off");
       txt.textContent = studioPlace
-        ? `Studio Ready${placeName ? " · " + placeName : ""}`
+        ? `Roblox Studio ready${placeName ? " · " + placeName : ""}`
         : online
-          ? "Bridge Online · Open Studio"
-          : "Bridge Offline";
+          ? "Bridge ready · Open Studio"
+          : "Bridge offline";
+      if ($("#sb-dot")) $("#sb-dot").className = "status-dot " + (online ? "on" : "off");
+      if ($("#sb-bridge-txt")) $("#sb-bridge-txt").textContent = online ? "Bridge ready" : "Bridge offline";
+      if ($("#sb-studio-txt")) $("#sb-studio-txt").textContent = studioPlace ? (placeName || "Roblox Studio ready") : "Waiting for Studio";
 
       $("#kpi-studio").textContent = studioPlace ? "Connected" : "Waiting";
       $("#kpi-studio-sub").textContent = studioPlace
@@ -1009,7 +1035,54 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
   function bindEvents() {
     initWindowChrome();
 
-    $$(".rail-item").forEach((b) => b.addEventListener("click", () => switchView(b.dataset.view)));
+    $$(".rail-item[data-view], .rail-ico[data-view]").forEach((b) => b.addEventListener("click", () => switchView(b.dataset.view)));
+    if ($("#seg-sessions")) {
+      $("#seg-sessions").addEventListener("click", () => {
+        $("#seg-sessions").classList.add("active");
+        $("#seg-studio").classList.remove("active");
+        switchView("workspace");
+      });
+      $("#seg-studio").addEventListener("click", () => {
+        $("#seg-studio").classList.add("active");
+        $("#seg-sessions").classList.remove("active");
+        switchView("toolkit");
+      });
+    }
+    if ($("#btn-new-session")) {
+      $("#btn-new-session").addEventListener("click", () => {
+        switchView("workspace", { keepActiveTab: false });
+        showProviderPicker();
+      });
+    }
+    if ($("#btn-foot-new")) $("#btn-foot-new").addEventListener("click", () => { switchView("workspace", { keepActiveTab: false }); showProviderPicker(); });
+    if ($("#btn-foot-refresh")) $("#btn-foot-refresh").addEventListener("click", () => { refreshStatus(); toast("Refreshed Studio & Bridge"); });
+    if ($("#session-search")) $("#session-search").addEventListener("input", renderSidebarSessions);
+
+    // Floating Task Composer
+    const fcPick = $("#fc-provider-pick");
+    if (fcPick) {
+      fcPick.innerHTML = PROVIDERS.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
+      const launchFromComposer = () => {
+        const task = ($("#fc-task-input").value || "").trim();
+        const pid = fcPick.value || "deepseek";
+        if (task) {
+          navigator.clipboard.writeText(task).catch(() => {});
+          toast(`Task copied — launching ${providerById(pid)?.name || pid}…`);
+          $("#fc-task-input").value = "";
+        }
+        openProviderInApp(pid);
+      };
+      $("#fc-send-btn").addEventListener("click", launchFromComposer);
+      $("#fc-task-input").addEventListener("keydown", (e) => { if (e.key === "Enter") launchFromComposer(); });
+      $("#fc-btn-icons").addEventListener("click", () => switchView("toolkit"));
+      $("#fc-btn-sculta").addEventListener("click", () => {
+        switchView("toolkit");
+        const scBtn = $('[data-tab="sculta"]');
+        if (scBtn) scBtn.click();
+      });
+      $("#fc-btn-api-chat").addEventListener("click", () => switchView("chat"));
+    }
+
     $("#btn-toggle-rail").addEventListener("click", () => {
       $("#sidebar").classList.toggle("collapsed");
       setTimeout(syncWorkspaceBounds, 180);
@@ -1037,9 +1110,9 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     $$("[data-ext-url]").forEach((b) => b.addEventListener("click", () => api("/api/open_url", { url: b.dataset.extUrl })));
 
     // Workspace quick buttons & filters
-    $("#btn-quick-deepseek").addEventListener("click", () => openProviderInApp("deepseek"));
-    $("#btn-quick-claude").addEventListener("click", () => openProviderInApp("claude"));
-    $("#btn-quick-chatgpt").addEventListener("click", () => openProviderInApp("chatgpt"));
+    if ($("#btn-quick-deepseek")) $("#btn-quick-deepseek").addEventListener("click", () => openProviderInApp("deepseek"));
+    if ($("#btn-quick-claude")) $("#btn-quick-claude").addEventListener("click", () => openProviderInApp("claude"));
+    if ($("#btn-quick-chatgpt")) $("#btn-quick-chatgpt").addEventListener("click", () => openProviderInApp("chatgpt"));
     $("#prov-search").addEventListener("input", (e) => { state.provQuery = e.target.value; renderProviderGrid(); });
     $$("[data-cat]", $("#prov-filters")).forEach((b) =>
       b.addEventListener("click", () => {
@@ -1343,6 +1416,10 @@ icon.Parent = btn`;
         } else {
           closeModal($("#palette-modal"));
         }
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        switchView("workspace", { keepActiveTab: false });
+        showProviderPicker();
       } else if (e.key === "Escape") {
         if (!$("#palette-modal").classList.contains("hidden")) closeModal($("#palette-modal"));
         if (!$("#skill-modal").classList.contains("hidden")) closeModal($("#skill-modal"));
