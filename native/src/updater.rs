@@ -239,3 +239,4 @@ Remove-Item -Path (Join-Path $root '.update_tmp') -Recurse -Force
 pub fn launch_windows_swap(_root: &Path, _staged: &Path) -> Result<(), String> {
     Err("Automatic binary swap is currently Windows-only; please download the macOS DMG from Releases.".to_string())
 }
+

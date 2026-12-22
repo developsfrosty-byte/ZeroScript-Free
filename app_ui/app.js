@@ -61,6 +61,12 @@
     status: null,
     modalDepth: 0,
     updateInfo: null,
+    icons: [],
+    iconPack: "all",
+    iconQuery: "",
+    iconLimit: 60,
+    selectedIcon: null,
+    iconCache: {},
   };
 
   function toast(msg) {
@@ -286,7 +292,7 @@
     renderTitlebarTabs();
 
     if (view === "skills") loadSkills();
-    if (view === "toolkit") { loadModules(); loadMemory(); renderVfxCode(); renderScultaCode(); syncScultaStatus(); }
+    if (view === "toolkit") { loadIcons(); loadModules(); loadMemory(); renderVfxCode(); renderScultaCode(); syncScultaStatus(); }
     if (view === "audiolab") loadAudioLab();
     if (view === "activity") loadActivityAndLogs();
     if (view === "connections") loadConnections();
@@ -481,6 +487,81 @@
     $("#sk-content").value = skill ? skill.content || "" : "# New Skill\n\n- Rules and patterns here.\n";
     $("#btn-delete-skill").classList.toggle("hidden", !skill || skill.builtin);
     openModal($("#skill-modal"));
+  }
+
+  // ── UI Icons Library & Style Remixer ────────────────────────────────
+  async function loadIcons() {
+    if (state.icons.length) {
+      renderIconsGrid();
+      return;
+    }
+    try {
+      const r = await api("/api/icons");
+      state.icons = Array.isArray(r.icons) ? r.icons : [];
+      renderIconsGrid();
+    } catch {
+      $("#icons-count-lbl").textContent = "Could not load ui_icons/catalog.json";
+    }
+  }
+
+  async function resolveIconSrc(file) {
+    if (!IS_TAURI) return `/ui_icons/${file}`;
+    if (state.iconCache[file]) return state.iconCache[file];
+    try {
+      const r = await api("/api/icons/data", { file });
+      if (r && r.dataUrl) {
+        state.iconCache[file] = r.dataUrl;
+        return r.dataUrl;
+      }
+    } catch {}
+    return "";
+  }
+
+  function renderIconsGrid() {
+    const q = state.iconQuery.trim().toLowerCase();
+    const filtered = state.icons.filter((ic) => {
+      if (state.iconPack === "tintable") {
+        if (!ic.tintable) return false;
+      } else if (state.iconPack !== "all" && ic.pack !== state.iconPack) {
+        return false;
+      }
+      if (!q) return true;
+      return (ic.name + " " + ic.category + " " + ic.packLabel + " " + ic.style).toLowerCase().includes(q);
+    });
+    const slice = filtered.slice(0, state.iconLimit);
+    const grid = $("#icons-grid");
+    grid.innerHTML = slice
+      .map(
+        (ic) => `
+      <button class="icon-tile${state.selectedIcon && state.selectedIcon.id === ic.id ? " selected" : ""}" data-icid="${esc(ic.id)}" type="button" title="${esc(ic.name)} (${esc(ic.packLabel)} · ${esc(ic.style)})">
+        <img data-icon-file="${esc(ic.file)}" alt="${esc(ic.name)}" />
+        <span class="icon-tile-name">${esc(ic.name)}</span>
+      </button>`
+      )
+      .join("");
+
+    $("#icons-count-lbl").textContent = `Showing ${slice.length} of ${filtered.length} icons`;
+    $("#btn-icons-more").classList.toggle("hidden", slice.length >= filtered.length);
+
+    $$("img[data-icon-file]", grid).forEach(async (img) => {
+      const src = await resolveIconSrc(img.dataset.iconFile);
+      if (src) img.src = src;
+    });
+
+    $$(".icon-tile", grid).forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        const ic = state.icons.find((x) => x.id === btn.dataset.icid);
+        if (!ic) return;
+        state.selectedIcon = ic;
+        $$(".icon-tile", grid).forEach((x) => x.classList.toggle("selected", x.dataset.icid === ic.id));
+        const bar = $("#icon-selected-bar");
+        bar.classList.remove("hidden");
+        $("#icon-sel-name").textContent = ic.name;
+        $("#icon-sel-meta").textContent = `${ic.packLabel} · ${ic.style} · ui_icons/${ic.file}`;
+        const src = await resolveIconSrc(ic.file);
+        $("#icon-sel-preview").innerHTML = src ? `<img src="${src}" alt="${esc(ic.name)}" />` : "";
+      })
+    );
   }
 
   // ── Sculta 3D Builds (Blender Replacement) ──────────────────────────
@@ -1016,6 +1097,72 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
       await closeModal($("#skill-modal"));
       toast("Skill deleted");
       loadSkills();
+    });
+
+    // UI Icons Library
+    $("#btn-open-icons-dir").addEventListener("click", () => api("/api/open_folder", { folder: "icons", which: "icons" }));
+    $("#icon-search").addEventListener("input", (e) => {
+      state.iconQuery = e.target.value;
+      state.iconLimit = 60;
+      renderIconsGrid();
+    });
+    $$("[data-pack]", $("#icon-pack-filters")).forEach((b) =>
+      b.addEventListener("click", () => {
+        $$("[data-pack]", $("#icon-pack-filters")).forEach((x) => x.classList.remove("active"));
+        b.classList.add("active");
+        state.iconPack = b.dataset.pack;
+        state.iconLimit = 60;
+        renderIconsGrid();
+      })
+    );
+    $("#btn-icons-more").addEventListener("click", () => {
+      state.iconLimit += 80;
+      renderIconsGrid();
+    });
+    $("#btn-icon-copy-prompt").addEventListener("click", () => {
+      const ic = state.selectedIcon;
+      if (!ic) return toast("Select an icon first");
+      const style = $("#icon-style-preset").value;
+      const tint = $("#icon-tint-color").value;
+      const prompt = `Build a polished Roblox Studio UI element in the "${style}" style using the ZeroScript UI icon "${ic.name}" (local file: ui_icons/${ic.file}, style: ${ic.style}, accent tint: ${tint}). Register it cleanly in ReplicatedStorage/Shared/IconRegistry.luau with an rbxassetid:// placeholder and comment referencing ui_icons/${ic.file}, and style the button/frame with UICorner, UIStroke, UIGradient, and responsive hover animations.`;
+      navigator.clipboard.writeText(prompt);
+      toast(`Copied AI prompt for "${ic.name}" (${style})!`);
+    });
+    $("#btn-icon-copy-luau").addEventListener("click", () => {
+      const ic = state.selectedIcon;
+      if (!ic) return toast("Select an icon first");
+      const style = $("#icon-style-preset").value;
+      const color = hexToRgb3($("#icon-tint-color").value);
+      const tintExpr = ic.tintable ? color : "Color3.fromRGB(255, 255, 255)";
+      const code = `-- ZeroScript UI Icon (${style}): ui_icons/${ic.file}
+-- Bulk-import ui_icons/${ic.file} via Roblox Studio Asset Manager and paste the rbxassetid below
+local btn = Instance.new("ImageButton")
+btn.Name = "${ic.name.replace(/[^a-zA-Z0-9_]/g, "")}Button"
+btn.Size = UDim2.fromOffset(64, 64)
+btn.BackgroundColor3 = ${color}
+btn.AutoButtonColor = true
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 12)
+corner.Parent = btn
+
+local stroke = Instance.new("UIStroke")
+stroke.Thickness = 2.5
+stroke.Color = Color3.fromRGB(15, 23, 42)
+stroke.Parent = btn
+
+local icon = Instance.new("ImageLabel")
+icon.Name = "Icon"
+icon.AnchorPoint = Vector2.new(0.5, 0.5)
+icon.Position = UDim2.fromScale(0.5, 0.5)
+icon.Size = UDim2.fromScale(0.72, 0.72)
+icon.BackgroundTransparency = 1
+icon.ScaleType = Enum.ScaleType.Fit
+icon.ImageColor3 = ${tintExpr}
+icon.Image = "rbxassetid://0" -- TODO: import ui_icons/${ic.file}
+icon.Parent = btn`;
+      navigator.clipboard.writeText(code);
+      toast(`Copied styled Luau for "${ic.name}"!`);
     });
 
     // Sculta 3D MCP

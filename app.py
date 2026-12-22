@@ -407,6 +407,7 @@ def _open_folder(which):
     mapping = {
         "skills": skills_manager.SKILLS_DIR,
         "modules": os.path.join(HERE, "luau_modules"),
+        "icons": os.path.join(HERE, "ui_icons"),
         "logs": bridge.LOGS_DIR,
         "extension": EXT_DIR,
         "audiolab": os.path.join(HERE, "audiolab"),
@@ -536,6 +537,22 @@ class AppHandler(BaseHTTPRequestHandler):
 
         if path == "/api/diagnostics":
             return self._send_json(200, _build_diagnostics_payload())
+
+        if path == "/api/icons":
+            cat_path = os.path.join(HERE, "ui_icons", "catalog.json")
+            try:
+                with open(cat_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                icons = data.get("icons") or []
+                return self._send_json(200, {"ok": True, "total": len(icons), "icons": icons})
+            except Exception:
+                return self._send_json(200, {"ok": True, "total": 0, "icons": []})
+
+        if path.startswith("/ui_icons/"):
+            rel = path[len("/ui_icons/"):]
+            if ".." in rel or rel.startswith("/"):
+                return self._send_json(400, {"ok": False, "error": "invalid path"})
+            return self._serve_file(os.path.join(HERE, "ui_icons", *rel.split("/")))
 
         if path == "/api/updater/check":
             try:

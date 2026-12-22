@@ -971,18 +971,38 @@ impl Service {
             }
             "/api/open_url" => Box::pin(self.request("open_url", body)).await,
             "/api/open_folder" => {
-                let folder = match body["folder"].as_str().unwrap_or("root") {
+                let which = body["folder"]
+                    .as_str()
+                    .or_else(|| body["which"].as_str())
+                    .unwrap_or("root");
+                let folder = match which {
                     "root" => self.root.clone(),
                     "extension" => self.root.join("zeroscript-extension"),
                     "skills" => self.root.join("skills"),
                     "modules" => self.root.join("luau_modules"),
                     "logs" => self.root.join("logs"),
                     "audiolab" => crate::audiolab::library_dir(&self.root),
+                    "icons" => self.root.join("ui_icons"),
                     _ => return Err("Unknown project folder".into()),
                 };
                 std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
                 open_with_os(folder.as_os_str())?;
                 Ok(json!({"ok":true}))
+            }
+            "/api/icons" => {
+                let data = read_json(self.root.join("ui_icons").join("catalog.json"));
+                let icons = data["icons"].as_array().cloned().unwrap_or_default();
+                Ok(json!({"ok": true, "total": icons.len(), "icons": icons}))
+            }
+            "/api/icons/data" => {
+                let rel = body["file"].as_str().unwrap_or("");
+                if rel.is_empty() || rel.contains("..") || rel.starts_with('/') || rel.starts_with('\\') {
+                    return Err("Invalid icon path".into());
+                }
+                let full = self.root.join("ui_icons").join(rel);
+                let bytes = std::fs::read(&full).map_err(|_| "Icon not found".to_string())?;
+                let b64 = crate::audiolab::base64_encode(&bytes);
+                Ok(json!({"ok": true, "dataUrl": format!("data:image/png;base64,{b64}")}))
             }
             "/api/diagnostics" => {
                 let online = self.online.load(Ordering::Relaxed);

@@ -328,7 +328,8 @@
               <h1 class="h1">Toolkit &amp; VFX Engine</h1>
             </div>
             <div class="pill-group" id="toolkit-tabs">
-              <button class="pill active" data-tab="sculta" type="button">Sculta 3D Builds</button>
+              <button class="pill active" data-tab="icons" type="button">UI Icons (983)</button>
+              <button class="pill" data-tab="sculta" type="button">Sculta 3D Builds</button>
               <button class="pill" data-tab="auditor" type="button">Luau Auditor</button>
               <button class="pill" data-tab="modules" type="button">19 Luau Modules</button>
               <button class="pill" data-tab="vfx" type="button">VFX Generator</button>
@@ -336,7 +337,64 @@
             </div>
           </div>
 
-          <div class="tk-panel active" id="tk-sculta">
+          <div class="tk-panel active" id="tk-icons">
+            <div class="card">
+              <div class="card-head">
+                <h2>Roblox UI Icon Library &amp; Style Remixer</h2>
+                <div class="head-actions">
+                  <button class="btn small" id="btn-open-icons-dir" type="button">Open Icons Folder</button>
+                </div>
+              </div>
+              <div class="ws-filter-bar" style="margin-bottom:12px;">
+                <div class="search-box">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+                  <input type="text" id="icon-search" placeholder="Search 983 icons (coin, gem, sword, pet, pumpkin, key, shop...)" />
+                </div>
+                <div class="pill-group" id="icon-pack-filters">
+                  <button class="pill active" data-pack="all" type="button">All</button>
+                  <button class="pill" data-pack="cartoon" type="button">Cartoon</button>
+                  <button class="pill" data-pack="seasonal" type="button">Seasonal</button>
+                  <button class="pill" data-pack="v14" type="button">V14</button>
+                  <button class="pill" data-pack="basic" type="button">Basic 2.0</button>
+                  <button class="pill" data-pack="tintable" type="button">White Tintable</button>
+                </div>
+              </div>
+              <div class="form-grid" style="margin-bottom:12px;">
+                <label>Target Roblox UI Style
+                  <select class="select" id="icon-style-preset" style="width:100%;">
+                    <option value="Simulator Cartoon">Simulator Cartoon (Glossy + Thick Outline)</option>
+                    <option value="Sci-Fi Neon">Sci-Fi Neon (Glowing Cyan/Indigo HUD)</option>
+                    <option value="Fantasy RPG">Fantasy RPG (Gold Trim + Dark Slate)</option>
+                    <option value="Minimalist Dark">Minimalist Dark (Clean Flat Modern)</option>
+                    <option value="Seasonal Event">Seasonal Event (Festive Badge)</option>
+                  </select>
+                </label>
+                <label>Accent / Tint Color
+                  <input class="input" id="icon-tint-color" type="color" value="#38bdf8" />
+                </label>
+              </div>
+              <div class="icon-selected-bar hidden" id="icon-selected-bar">
+                <div class="inline-row">
+                  <div class="icon-preview-box" id="icon-sel-preview"></div>
+                  <div>
+                    <strong id="icon-sel-name">Icon</strong>
+                    <div class="muted" id="icon-sel-meta">Pack · File</div>
+                  </div>
+                </div>
+                <div class="inline-row" style="flex-wrap:wrap;">
+                  <button class="btn primary small" id="btn-icon-copy-prompt" type="button">Copy AI Restyle Prompt</button>
+                  <button class="btn small" id="btn-icon-copy-luau" type="button">Copy Styled Luau</button>
+                </div>
+              </div>
+              <div class="icons-grid" id="icons-grid"></div>
+              <div class="row-end" style="margin-top:12px;">
+                <span class="muted" id="icons-count-lbl" style="margin-right:auto;">Loading icons…</span>
+                <button class="btn small hidden" id="btn-icons-more" type="button">Load More Icons</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="tk-panel" id="tk-sculta">
             <div class="two-col">
               <div class="card">
                 <div class="card-head">

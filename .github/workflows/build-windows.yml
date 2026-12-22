@@ -33,7 +33,7 @@ jobs:
           foreach ($f in @("ZeroScript.exe", "config.json", "LICENSE", "README.md", "app.py", "bridge.py", "skills_manager.py", "macos_extras.py")) {
             if (Test-Path $f) { Copy-Item $f $stage -Force }
           }
-          foreach ($d in @("app_ui", "skills", "zeroscript-extension", "luau_modules", "intelligence_data")) {
+          foreach ($d in @("app_ui", "skills", "zeroscript-extension", "luau_modules", "intelligence_data", "ui_icons")) {
             if (Test-Path $d) { Copy-Item $d $stage -Recurse -Force }
           }
           Compress-Archive -Path "$stage\*" -DestinationPath "ZeroScript-Windows-Update.zip" -Force

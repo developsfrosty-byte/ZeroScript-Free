@@ -330,6 +330,38 @@ html, body {
 .palette-box, .modal-card { animation: modalPop 180ms cubic-bezier(0.16, 1, 0.3, 1) both; }
 .toast { animation: toastIn 200ms cubic-bezier(0.16, 1, 0.3, 1) both; }
 
+/* ── UI Icons Browser ──────────────────────────────────────────────── */
+.icon-selected-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  flex-wrap: wrap; padding: 10px 14px; margin-bottom: 12px;
+  border-radius: var(--radius-sm); background: var(--surface-2);
+  border: 1px solid var(--accent-border);
+}
+.icon-preview-box {
+  width: 44px; height: 44px; border-radius: 9px;
+  background: #0d0f14; border: 1px solid var(--border-strong);
+  display: grid; place-items: center; overflow: hidden;
+}
+.icon-preview-box img { width: 32px; height: 32px; object-fit: contain; }
+.icons-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 8px; max-height: 440px; overflow-y: auto; padding-right: 4px;
+}
+.icon-tile {
+  background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); padding: 10px 6px 8px;
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  cursor: pointer; text-align: center;
+  transition: border-color .14s, transform .14s, background .14s;
+}
+.icon-tile:hover { border-color: var(--accent-border); transform: translateY(-2px); background: var(--surface-hover); }
+.icon-tile.selected { border-color: var(--accent); background: var(--accent-soft); }
+.icon-tile img { width: 42px; height: 42px; object-fit: contain; display: block; }
+.icon-tile-name {
+  font-size: 11px; color: var(--text-2); width: 100%;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
 .eyebrow {
   font-size: 10.5px; font-weight: 700; letter-spacing: 0.1em;
   color: var(--accent); margin-bottom: 4px;
