@@ -335,6 +335,17 @@ def _http_json_retry(method: str, url: str, headers: dict, body: dict | None = N
 def _extract_fallback_commands(text: str) -> tuple[str, list[dict]]:
     s = (text or "").replace("\r\n", "\n")
     calls = []
+    # Parse Nemotron / Kilo inline <|tool_call|><|tool_name|>...<|tool_args|>...<|tool_call_end|>
+    for m in re.finditer(r"<\|tool_call\|>\s*<\|tool_name\|>(.*?)<\|tool_args\|>(.*?)<\|tool_call_end\|>", s, re.S):
+        name = (m.group(1) or "").strip()
+        raw_args = (m.group(2) or "{}").strip()
+        try:
+            args = json.loads(raw_args) if raw_args else {}
+        except Exception:
+            args = {}
+        if name:
+            calls.append({"id": f"fb_{int(time.time()*1000)}_{len(calls)}", "name": name, "arguments": args if isinstance(args, dict) else {}, "fromFallback": True})
+    s = re.sub(r"<\|tool_call\|>[\s\S]*?(?:<\|tool_call_end\|>|$)", "", s).strip()
     if "###LUA###" in s and "###END_LUA###" in s:
         a = s.index("###LUA###")
         b = s.index("###END_LUA###", a + 9)

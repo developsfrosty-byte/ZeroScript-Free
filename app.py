@@ -941,10 +941,17 @@ class AppHandler(BaseHTTPRequestHandler):
                         except Exception:
                             parsed_args = {}
                         tool_calls.append({"id": tc.get("id") or "call_1", "name": fn.get("name") or "", "arguments": parsed_args})
+                    raw_content = choice.get("content") or ""
+                    if not tool_calls:
+                        clean_content, fb_calls = macos_extras._extract_fallback_commands(raw_content)
+                        if body.get("useTools") is not False:
+                            tool_calls = fb_calls
+                    else:
+                        clean_content = macos_extras.sanitize_reply_text(raw_content)
                     usage = data.get("usage") or {}
                     return self._send_json(200, {
                         "ok": True,
-                        "content": choice.get("content") or "",
+                        "content": clean_content,
                         "toolCalls": tool_calls,
                         "model": data.get("model") or payload["model"],
                         "usage": usage,

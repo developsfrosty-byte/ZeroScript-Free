@@ -472,6 +472,39 @@ pub fn extract_fallback_commands(input: &str) -> (String, Vec<Value>) {
     let mut text = input.replace("\r\n", "\n");
     let mut calls = Vec::new();
 
+    // Parse Nemotron / Kilo inline <|tool_call|><|tool_name|>...<|tool_args|>...<|tool_call_end|>
+    while let Some(start) = text.find("<|tool_call|>") {
+        let end = text[start..]
+            .find("<|tool_call_end|>")
+            .map(|rel| start + rel + "<|tool_call_end|>".len())
+            .unwrap_or(text.len());
+        let chunk = &text[start..end];
+        if let Some(n_start) = chunk.find("<|tool_name|>") {
+            let after_name = &chunk[n_start + "<|tool_name|>".len()..];
+            let (raw_name, raw_args) = if let Some(a_idx) = after_name.find("<|tool_args|>") {
+                let n = after_name[..a_idx].trim();
+                let a = after_name[a_idx + "<|tool_args|>".len()..]
+                    .trim_end_matches("<|tool_call_end|>")
+                    .trim();
+                (n, a)
+            } else {
+                (after_name.trim_end_matches("<|tool_call_end|>").trim(), "{}")
+            };
+            if !raw_name.is_empty() {
+                let parsed_args = serde_json::from_str::<Value>(raw_args).unwrap_or_else(|_| json!({}));
+                calls.push(json!({
+                    "id": format!("fb_{}", TEMP_SEQ.fetch_add(1, Ordering::Relaxed)),
+                    "name": raw_name,
+                    "arguments": parsed_args,
+                    "fromFallback": true
+                }));
+            }
+        }
+        let before = text[..start].trim_end();
+        let after = text[end..].trim_start();
+        text = format!("{before}\n{after}").trim().to_string();
+    }
+
     // Check ###LUA### ... ###END_LUA### fallback
     if let Some(start) = text.find("###LUA###") {
         if let Some(rel_end) = text[start + 9..].find("###END_LUA###") {
