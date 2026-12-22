@@ -2,8 +2,8 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capability for ZeroScript UI and embedded AI provider webviews",
-  "windows": ["main"],
-  "webviews": ["ui", "ai-*"],
+  "windows": ["main", "auth-google"],
+  "webviews": ["ui", "ai-*", "auth-google"],
   "remote": {
     "urls": ["https://*/*", "http://*/*"]
   },

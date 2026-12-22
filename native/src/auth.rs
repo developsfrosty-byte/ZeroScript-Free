@@ -214,3 +214,79 @@ pub async fn start_google_oauth(
     });
     save_profile(root, profile)
 }
+
+pub fn open_google_signin_window(app: &tauri::AppHandle, root: &Path) -> Result<Value, String> {
+    use tauri::{webview::PageLoadEvent, Manager, WebviewUrl, WebviewWindowBuilder};
+
+    if let Some(existing) = app.get_webview_window("auth-google") {
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return Ok(json!({"ok": true, "opened": true}));
+    }
+
+    let profile_dir = root.join("webview_profile");
+    let _ = fs::create_dir_all(&profile_dir);
+    let url = url::Url::parse(
+        "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmyaccount.google.com%2F",
+    )
+    .map_err(|e| e.to_string())?;
+
+    let app_handle = app.clone();
+    let capture_js = r#"(function(){
+      if (window.__ZS_AUTH_DONE__) return;
+      if (!location.hostname.includes('myaccount.google.com')) return;
+      const tryCapture = () => {
+        if (window.__ZS_AUTH_DONE__) return;
+        const body = document.body ? document.body.innerText || '' : '';
+        const emailMatch = body.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
+        const imgs = Array.from(document.querySelectorAll('img')).filter(i => i.src && i.src.includes('googleusercontent.com'));
+        const pic = imgs[0] ? imgs[0].src : '';
+        const welcome = body.match(/Welcome,\s*([^\n]+)/i);
+        let name = welcome ? welcome[1].trim() : '';
+        if (!name) {
+          const h1 = document.querySelector('h1');
+          if (h1 && h1.textContent) name = h1.textContent.replace(/^Welcome,\s*/i, '').trim();
+        }
+        if (!emailMatch && !name) return false;
+        window.__ZS_AUTH_DONE__ = true;
+        const t = window.__TAURI_INTERNALS__;
+        if (t && typeof t.invoke === 'function') {
+          t.invoke('auth_complete_google', {
+            name: name || (emailMatch ? emailMatch[0].split('@')[0] : 'Google User'),
+            email: emailMatch ? emailMatch[0] : '',
+            picture: pic
+          }).catch(() => {});
+        }
+        return true;
+      };
+      if (!tryCapture()) {
+        let tries = 0;
+        const iv = setInterval(() => {
+          tries++;
+          if (tryCapture() || tries > 20) clearInterval(iv);
+        }, 600);
+      }
+    })();"#;
+
+    let _win = WebviewWindowBuilder::new(app, "auth-google", WebviewUrl::External(url))
+        .title("Sign in with Google — ZeroScript")
+        .inner_size(520.0, 680.0)
+        .center()
+        .data_directory(profile_dir)
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 Edg/134.0.0.0")
+        .on_page_load(move |wv, payload| {
+            if matches!(payload.event(), PageLoadEvent::Finished) {
+                if let Ok(u) = wv.url() {
+                    if u.host_str().map(|h| h.contains("myaccount.google.com")).unwrap_or(false) {
+                        let _ = wv.eval(capture_js);
+                    }
+                }
+            }
+            let _ = &app_handle;
+        })
+        .build()
+        .map_err(|e| format!("Could not open Google Sign-In window: {e}"))?;
+
+    Ok(json!({"ok": true, "opened": true}))
+}
+

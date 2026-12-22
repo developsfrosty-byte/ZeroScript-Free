@@ -35,10 +35,25 @@ async fn request(
         }
         if path == "/api/auth/google" {
             let body = p.and_then(|v| v.get("body")).cloned().unwrap_or_else(|| json!({}));
-            let cid = body["clientId"].as_str().unwrap_or("");
-            let secret = body["clientSecret"].as_str().unwrap_or("");
-            return match auth::start_google_oauth(&project_root(), cid, secret).await {
-                Ok(profile) => Ok(json!({"ok": true, "profile": profile})),
+            let cid = body["clientId"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string)
+                .or_else(|| std::env::var("GOOGLE_CLIENT_ID").ok())
+                .unwrap_or_default();
+            let secret = body["clientSecret"]
+                .as_str()
+                .map(str::to_string)
+                .or_else(|| std::env::var("GOOGLE_CLIENT_SECRET").ok())
+                .unwrap_or_default();
+            if !cid.trim().is_empty() {
+                return match auth::start_google_oauth(&project_root(), &cid, &secret).await {
+                    Ok(profile) => Ok(json!({"ok": true, "profile": profile})),
+                    Err(error) => Ok(json!({"ok": false, "error": error})),
+                };
+            }
+            return match auth::open_google_signin_window(&app, &project_root()) {
+                Ok(v) => Ok(v),
                 Err(error) => Ok(json!({"ok": false, "error": error})),
             };
         }
@@ -93,6 +108,35 @@ async fn request(
     state
         .request(&action, params.unwrap_or(serde_json::json!({})))
         .await
+}
+
+#[tauri::command]
+async fn auth_complete_google(
+    app: tauri::AppHandle,
+    name: String,
+    email: String,
+    picture: String,
+) -> Result<Value, String> {
+    let profile = json!({
+        "signedIn": true,
+        "provider": "google",
+        "name": if name.trim().is_empty() { "Google User" } else { name.trim() },
+        "email": email.trim(),
+        "picture": picture.trim(),
+    });
+    let saved = auth::save_profile(&project_root(), profile)?;
+    if let Some(auth_win) = app.get_webview_window("auth-google") {
+        let _ = auth_win.close();
+    }
+    if let Some(ui) = app.get_webview("ui") {
+        if let Ok(js_val) = serde_json::to_string(&saved) {
+            let _ = ui.eval(&format!("window.__zsAuthUpdated && window.__zsAuthUpdated({js_val});"));
+        }
+    }
+    if let Some(main_win) = app.get_window("main") {
+        let _ = main_win.set_focus();
+    }
+    Ok(json!({"ok": true, "profile": saved}))
 }
 
 #[tauri::command]
@@ -334,6 +378,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             request,
             window_control,
+            auth_complete_google,
             provider_bridge,
             workspace::workspace_open,
             workspace::workspace_bounds,

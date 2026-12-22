@@ -562,7 +562,8 @@ class AppHandler(BaseHTTPRequestHandler):
             return self._send_json(200, {"ok": True, "profile": prof})
 
         if path == "/api/auth/google":
-            return self._send_json(200, {"ok": False, "error": "Use ZeroScript.exe for native Google OAuth sign-in, or use Quick Local Profile below."})
+            webbrowser.open("https://accounts.google.com/ServiceLogin")
+            return self._send_json(200, {"ok": True, "opened": True})
 
         if path == "/api/settings":
             return self._send_json(200, {"ok": True, "settings": skills_manager.load_settings()})
@@ -842,7 +843,8 @@ class AppHandler(BaseHTTPRequestHandler):
             return self._send_json(200, {"ok": True, "profile": prof})
 
         if path == "/api/auth/google":
-            return self._send_json(200, {"ok": False, "error": "Use ZeroScript.exe for native Google OAuth sign-in, or use Quick Local Profile below."})
+            webbrowser.open("https://accounts.google.com/ServiceLogin")
+            return self._send_json(200, {"ok": True, "opened": True})
 
         if path == "/api/settings":
             old_gp = skills_manager.load_settings().get("globalPrompt", "")

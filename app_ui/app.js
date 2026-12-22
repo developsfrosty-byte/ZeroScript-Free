@@ -1334,15 +1334,24 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     }
     if ($("#btn-close-auth-modal")) $("#btn-close-auth-modal").addEventListener("click", () => closeModal($("#auth-modal")));
     if ($("#auth-modal")) $("#auth-modal").addEventListener("click", (e) => { if (e.target === $("#auth-modal")) closeModal($("#auth-modal")); });
+    window.__zsAuthUpdated = (profile) => {
+      renderAuthProfile(profile);
+      if ($("#auth-modal") && !$("#auth-modal").classList.contains("hidden")) {
+        closeModal($("#auth-modal"));
+      }
+      toast(`Signed in with Google as ${profile.name || "Google User"}!`);
+    };
+
     if ($("#btn-auth-google")) {
       $("#btn-auth-google").addEventListener("click", async () => {
-        const clientId = ($("#auth-google-cid").value || "").trim();
-        const clientSecret = ($("#auth-google-secret").value || "").trim();
-        toast("Opening Google Sign-In in your browser…");
-        const r = await api("/api/auth/google", { clientId, clientSecret });
+        toast("Opening Google Sign-In…");
+        const r = await api("/api/auth/google", {});
         if (r && r.ok && r.profile) {
           renderAuthProfile(r.profile);
+          await closeModal($("#auth-modal"));
           toast(`Signed in as ${r.profile.name}`);
+        } else if (r && r.ok && r.opened) {
+          toast("Finish signing in with Google — ZeroScript will save automatically!");
         } else {
           toast((r && r.error) || "Google Sign-In failed");
         }
