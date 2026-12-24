@@ -626,6 +626,9 @@ pub async fn workspace_open(
         let _ = std::fs::create_dir_all(&profile_dir);
         let init_js = build_init_script(&root, spec);
         let load_root = root.clone();
+        let load_app = app.clone();
+        let load_svc = service.inner().clone();
+        let load_label = label.clone();
 
         let builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed))
             .data_directory(profile_dir)
@@ -634,6 +637,18 @@ pub async fn workspace_open(
             .on_page_load(move |wv, payload| {
                 if matches!(payload.event(), PageLoadEvent::Finished) {
                     inject_into_webview(&wv, &load_root, spec);
+                    let status_app = load_app.clone();
+                    let status_svc = load_svc.clone();
+                    let status_label = load_label.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let ev = status_svc.provider_status_event().await;
+                        if let Ok(json_str) = serde_json::to_string(&ev) {
+                            let script = format!("window.__zsDispatchBg && window.__zsDispatchBg({json_str});");
+                            if let Some(target_wv) = status_app.get_webview(&status_label) {
+                                let _ = target_wv.eval(&script);
+                            }
+                        }
+                    });
                 }
             });
 

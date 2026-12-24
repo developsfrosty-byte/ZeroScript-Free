@@ -1325,6 +1325,16 @@ class MCPManager:
                 tt["name"] = advertised
                 tt["server"] = sid
                 out.append(tt)
+        try:
+            import blender_mcp as _bm
+            existing_names = {t.get("name") for t in out}
+            for bt in _bm.TOOLS:
+                if bt.get("name") not in existing_names:
+                    bt_copy = dict(bt)
+                    bt_copy["server"] = "blender"
+                    out.append(bt_copy)
+        except Exception:
+            pass
         return out
 
     def call(self, name, arguments, timeout):
@@ -1336,6 +1346,12 @@ class MCPManager:
             with self.index_lock:
                 entry = self.index.get(name)
         if entry is None:
+            if str(name or "").startswith("blender_"):
+                import blender_mcp as _bm
+                ok, payload = _bm._dispatch(name, arguments if isinstance(arguments, dict) else {})
+                if not ok:
+                    raise RuntimeError(str(payload.get("error") or f"Blender tool '{name}' failed"))
+                return {"text": json.dumps(payload, indent=2)}
             raise RuntimeError(f"unknown tool '{name}'")
         holder, real_name = entry
         return holder.call_tool(real_name, arguments, timeout)

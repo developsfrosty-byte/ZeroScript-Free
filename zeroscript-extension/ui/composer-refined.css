@@ -218,7 +218,7 @@ html.zs-light[data-zs-theme="classic"] #zs-bar#zs-bar.zs-refined {
 #zs-bar.zs-refined.zs-minimized .zs-shell { width: auto; container-type: normal; }
 #zs-bar.zs-refined.zs-minimized .zs-row { gap: 4px; }
 #zs-bar.zs-refined.zs-minimized :is(#zs-brand, .zs-status),
-#zs-bar.zs-refined.zs-minimized .zs-controls > :not(#zs-minimize, #zs-action[data-kind="start"], #zs-stop) { display: none !important; }
+#zs-bar.zs-refined.zs-minimized .zs-controls > :not(#zs-minimize, #zs-action[data-kind="start"], #zs-action[data-kind="newchat"], #zs-stop) { display: none !important; }
 @media (prefers-reduced-motion: reduce) {
   #zs-bar#zs-bar.zs-refined *, #zs-bar#zs-bar.zs-refined *::before { animation: none !important; transition: none !important; }
 }

@@ -3,14 +3,16 @@ id: blender-3d-roblox-builds
 name: "Built-in Blender 3D & Mesh Pipeline"
 category: "Building"
 tagline: "Integrated headless Blender (bpy) + pure-Python fallback MCP server for editable .blend and Roblox-ready .glb/.obj/.fbx assets."
-mode: auto
+mode: always
 builtin: true
 enabled: true
 ---
 
 # Built-in Blender 3D & Roblox Asset Pipeline
 
-Use ZeroScript's built-in **Blender 3D** MCP server (`blender` -> `blender_mcp.py`) whenever the user wants custom 3D meshes, props, weapons, vehicles, or modular architectural pieces. No npm or Sculta installation is required.
+> **MANDATORY 3D MODEL RULE:** Whenever the user asks to make, build, create, sculpt, or generate **ANY** 3D model, mesh, prop, weapon, vehicle, character, furniture, statue, or modular building piece (or attaches a reference image), you **MUST** use ZeroScript's built-in **Blender 3D** MCP tools (`blender_create_preset`, `blender_create_primitive`, `blender_run_python`, `blender_export_mesh`). **NEVER** substitute crude `Instance.new("Part")` block geometry via `execute_luau` unless the user explicitly asks for raw Roblox `BasePart` primitives.
+
+Every built-in Blender build automatically streams live geometry to ZeroScript's **Live 3D Build** tab so the user can watch the model assemble in real time. No npm or Sculta installation is required.
 
 ## Built-in MCP Tools
 - `blender_status` — detect installed Blender executable path/version, headless vs pure-Python fallback mode, and `exports/blender/`.

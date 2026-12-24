@@ -94,6 +94,11 @@
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
             <span class="rail-label">Studio Tools</span>
           </button>
+          <button class="rail-item" data-view="blender-live" type="button">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+            <span class="rail-label">Live 3D Build</span>
+            <span class="rail-badge" id="nav-live3d-badge">3D</span>
+          </button>
           <button class="rail-item" data-view="activity" type="button">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
             <span class="rail-label">Commands</span>
@@ -621,6 +626,7 @@
                 </div>
                 <div class="inline-row" style="margin-top:12px;flex-wrap:wrap;">
                   <button class="btn primary small" id="btn-blender-generate" type="button">Generate Asset</button>
+                  <button class="btn small" id="btn-blender-open-live" type="button">Watch in Live 3D →</button>
                   <button class="btn small" id="btn-blender-copy-bpy" type="button">Copy bpy Script</button>
                   <button class="btn small" id="btn-blender-copy-prompt" type="button">Copy AI Build Prompt</button>
                 </div>
@@ -696,6 +702,63 @@
                 <label>Value<input class="input" id="mem-val" placeholder="e.g. Server-authoritative hitboxes in ServerScriptService/Combat" /></label>
               </div>
               <div class="mem-list" id="mem-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 5B: LIVE 3D BUILD (Built-in Blender Live Viewport) -->
+        <section class="view scroll-view" id="view-blender-live">
+          <div class="page-head">
+            <div>
+              <div class="eyebrow">BUILT-IN BLENDER 3D VIEWPORT</div>
+              <h1 class="h1">Live 3D Build</h1>
+              <p class="sub" id="live3d-step">Waiting for AI 3D build — every 3D model request streams directly here from Built-in Blender.</p>
+            </div>
+            <div class="head-actions">
+              <span class="live3d-pill" id="live3d-status-pill">IDLE</span>
+              <button class="btn small" id="btn-live3d-wire" type="button">Wireframe</button>
+              <button class="btn small" id="btn-live3d-spin" type="button">Auto-Rotate: ON</button>
+              <button class="btn small" id="btn-live3d-replay" type="button">Replay Build</button>
+              <button class="btn small" id="btn-live3d-reset" type="button">Reset Camera</button>
+              <button class="btn small" id="btn-live3d-exports" type="button">Open Exports</button>
+            </div>
+          </div>
+
+          <div class="live3d-layout">
+            <div class="card live3d-stage-card">
+              <div class="live3d-stage" id="live3d-stage">
+                <canvas id="live3d-canvas"></canvas>
+                <div class="live3d-progress hidden" id="live3d-progress">Building 0%</div>
+                <div class="live3d-hud" id="live3d-hud">Drag to orbit · Scroll to zoom</div>
+              </div>
+              <div class="inline-row" style="flex-wrap:wrap;">
+                <span class="muted" style="font-size:11.5px;margin-right:4px;">Quick Live Build:</span>
+                <button class="btn small live3d-quick" data-preset="crate" type="button">Crate</button>
+                <button class="btn small live3d-quick" data-preset="sword" type="button">Sword</button>
+                <button class="btn small live3d-quick" data-preset="wall" type="button">Wall</button>
+                <button class="btn small live3d-quick" data-preset="pillar" type="button">Pillar</button>
+                <button class="btn small live3d-quick" data-preset="turret" type="button">Turret</button>
+                <button class="btn small danger" id="btn-live3d-clear" type="button" style="margin-left:auto;">Clear</button>
+              </div>
+            </div>
+
+            <div class="live3d-side">
+              <div class="card" style="padding:12px;">
+                <div class="card-head" style="margin-bottom:8px;"><h2>Model Stats</h2><span class="muted" id="live3d-engine">—</span></div>
+                <div class="muted" id="live3d-stats" style="font-family:var(--mono);font-size:11.5px;">0 parts · 0 verts · 0 tris</div>
+              </div>
+              <div class="card" style="padding:12px;">
+                <div class="card-head" style="margin-bottom:8px;"><h2>Parts</h2></div>
+                <div class="live3d-parts" id="live3d-parts"><div class="muted">No parts yet.</div></div>
+              </div>
+              <div class="card" style="padding:12px;">
+                <div class="card-head" style="margin-bottom:8px;"><h2>Live Build Log</h2></div>
+                <div class="live3d-log" id="live3d-log">Ready — ask any AI to build a 3D model or click a Quick Live Build preset.</div>
+              </div>
+              <div class="card" style="padding:12px;">
+                <div class="card-head" style="margin-bottom:8px;"><h2>Recent Exports</h2></div>
+                <div class="live3d-exports" id="live3d-exports"><div class="muted">No exports yet.</div></div>
+              </div>
             </div>
           </div>
         </section>

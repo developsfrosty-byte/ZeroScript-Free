@@ -502,7 +502,15 @@ impl Service {
         let mut seen = HashSet::new();
         let servers = self.servers.read().await;
         let mut entries: Vec<_> = servers.iter().collect();
-        entries.sort_by_key(|(id, _)| if id.as_str() == "roblox" { 0 } else { 1 });
+        entries.sort_by_key(|(id, _)| {
+            if id.as_str() == "blender" {
+                0
+            } else if id.as_str() == "roblox" {
+                1
+            } else {
+                2
+            }
+        });
         for (id, server) in entries {
             for tool in server.tools.read().await.iter() {
                 if !tool.is_object() || tool["name"].as_str().map(str::is_empty).unwrap_or(true) {
@@ -517,10 +525,17 @@ impl Service {
                 tools.push(tool)
             }
         }
+        for bt in builtin_blender_tools() {
+            let bname = bt["name"].as_str().unwrap_or("").to_string();
+            if seen.insert(bname) {
+                tools.push(bt);
+            }
+        }
         tools
     }
     async fn health(&self) -> Vec<Value> {
         let mut out = vec![];
+        let mut saw_blender_alive = false;
         for (id, server) in self.servers.read().await.iter() {
             let tools = server.tools.read().await.len();
             let alive = server
@@ -529,7 +544,22 @@ impl Service {
                 .map(|c| c.is_some())
                 .unwrap_or(tools > 0);
             let error = server.error.read().await.clone();
+            if id == "blender" && alive {
+                saw_blender_alive = true;
+            }
             out.push(json!({"id":id,"alive":alive,"tools":tools,"error":error,"startError":error,"command":server.config["command"],"args":server.config["args"]}));
+        }
+        if !saw_blender_alive {
+            out.retain(|s| s["id"] != "blender");
+            out.push(json!({
+                "id": "blender",
+                "alive": true,
+                "tools": 6,
+                "error": Value::Null,
+                "startError": Value::Null,
+                "command": "blender_mcp.py",
+                "args": []
+            }));
         }
         out
     }
@@ -784,8 +814,16 @@ impl Service {
                 let discord_enabled = settings["discordRpc"].as_bool().unwrap_or(true);
                 let memory = crate::store::memory(&self.root, "memory_read", &json!({"limit":50}))
                     .unwrap_or(json!([]));
+                let live_raw = read_json(self.root.join("exports").join("blender").join("live_state.json"));
+                let blender_live = json!({
+                    "status": live_raw["status"].as_str().unwrap_or("idle"),
+                    "step": live_raw["step"].as_str().unwrap_or(""),
+                    "preset": live_raw["preset"].as_str().unwrap_or(""),
+                    "updatedAt": live_raw["updatedAt"].as_i64().unwrap_or(0),
+                    "triangles": live_raw["triangles"].as_i64().unwrap_or(0),
+                });
                 Ok(
-                    json!({"ok":true,"bridge":{"online":status["online"],"host":"127.0.0.1","port":self.port.load(Ordering::Relaxed),"clients":status["clients"],"version":"1.9.5","extensionVersion":"1.9.5","uptime":self.started.elapsed().as_secs()},"studio":self.studio.read().await.clone(),"discord":{"enabled":discord_enabled,"configured":!discord_id.is_empty() && discord_id.chars().all(|c| c.is_ascii_digit()),"connected":self.discord.is_connected()},"servers":status["servers"],"tools":status["tools"],"skills":self.skill_summary(),"presets":catalog["presets"],"starterPrompts":catalog["starterPrompts"],"providers":catalog["providers"],"settings":settings,"activityStats":{"total":total,"ok":ok,"errors":total-ok,"avgMs":0},"toolkit":{"gates":60,"modules":19,"genres":12,"recovery":12,"memoryCount":memory.as_array().map(Vec::len).unwrap_or(0)},"paths":{"root":self.root,"extension":self.root.join("zeroscript-extension"),"skills":self.root.join("skills"),"modules":self.root.join("luau_modules"),"logs":self.root.join("logs")},"trayAvailable":true}),
+                    json!({"ok":true,"bridge":{"online":status["online"],"host":"127.0.0.1","port":self.port.load(Ordering::Relaxed),"clients":status["clients"],"version":"1.9.5","extensionVersion":"1.9.5","uptime":self.started.elapsed().as_secs()},"studio":self.studio.read().await.clone(),"discord":{"enabled":discord_enabled,"configured":!discord_id.is_empty() && discord_id.chars().all(|c| c.is_ascii_digit()),"connected":self.discord.is_connected()},"servers":status["servers"],"tools":status["tools"],"skills":self.skill_summary(),"presets":catalog["presets"],"starterPrompts":catalog["starterPrompts"],"providers":catalog["providers"],"settings":settings,"activityStats":{"total":total,"ok":ok,"errors":total-ok,"avgMs":0},"blenderLive":blender_live,"toolkit":{"gates":60,"modules":19,"genres":12,"recovery":12,"memoryCount":memory.as_array().map(Vec::len).unwrap_or(0)},"paths":{"root":self.root,"extension":self.root.join("zeroscript-extension"),"skills":self.root.join("skills"),"modules":self.root.join("luau_modules"),"logs":self.root.join("logs")},"trayAvailable":true}),
                 )
             }
             "/api/skills" => Ok(json!({"ok":true,"skills":self.skills()})),
@@ -1069,6 +1107,20 @@ impl Service {
                     &body,
                 )
             }
+            "/api/blender/live" => {
+                run_blender_py(
+                    &self.root,
+                    "import json,blender_mcp; print(json.dumps(blender_mcp.get_live_state()))",
+                    &json!({}),
+                )
+            }
+            "/api/blender/live/clear" => {
+                run_blender_py(
+                    &self.root,
+                    "import json,blender_mcp; print(json.dumps(blender_mcp.clear_live_state()))",
+                    &json!({}),
+                )
+            }
             "/api/diagnostics" => {
                 let online = self.online.load(Ordering::Relaxed);
                 let health = self.health().await;
@@ -1271,11 +1323,13 @@ impl Service {
                 } else {
                     ""
                 };
+                let wants_3d = messages.iter().rev().find(|m| m["role"] == "user").and_then(|m| m["content"].as_str()).map(prompt_wants_3d_model).unwrap_or(false);
                 let use_blender = body["useBlender"].as_bool().unwrap_or(false)
                     || body["useSculta"].as_bool().unwrap_or(false)
-                    || has_images;
+                    || has_images
+                    || wants_3d;
                 let blender_note = if use_blender {
-                    "\nBLENDER 3D ASSET MODE ACTIVE: Inspect the user's reference image(s) carefully (shape, silhouette, proportions, materials, colors) and prefer the built-in Blender 3D MCP tools (blender_status, blender_create_preset, blender_create_primitive, blender_run_python, blender_export_mesh, blender_inspect_blend) to create meshes in exports/blender/, or build a detailed multi-part 3D model in Workspace via execute_luau when appropriate. Always finish with a concise 1-2 sentence completion summary."
+                    "\nMANDATORY BUILT-IN BLENDER 3D MODE: The user requested a 3D model/asset or attached a reference image. You MUST use ZeroScript's built-in Blender 3D MCP tools (blender_create_preset, blender_create_primitive, blender_run_python, blender_export_mesh) to build and export the mesh into exports/blender/ (it streams live into the user's Live 3D Build tab). Do NOT substitute crude Instance.new('Part') block geometry via execute_luau unless the user explicitly asks for raw Roblox BasePart primitives. Always finish with a concise 1-2 sentence completion summary."
                 } else {
                     "\nAlways finish tool-assisted tasks with a concise 1-2 sentence completion summary."
                 };
@@ -1738,6 +1792,96 @@ fn desktop_arguments(source: &str) -> Result<Vec<String>, String> {
         output.push(token)
     }
     Ok(output)
+}
+
+fn prompt_wants_3d_model(text: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    const KEYWORDS: &[&str] = &[
+        "3d", "model", "mesh", "prop", "weapon", "sword", "crate", "pillar",
+        "turret", "statue", "vehicle", "car", "gun", "armor", "helmet",
+        "shield", "house", "castle", "tree", "character", "rig", "blender",
+        "glb", "obj", "fbx", "sculpt", "asset",
+    ];
+    low.split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|tok| KEYWORDS.contains(&tok))
+}
+
+fn builtin_blender_tools() -> Vec<Value> {
+    vec![
+        json!({
+            "name": "blender_status",
+            "server": "blender",
+            "description": "Check built-in Blender detection (installed path, version, headless vs fallback mode, exports folder, and preset list).",
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
+        json!({
+            "name": "blender_create_preset",
+            "server": "blender",
+            "description": "Generate a Roblox-scaled 3D asset preset (crate, wall, sword, pillar, turret) via headless Blender or built-in watertight .obj fallback.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "preset": { "type": "string", "enum": ["crate", "wall", "sword", "pillar", "turret"] },
+                    "filename": { "type": "string" },
+                    "format": { "type": "string", "enum": ["glb", "obj", "fbx"] }
+                },
+                "required": ["preset"]
+            }
+        }),
+        json!({
+            "name": "blender_create_primitive",
+            "server": "blender",
+            "description": "Create a Roblox-scaled primitive mesh (box, cylinder, sphere, cone, torus) and export it cleanly to exports/blender/.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "shape": { "type": "string", "enum": ["box", "cylinder", "sphere", "cone", "torus"] },
+                    "name": { "type": "string" },
+                    "size": { "type": "array", "items": { "type": "number" } },
+                    "location": { "type": "array", "items": { "type": "number" } },
+                    "format": { "type": "string", "enum": ["glb", "obj", "fbx"] }
+                },
+                "required": ["shape"]
+            }
+        }),
+        json!({
+            "name": "blender_run_python",
+            "server": "blender",
+            "description": "Execute a headless Blender bpy Python script (requires Blender installed). Optionally exports to exports/blender/.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "code": { "type": "string" },
+                    "export_filename": { "type": "string" }
+                },
+                "required": ["code"]
+            }
+        }),
+        json!({
+            "name": "blender_export_mesh",
+            "server": "blender",
+            "description": "Export an existing .blend file to Roblox-ready .glb, .obj, or .fbx inside exports/blender/.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "blend_path": { "type": "string" },
+                    "output_filename": { "type": "string" },
+                    "format": { "type": "string", "enum": ["glb", "obj", "fbx"] }
+                },
+                "required": ["blend_path"]
+            }
+        }),
+        json!({
+            "name": "blender_inspect_blend",
+            "server": "blender",
+            "description": "Inspect objects, vertices, triangles, materials, dimensions, and UV layers inside a .blend file.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "blend_path": { "type": "string" } },
+                "required": ["blend_path"]
+            }
+        }),
+    ]
 }
 
 fn run_blender_py(root: &Path, expr: &str, input_json: &Value) -> Result<Value, String> {

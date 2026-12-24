@@ -354,6 +354,8 @@
     if (view === "skills") loadSkills();
     if (view === "swarm") renderSwarmList();
     if (view === "toolkit") { loadIcons(); loadModules(); loadMemory(); renderVfxCode(); renderBlenderCode(); syncBlenderStatus(); }
+    if (view === "blender-live") { initLive3dCanvas(); startLive3dPolling(); }
+    else { stopLive3dPolling(); }
     if (view === "audiolab") loadAudioLab();
     if (view === "activity") loadActivityAndLogs();
     if (view === "connections") loadConnections();
@@ -413,6 +415,13 @@
 
       renderOverviewMiniActivity(act.slice(-5).reverse());
       syncBlenderStatus(servers);
+      if (data.blenderLive && $("#nav-live3d-badge")) {
+        const blStatus = data.blenderLive.status || "idle";
+        const badge = $("#nav-live3d-badge");
+        const isLive = blStatus === "building" || (blStatus === "ready" && data.blenderLive.updatedAt && Date.now() - data.blenderLive.updatedAt < 15000);
+        badge.classList.toggle("live", !!isLive);
+        badge.textContent = blStatus === "building" ? "LIVE" : (isLive ? "NEW" : "3D");
+      }
     } catch (e) {
       $("#header-dot").className = "status-dot off";
       $("#header-pill-txt").textContent = "Bridge Offline";
@@ -963,6 +972,324 @@ bpy.ops.export_scene.gltf(filepath="exports/blender/mech_turret.glb", export_for
     }
   }
 
+  // ── Live 3D Build Viewport (Pure HTML5 Canvas Software Renderer) ────
+  const live3d = {
+    inited: false,
+    canvas: null,
+    ctx: null,
+    raf: 0,
+    pollTimer: 0,
+    lastUpdatedAt: 0,
+    yaw: 0.72,
+    pitch: 0.42,
+    dist: 1.0,
+    autoRotate: true,
+    wireframe: false,
+    dragging: false,
+    dragX: 0,
+    dragY: 0,
+    parts: [],
+    center: [0, 2, 0],
+    radius: 4,
+    buildProgress: 1.0,
+    buildStartAt: 0,
+    buildDuration: 1400,
+    totalFaces: 0,
+  };
+
+  function computeLive3dBounds(parts) {
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    let totalFaces = 0;
+    for (const p of parts) {
+      totalFaces += (p.faces || []).length;
+      for (const v of (p.verts || [])) {
+        if (v[0] < minX) minX = v[0]; if (v[0] > maxX) maxX = v[0];
+        if (v[1] < minY) minY = v[1]; if (v[1] > maxY) maxY = v[1];
+        if (v[2] < minZ) minZ = v[2]; if (v[2] > maxZ) maxZ = v[2];
+      }
+    }
+    if (!Number.isFinite(minX)) {
+      live3d.center = [0, 0, 0];
+      live3d.radius = 4;
+      live3d.totalFaces = 0;
+      return;
+    }
+    live3d.center = [(minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2];
+    const span = Math.max(maxX - minX, maxY - minY, maxZ - minZ, 1);
+    live3d.radius = span * 0.75;
+    live3d.totalFaces = totalFaces;
+  }
+
+  function hexToRgbArr(hex) {
+    const c = String(hex || "#94a3b8").replace("#", "");
+    if (c.length < 6) return [148, 163, 184];
+    return [parseInt(c.slice(0, 2), 16) || 148, parseInt(c.slice(2, 4), 16) || 163, parseInt(c.slice(4, 6), 16) || 184];
+  }
+
+  function triggerLive3dReplay() {
+    if (!live3d.parts.length) return;
+    live3d.buildProgress = 0;
+    live3d.buildStartAt = performance.now();
+  }
+
+  function renderLive3dFrame(now) {
+    if (state.view !== "blender-live") { live3d.raf = 0; return; }
+    live3d.raf = requestAnimationFrame(renderLive3dFrame);
+    const canvas = live3d.canvas;
+    const ctx = live3d.ctx;
+    if (!canvas || !ctx) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const rect = canvas.parentElement.getBoundingClientRect();
+    const w = Math.max(200, Math.floor(rect.width));
+    const h = Math.max(200, Math.floor(rect.height));
+    if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    if (live3d.autoRotate && !live3d.dragging) {
+      live3d.yaw += 0.008;
+    }
+    if (live3d.buildProgress < 1) {
+      const elapsed = now - live3d.buildStartAt;
+      live3d.buildProgress = Math.min(1, Math.max(0, elapsed / live3d.buildDuration));
+      const pEl = $("#live3d-progress");
+      if (pEl) {
+        if (live3d.buildProgress < 1) {
+          pEl.classList.remove("hidden");
+          pEl.textContent = `Assembling ${Math.round(live3d.buildProgress * 100)}%`;
+        } else {
+          pEl.classList.add("hidden");
+        }
+      }
+    }
+
+    const cy = Math.cos(live3d.yaw), sy = Math.sin(live3d.yaw);
+    const cp = Math.cos(live3d.pitch), sp = Math.sin(live3d.pitch);
+    const camDist = live3d.radius * 3.1 * live3d.dist;
+    const focal = Math.min(w, h) * 0.92;
+    const [cx0, cy0, cz0] = live3d.center;
+
+    const project = (vx, vy, vz) => {
+      const x = vx - cx0;
+      const y = vy - cy0;
+      const z = vz - cz0;
+      const rx = x * cy - z * sy;
+      const rz0 = x * sy + z * cy;
+      const ry = y * cp - rz0 * sp;
+      const rz = y * sp + rz0 * cp + camDist;
+      if (rz <= 0.1) return null;
+      const scale = focal / rz;
+      return [w / 2 + rx * scale, h / 2 - ry * scale, rz, rx, ry];
+    };
+
+    // Draw stud floor grid at Y = 0
+    ctx.lineWidth = 1;
+    const gridHalf = Math.max(6, Math.ceil(live3d.radius * 1.4));
+    const step = gridHalf > 10 ? 2 : 1;
+    for (let g = -gridHalf; g <= gridHalf; g += step) {
+      ctx.strokeStyle = g === 0 ? "rgba(56, 189, 248, 0.35)" : "rgba(148, 163, 184, 0.14)";
+      const a = project(g + cx0 * 0, 0, -gridHalf);
+      const b = project(g + cx0 * 0, 0, gridHalf);
+      if (a && b) { ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); }
+      const c = project(-gridHalf, 0, g);
+      const d = project(gridHalf, 0, g);
+      if (c && d) { ctx.beginPath(); ctx.moveTo(c[0], c[1]); ctx.lineTo(d[0], d[1]); ctx.stroke(); }
+    }
+
+    if (!live3d.parts.length) {
+      ctx.fillStyle = "rgba(148, 163, 184, 0.72)";
+      ctx.font = "500 13px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("Ask any AI to make a 3D model, or click a Quick Live Build preset below.", w / 2, h / 2);
+    } else {
+      const trisToDraw = [];
+      const total = live3d.totalFaces || 1;
+      const cutoff = Math.ceil(total * live3d.buildProgress);
+      const frontierStart = Math.max(0, cutoff - Math.max(8, Math.ceil(total * 0.12)));
+      let faceIdx = 0;
+
+      // Directional light vector
+      const lx = 0.45, ly = 0.8, lz = -0.39;
+
+      for (const part of live3d.parts) {
+        const verts = part.verts || [];
+        const faces = part.faces || [];
+        const baseRgb = hexToRgbArr(part.color);
+        for (let fi = 0; fi < faces.length; fi++, faceIdx++) {
+          if (faceIdx >= cutoff) continue;
+          const f = faces[fi];
+          const v0 = verts[f[0]], v1 = verts[f[1]], v2 = verts[f[2]];
+          if (!v0 || !v1 || !v2) continue;
+          const p0 = project(v0[0], v0[1], v0[2]);
+          const p1 = project(v1[0], v1[1], v1[2]);
+          const p2 = project(v2[0], v2[1], v2[2]);
+          if (!p0 || !p1 || !p2) continue;
+
+          // World normal for lighting
+          const ux = v1[0] - v0[0], uy = v1[1] - v0[1], uz = v1[2] - v0[2];
+          const vx = v2[0] - v0[0], vy = v2[1] - v0[1], vz = v2[2] - v0[2];
+          let nx = uy * vz - uz * vy;
+          let ny = uz * vx - ux * vz;
+          let nz = ux * vy - uy * vx;
+          const nlen = Math.hypot(nx, ny, nz) || 1;
+          nx /= nlen; ny /= nlen; nz /= nlen;
+
+          // Screen-space winding check (keep double-sided slightly lit to avoid missing fallback faces)
+          const cross = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p1[1] - p0[1]) * (p2[0] - p0[0]);
+          if (cross === 0) continue;
+          const shade = 0.34 + 0.66 * Math.abs(nx * lx + ny * ly + nz * lz);
+          const isFrontier = live3d.buildProgress < 1 && faceIdx >= frontierStart;
+          trisToDraw.push({
+            p0, p1, p2,
+            z: (p0[2] + p1[2] + p2[2]) / 3,
+            r: Math.min(255, Math.round(baseRgb[0] * shade)),
+            g: Math.min(255, Math.round(baseRgb[1] * shade)),
+            b: Math.min(255, Math.round(baseRgb[2] * shade)),
+            frontier: isFrontier,
+          });
+        }
+      }
+
+      trisToDraw.sort((a, b) => b.z - a.z);
+      for (const t of trisToDraw) {
+        ctx.beginPath();
+        ctx.moveTo(t.p0[0], t.p0[1]);
+        ctx.lineTo(t.p1[0], t.p1[1]);
+        ctx.lineTo(t.p2[0], t.p2[1]);
+        ctx.closePath();
+        if (t.frontier) {
+          ctx.fillStyle = "rgba(249, 115, 22, 0.28)";
+          ctx.fill();
+          ctx.strokeStyle = "rgba(253, 186, 116, 0.95)";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        } else if (live3d.wireframe) {
+          ctx.strokeStyle = `rgba(${Math.min(255, t.r + 40)}, ${Math.min(255, t.g + 40)}, ${Math.min(255, t.b + 40)}, 0.85)`;
+          ctx.lineWidth = 0.85;
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = `rgb(${t.r}, ${t.g}, ${t.b})`;
+          ctx.fill();
+          ctx.strokeStyle = "rgba(15, 23, 42, 0.16)";
+          ctx.lineWidth = 0.5;
+          ctx.stroke();
+        }
+      }
+    }
+
+    // Compact XYZ axis gizmo (bottom-right)
+    const ox = w - 38, oy = h - 38, axLen = 22;
+    const drawAxis = (dx, dy, dz, col, lbl) => {
+      const rx = dx * cy - dz * sy;
+      const rz0 = dx * sy + dz * cy;
+      const ry = dy * cp - rz0 * sp;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(ox, oy);
+      ctx.lineTo(ox + rx * axLen, oy - ry * axLen);
+      ctx.stroke();
+      ctx.fillStyle = col;
+      ctx.font = "700 9px sans-serif";
+      ctx.fillText(lbl, ox + rx * (axLen + 7), oy - ry * (axLen + 7) + 3);
+    };
+    drawAxis(1, 0, 0, "#f87171", "X");
+    drawAxis(0, 1, 0, "#4ade80", "Y");
+    drawAxis(0, 0, 1, "#60a5fa", "Z");
+  }
+
+  function initLive3dCanvas() {
+    const canvas = $("#live3d-canvas");
+    if (!canvas) return;
+    live3d.canvas = canvas;
+    live3d.ctx = canvas.getContext("2d");
+    if (!live3d.inited) {
+      live3d.inited = true;
+      const stage = $("#live3d-stage");
+      stage.addEventListener("pointerdown", (e) => {
+        live3d.dragging = true;
+        live3d.dragX = e.clientX;
+        live3d.dragY = e.clientY;
+        stage.setPointerCapture(e.pointerId);
+      });
+      stage.addEventListener("pointermove", (e) => {
+        if (!live3d.dragging) return;
+        const dx = e.clientX - live3d.dragX;
+        const dy = e.clientY - live3d.dragY;
+        live3d.dragX = e.clientX;
+        live3d.dragY = e.clientY;
+        live3d.yaw += dx * 0.012;
+        live3d.pitch = Math.max(-1.25, Math.min(1.25, live3d.pitch + dy * 0.01));
+      });
+      stage.addEventListener("pointerup", () => { live3d.dragging = false; });
+      stage.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        live3d.dist = Math.max(0.45, Math.min(3.5, live3d.dist + (e.deltaY > 0 ? 0.12 : -0.12)));
+      }, { passive: false });
+    }
+    if (!live3d.raf) live3d.raf = requestAnimationFrame(renderLive3dFrame);
+  }
+
+  async function loadLive3dState() {
+    try {
+      const r = await api("/api/blender/live");
+      if (!r || r.ok === false) return;
+      const pill = $("#live3d-status-pill");
+      const st = r.status || "idle";
+      if (pill) {
+        pill.className = `live3d-pill ${st}`;
+        pill.textContent = st.toUpperCase();
+      }
+      if ($("#live3d-step")) $("#live3d-step").textContent = r.step || "Waiting for AI 3D build...";
+      if ($("#live3d-engine")) $("#live3d-engine").textContent = r.engine || "—";
+      const parts = Array.isArray(r.parts) ? r.parts : [];
+      if ($("#live3d-stats")) {
+        $("#live3d-stats").textContent = `${parts.length} parts · ${r.vertices || 0} verts · ${r.triangles || 0} tris`;
+      }
+      if ($("#live3d-parts")) {
+        $("#live3d-parts").innerHTML = parts.length
+          ? parts.map((p) => `<div class="live3d-part-row"><span class="live3d-part-left"><span class="live3d-swatch" style="background:${esc(p.color || "#94a3b8")}"></span><span>${esc(p.name)}</span></span><span class="muted">${(p.faces || []).length} tris</span></div>`).join("")
+          : `<div class="muted">No parts yet.</div>`;
+      }
+      if ($("#live3d-log")) {
+        const logs = Array.isArray(r.log) ? r.log : [];
+        $("#live3d-log").textContent = logs.length ? logs.join("\n") : "Ready — ask any AI to build a 3D model or click a Quick Live Build preset.";
+        $("#live3d-log").scrollTop = $("#live3d-log").scrollHeight;
+      }
+      if ($("#live3d-exports")) {
+        const exps = Array.isArray(r.exports) ? r.exports : [];
+        $("#live3d-exports").innerHTML = exps.length
+          ? exps.slice(0, 12).map((ex) => `<div class="live3d-part-row"><span>${esc(ex.name)}</span><span class="muted">${Math.max(1, Math.round((ex.bytes || 0) / 1024))} KB</span></div>`).join("")
+          : `<div class="muted">No exports yet.</div>`;
+      }
+
+      if (r.updatedAt && r.updatedAt !== live3d.lastUpdatedAt) {
+        const hadParts = live3d.parts.length > 0;
+        live3d.lastUpdatedAt = r.updatedAt;
+        live3d.parts = parts;
+        computeLive3dBounds(parts);
+        if (parts.length && (st === "building" || st === "ready" || !hadParts)) {
+          triggerLive3dReplay();
+        }
+      }
+    } catch {}
+  }
+
+  function startLive3dPolling() {
+    loadLive3dState();
+    if (live3d.pollTimer) clearInterval(live3d.pollTimer);
+    live3d.pollTimer = setInterval(loadLive3dState, 1000);
+  }
+
+  function stopLive3dPolling() {
+    if (live3d.pollTimer) { clearInterval(live3d.pollTimer); live3d.pollTimer = 0; }
+  }
+
   // ── Toolkit & VFX ───────────────────────────────────────────────────
   async function loadModules() {
     if (state.modules.length) return;
@@ -1416,7 +1743,11 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     const imageMeta = state.chatRefImages.map((x) => x.summary).filter(Boolean).join(" | ");
     state.chatRefImages = [];
     renderRefStrip();
-    const useBlender = state.blenderMode || attached.length > 0;
+    const wants3d = /\b(3d|model|mesh|prop|weapon|sword|crate|pillar|turret|statue|vehicle|car|gun|armor|helmet|shield|house|castle|tree|character|rig|blender|glb|obj|fbx|sculpt|asset)\b/i.test(text);
+    const useBlender = state.blenderMode || attached.length > 0 || wants3d;
+    if (wants3d && !state.blenderMode) {
+      setBlenderMode(true);
+    }
 
     state.chatMessages.push({ role: "user", content: text, images: attached, imageMeta });
     const aiMsg = { role: "assistant", content: "", tools: [], model: $("#chat-model-select")?.value || "kilo-auto/free", pending: true, completed: false };
@@ -1485,6 +1816,10 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
           const toolRes = await api("/api/chat/tool", { name: tc.name, arguments: tc.arguments || {} });
           aiMsg.tools.push({ name: tc.name, ok: !!(toolRes && toolRes.ok) });
           renderChatFeed();
+          if (String(tc.name || "").startsWith("blender_")) {
+            loadLive3dState();
+            toast("Blender 3D updated — open Live 3D Build tab to watch!");
+          }
           apiMessages.push({
             role: "tool",
             toolCallId: tc.id || `call_${step + 1}`,
@@ -1623,6 +1958,7 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
       ...PROVIDERS.map((p) => ({ title: `Launch ${p.name}`, sub: `In-App AI · ${p.tag}`, run: () => openProviderInApp(p.id) })),
       { title: "Go to AI Workspace", sub: "17 Web Providers + Swarm", run: () => switchView("workspace") },
       { title: "Built-in Blender 3D", sub: "Headless bpy & OBJ Generator", run: () => { switchView("toolkit"); const b = $('[data-tab="blender"]'); if (b) b.click(); } },
+      { title: "Live 3D Build", sub: "Watch AI Build Models in Real Time", run: () => switchView("blender-live") },
       { title: "Go to Overview", sub: "Studio Telemetry", run: () => switchView("home") },
       { title: "Go to Skills", sub: "Agent Playbooks", run: () => switchView("skills") },
       { title: "Go to Toolkit & VFX", sub: "Luau Auditor, Modules, VFX", run: () => switchView("toolkit") },
@@ -2007,6 +2343,40 @@ icon.Parent = btn`;
     if ($("#btn-blender-save-path")) $("#btn-blender-save-path").addEventListener("click", saveBlenderPath);
     if ($("#btn-blender-open-exports")) $("#btn-blender-open-exports").addEventListener("click", () => api("/api/open_folder", { folder: "blender" }));
     if ($("#btn-blender-generate")) $("#btn-blender-generate").addEventListener("click", generateBlenderPreset);
+    if ($("#btn-blender-open-live")) $("#btn-blender-open-live").addEventListener("click", () => switchView("blender-live"));
+    if ($("#btn-live3d-wire")) {
+      $("#btn-live3d-wire").addEventListener("click", () => {
+        live3d.wireframe = !live3d.wireframe;
+        $("#btn-live3d-wire").textContent = live3d.wireframe ? "Solid" : "Wireframe";
+      });
+    }
+    if ($("#btn-live3d-spin")) {
+      $("#btn-live3d-spin").addEventListener("click", () => {
+        live3d.autoRotate = !live3d.autoRotate;
+        $("#btn-live3d-spin").textContent = `Auto-Rotate: ${live3d.autoRotate ? "ON" : "OFF"}`;
+      });
+    }
+    if ($("#btn-live3d-replay")) $("#btn-live3d-replay").addEventListener("click", triggerLive3dReplay);
+    if ($("#btn-live3d-reset")) {
+      $("#btn-live3d-reset").addEventListener("click", () => { live3d.yaw = 0.72; live3d.pitch = 0.42; live3d.dist = 1.0; });
+    }
+    if ($("#btn-live3d-exports")) $("#btn-live3d-exports").addEventListener("click", () => api("/api/open_folder", { folder: "blender" }));
+    if ($("#btn-live3d-clear")) {
+      $("#btn-live3d-clear").addEventListener("click", async () => {
+        await api("/api/blender/live/clear", {});
+        live3d.parts = [];
+        live3d.lastUpdatedAt = 0;
+        loadLive3dState();
+      });
+    }
+    $$(".live3d-quick").forEach((b) =>
+      b.addEventListener("click", async () => {
+        const preset = b.dataset.preset || "crate";
+        toast(`Building ${preset} in Built-in Blender…`);
+        await api("/api/blender/generate", { preset, format: "obj" });
+        loadLive3dState();
+      })
+    );
     $("#btn-blender-copy-bpy").addEventListener("click", () => {
       navigator.clipboard.writeText($("#blender-code").textContent || "");
       toast("Copied Blender bpy script");

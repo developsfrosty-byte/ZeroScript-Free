@@ -4,6 +4,7 @@ import asyncio
 import json
 import mimetypes
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -277,6 +278,31 @@ def _build_diagnostics_payload():
     }
 
 
+_MODEL_3D_RE = re.compile(
+    r"\b(3d|model|mesh|prop|weapon|sword|crate|pillar|turret|statue|vehicle|car|gun|armor|helmet|shield|house|castle|tree|character|rig|blender|glb|obj|fbx|sculpt|asset)\b",
+    re.I,
+)
+
+
+def _prompt_wants_3d_model(messages):
+    for m in reversed(messages or []):
+        if isinstance(m, dict) and m.get("role") == "user":
+            txt = str(m.get("content") or "")
+            return bool(_MODEL_3D_RE.search(txt))
+    return False
+
+
+def _blender_live_summary():
+    st = blender_mcp._read_live_state()
+    return {
+        "status": st.get("status") or "idle",
+        "step": st.get("step") or "",
+        "preset": st.get("preset") or "",
+        "updatedAt": st.get("updatedAt") or 0,
+        "triangles": st.get("triangles") or 0,
+    }
+
+
 def _build_status_payload(force_probe=False):
     if force_probe:
         _run_studio_probe_sync()
@@ -337,6 +363,7 @@ def _build_status_payload(force_probe=False):
         "presets": skills_manager.list_presets(),
         "starterPrompts": skills_manager.BUILTIN_STARTER_PROMPTS,
         "activityStats": bridge.get_activity().get("stats", {}),
+        "blenderLive": _blender_live_summary(),
         "toolkit": {
             "gates": len(zeroscript_kit.GATES),
             "modules": len(zeroscript_kit.list_modules()),
@@ -546,6 +573,9 @@ class AppHandler(BaseHTTPRequestHandler):
 
         if path == "/api/blender/status":
             return self._send_json(200, blender_mcp.get_status())
+
+        if path == "/api/blender/live":
+            return self._send_json(200, blender_mcp.get_live_state())
 
         if path == "/api/settings":
             return self._send_json(200, {"ok": True, "settings": skills_manager.load_settings()})
@@ -810,6 +840,12 @@ class AppHandler(BaseHTTPRequestHandler):
             )
             return self._send_json(200 if res.get("ok") else 400, res)
 
+        if path == "/api/blender/live":
+            return self._send_json(200, blender_mcp.get_live_state())
+
+        if path == "/api/blender/live/clear":
+            return self._send_json(200, blender_mcp.clear_live_state())
+
         if path == "/api/icons/data":
             import base64
             rel = str(body.get("path") or body.get("file") or "").lstrip("/\\")
@@ -892,7 +928,13 @@ class AppHandler(BaseHTTPRequestHandler):
                 pid = str(body.get("profileId") or "zeroscript-free")
                 base_url = str(body.get("baseUrl") or "").strip()
                 if pid == "zeroscript-free" or not base_url:
-                    tools_list = bridge.mgr.list_tools() if getattr(bridge, "mgr", None) else []
+                    tools_list = list(bridge.mgr.list_tools()) if getattr(bridge, "mgr", None) else []
+                    existing_names = {str(t.get("name", "")) for t in tools_list}
+                    for bt in blender_mcp.TOOLS:
+                        if bt.get("name") not in existing_names:
+                            bc = dict(bt)
+                            bc["server"] = "blender"
+                            tools_list.append(bc)
                     def _tool_rank(t):
                         nm = str(t.get("name", "")).lower()
                         if nm.startswith("blender_"):
@@ -903,16 +945,17 @@ class AppHandler(BaseHTTPRequestHandler):
                     tools_list = sorted(tools_list, key=_tool_rank)
                     raw_msgs = [m for m in (body.get("messages") or []) if isinstance(m, dict)]
                     has_images = any(bool(m.get("images")) for m in raw_msgs)
-                    use_blender = bool(body.get("useBlender") or body.get("useSculta")) or has_images
+                    use_blender = bool(body.get("useBlender") or body.get("useSculta")) or has_images or _prompt_wants_3d_model(raw_msgs)
                     mode = str(body.get("mode") or "agent").strip().lower()
                     enabled_skills = [s.get("name") or s.get("id") for s in skills_manager.list_summary() if s.get("enabled")]
                     skill_note = f" Active playbooks: {', '.join(enabled_skills[:8])}." if enabled_skills else ""
                     plan_note = " PLAN MODE: Outline a concise, step-by-step plan first and avoid destructive edits until asked to execute." if mode == "plan" else ""
                     blender_note = (
-                        " BLENDER 3D ASSET MODE ACTIVE: The user attached a reference picture or enabled Built-in Blender 3D. "
-                        "Inspect the reference image carefully (shape, silhouette, proportions, materials, colors) and prefer the built-in Blender 3D MCP tools "
-                        "(blender_status, blender_create_preset, blender_create_primitive, blender_run_python, blender_export_mesh, blender_inspect_blend) to generate .blend/.glb/.obj/.fbx meshes in exports/blender/, "
-                        "or build a detailed multi-part 3D model directly in Roblox Studio Workspace using execute_luau when appropriate."
+                        " MANDATORY BUILT-IN BLENDER 3D MODE: The user requested a 3D model/asset or attached a reference image. "
+                        "You MUST use ZeroScript's built-in Blender 3D MCP tools (blender_create_preset, blender_create_primitive, blender_run_python, blender_export_mesh) "
+                        "to build and export the mesh into exports/blender/ (it streams straight to the user's Live 3D Build tab). "
+                        "Do NOT substitute crude Instance.new('Part') geometry via execute_luau unless the user explicitly asks for raw Roblox BasePart primitives. "
+                        "If calling blender_create_preset, pick the closest preset (crate, wall, sword, pillar, turret) or use blender_create_primitive / blender_run_python."
                         if use_blender else ""
                     )
                     sys_msg = (

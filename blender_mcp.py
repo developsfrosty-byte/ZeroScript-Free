@@ -22,8 +22,246 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 EXPORTS_DIR = os.path.join(HERE, "exports", "blender")
+LIVE_STATE_PATH = os.path.join(EXPORTS_DIR, "live_state.json")
+LIVE_MESH_TMP_PATH = os.path.join(EXPORTS_DIR, "live_mesh_tmp.json")
 SETTINGS_PATH = os.path.join(HERE, "app_settings.json")
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+_MAX_LIVE_TRIS = 6000
+
+_PART_COLORS = {
+    "Crate_Core": "#475569",
+    "Crate_Band_Bottom": "#38bdf8",
+    "Crate_Band_Top": "#38bdf8",
+    "Wall_Body": "#94a3b8",
+    "Sword_Blade": "#cbd5e1",
+    "Sword_Crossguard": "#f59e0b",
+    "Sword_Grip": "#78350f",
+    "Sword_Pommel": "#fbbf24",
+    "Pillar_Base": "#d6d3d1",
+    "Pillar_Shaft": "#e7e5e4",
+    "Pillar_Capital": "#d6d3d1",
+    "Turret_Base": "#334155",
+    "Turret_Housing": "#475569",
+    "Turret_Barrel_1": "#94a3b8",
+    "Turret_Barrel_2": "#94a3b8",
+}
+_FALLBACK_PALETTE = ["#38bdf8", "#a78bfa", "#34d399", "#fbbf24", "#fb7185", "#94a3b8", "#f97316"]
+
+
+def _part_color(name: str, idx: int = 0) -> str:
+    if name in _PART_COLORS:
+        return _PART_COLORS[name]
+    low = (name or "").lower()
+    if "merlon" in low or "stone" in low or "wall" in low:
+        return "#94a3b8"
+    if "blade" in low or "steel" in low or "barrel" in low:
+        return "#cbd5e1"
+    if "gold" in low or "guard" in low or "pommel" in low:
+        return "#f59e0b"
+    if "grip" in low or "wood" in low:
+        return "#78350f"
+    return _FALLBACK_PALETTE[idx % len(_FALLBACK_PALETTE)]
+
+
+def _default_live_state() -> dict:
+    return {
+        "status": "idle",
+        "step": "Waiting for AI 3D build...",
+        "tool": "",
+        "engine": "",
+        "preset": "",
+        "updatedAt": 0,
+        "exportPath": "",
+        "blendPath": "",
+        "format": "",
+        "triangles": 0,
+        "vertices": 0,
+        "parts": [],
+        "log": [],
+    }
+
+
+def _read_live_state() -> dict:
+    st = _default_live_state()
+    try:
+        if os.path.isfile(LIVE_STATE_PATH):
+            with open(LIVE_STATE_PATH, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                st.update(raw)
+    except Exception:
+        pass
+    return st
+
+
+def _write_live_state(state: dict) -> None:
+    os.makedirs(EXPORTS_DIR, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=EXPORTS_DIR, suffix=".live.tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False)
+        os.replace(tmp, LIVE_STATE_PATH)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def _serialize_parts(raw_parts: list[tuple[str, list, list]]) -> tuple[list[dict], int, int]:
+    out: list[dict] = []
+    total_tris = 0
+    total_verts = 0
+    remaining = _MAX_LIVE_TRIS
+    for idx, (name, verts, faces) in enumerate(raw_parts):
+        if remaining <= 0:
+            break
+        capped_faces = faces[:remaining]
+        remaining -= len(capped_faces)
+        clean_verts = [[round(float(x), 4), round(float(y), 4), round(float(z), 4)] for x, y, z in verts]
+        clean_faces = [[int(a), int(b), int(c)] for a, b, c in capped_faces]
+        total_verts += len(clean_verts)
+        total_tris += len(clean_faces)
+        out.append({
+            "name": str(name),
+            "color": _part_color(str(name), idx),
+            "verts": clean_verts,
+            "faces": clean_faces,
+        })
+    return out, total_verts, total_tris
+
+
+def _update_live(
+    status: str,
+    step: str,
+    tool: str | None = None,
+    engine: str | None = None,
+    preset: str | None = None,
+    export_path: str | None = None,
+    blend_path: str | None = None,
+    fmt: str | None = None,
+    parts: list[dict] | None = None,
+    log_msg: str | None = None,
+) -> dict:
+    st = _read_live_state()
+    st["status"] = status
+    st["step"] = step
+    if tool is not None:
+        st["tool"] = tool
+    if engine is not None:
+        st["engine"] = engine
+    if preset is not None:
+        st["preset"] = preset
+    if export_path is not None:
+        st["exportPath"] = export_path
+    if blend_path is not None:
+        st["blendPath"] = blend_path
+    if fmt is not None:
+        st["format"] = fmt
+    if parts is not None:
+        st["parts"] = parts
+        st["vertices"] = sum(len(p.get("verts") or []) for p in parts)
+        st["triangles"] = sum(len(p.get("faces") or []) for p in parts)
+    st["updatedAt"] = int(time.time() * 1000)
+    if log_msg:
+        stamp = time.strftime("%H:%M:%S")
+        logs = list(st.get("log") or [])
+        logs.append(f"[{stamp}] {log_msg}")
+        st["log"] = logs[-30:]
+    _write_live_state(st)
+    return st
+
+
+def _bpy_live_dump_snippet() -> str:
+    tmp_path = LIVE_MESH_TMP_PATH.replace("\\", "/")
+    return f"""
+try:
+    import json as _zs_json, bpy as _zs_bpy
+    _zs_deps = _zs_bpy.context.evaluated_depsgraph_get()
+    _zs_parts = []
+    _zs_rem = {_MAX_LIVE_TRIS}
+    for _zs_obj in _zs_bpy.context.scene.objects:
+        if _zs_obj.type != 'MESH' or _zs_rem <= 0:
+            continue
+        _zs_eval = _zs_obj.evaluated_get(_zs_deps)
+        _zs_me = _zs_eval.to_mesh()
+        _zs_me.calc_loop_triangles()
+        _zs_mw = _zs_obj.matrix_world
+        # Convert Blender Z-up -> Roblox/canvas Y-up: (x, z, -y)
+        _zs_verts = []
+        for _v in _zs_me.vertices:
+            _wv = _zs_mw @ _v.co
+            _zs_verts.append([round(float(_wv.x), 4), round(float(_wv.z), 4), round(float(-_wv.y), 4)])
+        _zs_faces = []
+        for _tri in _zs_me.loop_triangles:
+            if len(_zs_faces) >= _zs_rem:
+                break
+            _zs_faces.append([int(_tri.vertices[0]), int(_tri.vertices[1]), int(_tri.vertices[2])])
+        _zs_rem -= len(_zs_faces)
+        _zs_col = "#94a3b8"
+        if _zs_obj.data.materials and _zs_obj.data.materials[0] and _zs_obj.data.materials[0].use_nodes:
+            _bsdf = _zs_obj.data.materials[0].node_tree.nodes.get("Principled BSDF")
+            if _bsdf:
+                _rgba = _bsdf.inputs["Base Color"].default_value
+                _zs_col = "#%02x%02x%02x" % (min(255, int(_rgba[0]*255)), min(255, int(_rgba[1]*255)), min(255, int(_rgba[2]*255)))
+        _zs_parts.append({{"name": _zs_obj.name, "color": _zs_col, "verts": _zs_verts, "faces": _zs_faces}})
+        _zs_eval.to_mesh_clear()
+    with open({tmp_path!r}, "w", encoding="utf-8") as _zs_f:
+        _zs_json.dump(_zs_parts, _zs_f)
+except Exception as _zs_e:
+    print("ZS_LIVE_DUMP_ERR:", _zs_e)
+"""
+
+
+def _consume_live_mesh_tmp() -> list[dict] | None:
+    if not os.path.isfile(LIVE_MESH_TMP_PATH):
+        return None
+    try:
+        with open(LIVE_MESH_TMP_PATH, "r", encoding="utf-8") as f:
+            parts = json.load(f)
+        return parts if isinstance(parts, list) else None
+    except Exception:
+        return None
+    finally:
+        try:
+            os.remove(LIVE_MESH_TMP_PATH)
+        except OSError:
+            pass
+
+
+def get_live_state() -> dict:
+    st = _read_live_state()
+    exports: list[dict] = []
+    if os.path.isdir(EXPORTS_DIR):
+        for fn in os.listdir(EXPORTS_DIR):
+            if fn in ("live_state.json", "live_mesh_tmp.json") or fn.endswith(".live.tmp"):
+                continue
+            ext = os.path.splitext(fn)[1].lower().lstrip(".")
+            if ext not in ("glb", "obj", "fbx", "blend"):
+                continue
+            fp = os.path.join(EXPORTS_DIR, fn)
+            if not os.path.isfile(fp):
+                continue
+            try:
+                stat = os.stat(fp)
+                exports.append({
+                    "name": fn,
+                    "path": fp,
+                    "format": ext,
+                    "bytes": stat.st_size,
+                    "modifiedAt": int(stat.st_mtime * 1000),
+                })
+            except OSError:
+                continue
+    exports.sort(key=lambda x: -x["modifiedAt"])
+    return {"ok": True, **st, "exports": exports[:25]}
+
+
+def clear_live_state() -> dict:
+    st = _default_live_state()
+    st["updatedAt"] = int(time.time() * 1000)
+    _write_live_state(st)
+    return {"ok": True, **st}
 
 
 # ── Blender Executable Discovery ────────────────────────────────────────────
@@ -451,11 +689,14 @@ def create_preset(preset: str, filename: str | None = None, fmt: str = "glb", ov
 
     exe = find_blender_executable(override_path)
     if exe:
-        code = build_preset_bpy(p, out_base, ext)
+        _update_live("building", f"Running Blender headless preset '{p}'...", tool="blender_create_preset", engine="blender-headless", preset=p, fmt=ext, parts=[], log_msg=f"Starting headless Blender preset '{p}' -> {slug}.{ext}")
+        code = build_preset_bpy(p, out_base, ext) + _bpy_live_dump_snippet()
         rc, out, err = _run_bpy_script(exe, code, timeout=120)
         exp_file = f"{out_base}.{ext}"
         blend_file = f"{out_base}.blend"
         if rc == 0 and os.path.isfile(exp_file):
+            live_parts = _consume_live_mesh_tmp()
+            _update_live("ready", f"Exported {os.path.basename(exp_file)}", tool="blender_create_preset", engine="blender-headless", preset=p, export_path=exp_file, blend_path=blend_file if os.path.isfile(blend_file) else "", fmt=ext, parts=live_parts, log_msg=f"Exported {os.path.basename(exp_file)} ({os.path.getsize(exp_file)} bytes)")
             return {
                 "ok": True,
                 "engine": "blender-headless",
@@ -467,11 +708,17 @@ def create_preset(preset: str, filename: str | None = None, fmt: str = "glb", ov
                 "bytes": os.path.getsize(exp_file),
                 "stdout": out[-1200:],
             }
-        return {"ok": False, "error": f"Blender failed (exit {rc}): {(err or out)[-600:]}"}
+        err_msg = f"Blender failed (exit {rc}): {(err or out)[-600:]}"
+        _update_live("error", err_msg[:220], tool="blender_create_preset", engine="blender-headless", preset=p, log_msg=err_msg[:220])
+        return {"ok": False, "error": err_msg}
 
     # Built-in pure-Python fallback -> watertight OBJ ready for Studio Importer
     obj_path = f"{out_base}.obj"
-    tris = _write_obj(obj_path, _fallback_preset_parts(p))
+    raw_parts = _fallback_preset_parts(p)
+    live_parts, _, _ = _serialize_parts(raw_parts)
+    _update_live("building", f"Constructing {len(raw_parts)} parts for '{p}'...", tool="blender_create_preset", engine="builtin-python-fallback", preset=p, fmt="obj", parts=live_parts, log_msg=f"Building '{p}' ({len(raw_parts)} parts) via built-in OBJ fallback")
+    tris = _write_obj(obj_path, raw_parts)
+    _update_live("ready", f"Exported {os.path.basename(obj_path)}", tool="blender_create_preset", engine="builtin-python-fallback", preset=p, export_path=obj_path, blend_path="", fmt="obj", parts=live_parts, log_msg=f"Exported {os.path.basename(obj_path)} ({tris} tris, {os.path.getsize(obj_path)} bytes)")
     return {
         "ok": True,
         "engine": "builtin-python-fallback",
@@ -539,10 +786,16 @@ else:
     bpy.ops.export_scene.fbx(filepath={exp_file!r}, use_selection=True, axis_forward='-Z', axis_up='Y')
 print("EXPORTED", {exp_file!r})
 """
-        rc, out, err = _run_bpy_script(exe, bpy_code, timeout=90)
+        rc, out, err = _run_bpy_script(exe, bpy_code + _bpy_live_dump_snippet(), timeout=90)
         if rc == 0 and os.path.isfile(f"{out_base}.{ext}"):
-            return {"ok": True, "engine": "blender-headless", "exportPath": f"{out_base}.{ext}", "blendPath": f"{out_base}.blend", "format": ext}
-        return {"ok": False, "error": f"Blender error (exit {rc}): {(err or out)[-600:]}"}
+            live_parts = _consume_live_mesh_tmp()
+            exp_file = f"{out_base}.{ext}"
+            blend_file = f"{out_base}.blend"
+            _update_live("ready", f"Exported {os.path.basename(exp_file)}", tool="blender_create_primitive", engine="blender-headless", preset=sh, export_path=exp_file, blend_path=blend_file if os.path.isfile(blend_file) else "", fmt=ext, parts=live_parts, log_msg=f"Created primitive '{slug}' -> {os.path.basename(exp_file)}")
+            return {"ok": True, "engine": "blender-headless", "exportPath": exp_file, "blendPath": blend_file, "format": ext}
+        err_msg = f"Blender error (exit {rc}): {(err or out)[-600:]}"
+        _update_live("error", err_msg[:220], tool="blender_create_primitive", engine="blender-headless", preset=sh, log_msg=err_msg[:220])
+        return {"ok": False, "error": err_msg}
 
     obj_path = f"{out_base}.obj"
     if sh in ("box", "cube"):
@@ -551,18 +804,21 @@ print("EXPORTED", {exp_file!r})
         part = (slug, *_cyl_mesh(lx, ly, lz, min(sx, sz) / 2.0, sy, 16, "y"))
     else:
         part = (slug, *_sphere_mesh(lx, ly, lz, max(sx, sy, sz) / 2.0, 14, 10))
+    live_parts, _, _ = _serialize_parts([part])
+    _update_live("building", f"Constructing primitive '{slug}'...", tool="blender_create_primitive", engine="builtin-python-fallback", preset=sh, fmt="obj", parts=live_parts, log_msg=f"Building primitive '{slug}' ({sh})")
     tris = _write_obj(obj_path, [part])
+    _update_live("ready", f"Exported {os.path.basename(obj_path)}", tool="blender_create_primitive", engine="builtin-python-fallback", preset=sh, export_path=obj_path, blend_path="", fmt="obj", parts=live_parts, log_msg=f"Exported {os.path.basename(obj_path)} ({tris} tris)")
     return {"ok": True, "engine": "builtin-python-fallback", "exportPath": obj_path, "format": "obj", "triangles": tris}
 
 
 def run_blender_python(code: str, export_filename: str | None = None, override_path: str | None = None) -> dict:
     exe = find_blender_executable(override_path)
     if not exe:
-        return {
-            "ok": False,
-            "error": "Blender executable not found. Install Blender or set its path in Studio Tools > Blender 3D, or use blender_create_preset / blender_create_primitive.",
-        }
+        err_msg = "Blender executable not found. Install Blender or set its path in Studio Tools > Blender 3D, or use blender_create_preset / blender_create_primitive."
+        _update_live("error", "Blender not installed for custom bpy", tool="blender_run_python", engine="none", log_msg=err_msg)
+        return {"ok": False, "error": err_msg}
     os.makedirs(EXPORTS_DIR, exist_ok=True)
+    _update_live("building", "Executing custom Blender Python (bpy)...", tool="blender_run_python", engine="blender-headless", preset="custom", log_msg=f"Running custom bpy script ({len(str(code or ''))} chars)")
     header = f"import os, bpy\nEXPORTS_DIR = {EXPORTS_DIR!r}\nos.makedirs(EXPORTS_DIR, exist_ok=True)\n"
     footer = ""
     if export_filename:
@@ -574,13 +830,19 @@ def run_blender_python(code: str, export_filename: str | None = None, override_p
             footer = f"\nif hasattr(bpy.ops.wm, 'obj_export'): bpy.ops.wm.obj_export(filepath={exp_path!r}, forward_axis='NEGATIVE_Z', up_axis='Y')\nelse: bpy.ops.export_scene.obj(filepath={exp_path!r})\nprint('ZS_EXPORT:', {exp_path!r})\n"
         elif ext == "fbx":
             footer = f"\nbpy.ops.export_scene.fbx(filepath={exp_path!r}, axis_forward='-Z', axis_up='Y')\nprint('ZS_EXPORT:', {exp_path!r})\n"
-    rc, out, err = _run_bpy_script(exe, header + str(code or "") + footer, timeout=120)
+    rc, out, err = _run_bpy_script(exe, header + str(code or "") + footer + _bpy_live_dump_snippet(), timeout=120)
+    final_exp = _safe_export_path(export_filename) if export_filename and rc == 0 else ""
+    if rc == 0:
+        live_parts = _consume_live_mesh_tmp()
+        _update_live("ready", f"bpy finished{f' -> {os.path.basename(final_exp)}' if final_exp else ''}", tool="blender_run_python", engine="blender-headless", preset="custom", export_path=final_exp, fmt=os.path.splitext(final_exp)[1].lstrip(".") if final_exp else "", parts=live_parts, log_msg=f"Custom bpy completed{f': {os.path.basename(final_exp)}' if final_exp else ''}")
+    else:
+        _update_live("error", (err or out)[-220:] or f"Blender exit {rc}", tool="blender_run_python", engine="blender-headless", log_msg=f"bpy failed (exit {rc})")
     return {
         "ok": rc == 0,
         "exitCode": rc,
         "stdout": out[-4000:],
         "stderr": err[-2000:],
-        "exportPath": _safe_export_path(export_filename) if export_filename and rc == 0 else "",
+        "exportPath": final_exp,
     }
 
 
@@ -596,6 +858,7 @@ def export_blend(blend_path: str, output_filename: str | None = None, fmt: str =
         ext = "glb"
     base = os.path.splitext(os.path.basename(output_filename or src))[0]
     exp_path = _safe_export_path(f"{base}.{ext}").replace("\\", "/")
+    _update_live("building", f"Exporting {os.path.basename(src)} -> .{ext}...", tool="blender_export_mesh", engine="blender-headless", fmt=ext, log_msg=f"Exporting {os.path.basename(src)} -> {os.path.basename(exp_path)}")
     script = f"""import bpy
 bpy.ops.wm.open_mainfile(filepath={src.replace(chr(92), '/')!r})
 bpy.ops.object.select_all(action='SELECT')
@@ -610,10 +873,14 @@ else:
     bpy.ops.export_scene.fbx(filepath={exp_path!r}, use_selection=True, axis_forward='-Z', axis_up='Y')
 print('ZS_EXPORT:', {exp_path!r})
 """
-    rc, out, err = _run_bpy_script(exe, script, timeout=120)
+    rc, out, err = _run_bpy_script(exe, script + _bpy_live_dump_snippet(), timeout=120)
     if rc == 0 and os.path.isfile(exp_path):
+        live_parts = _consume_live_mesh_tmp()
+        _update_live("ready", f"Exported {os.path.basename(exp_path)}", tool="blender_export_mesh", engine="blender-headless", export_path=exp_path, blend_path=src, fmt=ext, parts=live_parts, log_msg=f"Exported {os.path.basename(exp_path)}")
         return {"ok": True, "exportPath": exp_path, "format": ext, "bytes": os.path.getsize(exp_path)}
-    return {"ok": False, "error": (err or out)[-800:] or f"Blender exit {rc}"}
+    err_msg = (err or out)[-800:] or f"Blender exit {rc}"
+    _update_live("error", err_msg[:220], tool="blender_export_mesh", engine="blender-headless", log_msg=err_msg[:220])
+    return {"ok": False, "error": err_msg}
 
 
 def inspect_blend(blend_path: str) -> dict:
