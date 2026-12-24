@@ -622,7 +622,8 @@ html, body {
   border: 1px solid var(--border); color: var(--text-2); font-size: 11px; cursor: pointer;
 }
 .astro-auto-btn.active { border-color: rgba(34, 197, 94, 0.4); color: var(--text); background: rgba(34, 197, 94, 0.1); }
-.astro-auto-btn.sculta-on { border-color: rgba(56, 189, 248, 0.55); color: #bae6fd; background: rgba(56, 189, 248, 0.14); }
+.astro-auto-btn.sculta-on,
+.astro-auto-btn.blender-on { border-color: rgba(249, 115, 22, 0.58); color: #fed7aa; background: rgba(249, 115, 22, 0.16); }
 .astro-composer.drag-over { border-color: #38bdf8; box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.25); }
 .fc-attach-btn {
   display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px;
@@ -645,9 +646,10 @@ html, body {
   border: none; background: rgba(0, 0, 0, 0.78); color: #fff; font-size: 11px; line-height: 1;
   cursor: pointer; display: grid; place-items: center;
 }
-.ref-sculta-tag {
-  font-size: 11px; color: #7dd3fc; background: rgba(56, 189, 248, 0.12);
-  border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 99px; padding: 3px 9px; font-weight: 600;
+.ref-sculta-tag,
+.ref-blender-tag {
+  font-size: 11px; color: #fdba74; background: rgba(249, 115, 22, 0.14);
+  border: 1px solid rgba(249, 115, 22, 0.38); border-radius: 99px; padding: 3px 9px; font-weight: 600;
 }
 .chat-ref-gallery { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; justify-content: flex-end; }
 .chat-ref-gallery img {

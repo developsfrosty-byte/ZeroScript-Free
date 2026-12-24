@@ -690,7 +690,7 @@ pub async fn send_turn(
                         }
                         parts.push(json!({
                             "type": "text",
-                            "text": if txt.is_empty() { "Build this reference object using Sculta 3D in Roblox Studio." } else { txt }
+                            "text": if txt.is_empty() { "Build this reference object using Built-in Blender 3D for Roblox Studio." } else { txt }
                         }));
                         msg_list.push(json!({ "role": "user", "content": parts }));
                     } else {
@@ -939,7 +939,7 @@ pub async fn send_turn(
                     if !imgs.is_empty() {
                         let mut parts = vec![json!({
                             "type": "text",
-                            "text": if txt.is_empty() { "Build this reference object using Sculta 3D in Roblox Studio." } else { txt }
+                            "text": if txt.is_empty() { "Build this reference object using Built-in Blender 3D for Roblox Studio." } else { txt }
                         })];
                         for u in imgs {
                             parts.push(json!({ "type": "image_url", "image_url": { "url": u } }));

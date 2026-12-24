@@ -773,7 +773,10 @@ def _read_config():
                 return cfg
         except Exception as e:
             log(f"config.json unreadable ({e}) - starting from a fresh one", "yl")
-    return {"mcpServers": {PRIMARY_SERVER_ID: {"command": "launch_studio_mcp.py", "args": []}}}
+    return {"mcpServers": {
+        PRIMARY_SERVER_ID: {"command": "launch_studio_mcp.py", "args": []},
+        "blender": {"command": "blender_mcp.py", "args": []},
+    }}
 
 
 def _write_config(cfg):

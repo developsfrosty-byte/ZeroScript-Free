@@ -32,6 +32,7 @@ if sys.stderr is None:
         sys.stderr = open(os.devnull, "w", encoding="utf-8", errors="replace")
 
 import bridge  # noqa: E402
+import blender_mcp  # noqa: E402
 import macos_extras  # noqa: E402
 import skills_manager  # noqa: E402
 import zeroscript_kit  # noqa: E402
@@ -256,6 +257,19 @@ def _build_diagnostics_payload():
         "detail": f"{len(zeroscript_kit.GATES)} static gates, {mods_count} Luau modules, 12 genre style guides & {len(zeroscript_kit.memory_list())} memory record(s) ready.",
     })
 
+    # 8. Built-in Blender 3D MCP
+    bl = blender_mcp.get_status()
+    checks.append({
+        "id": "blender",
+        "title": "Built-in Blender 3D MCP",
+        "status": "ok" if bl.get("installed") else "warn",
+        "detail": (
+            f"{bl.get('version')} detected at {bl.get('path')} (headless .blend/.glb/.obj/.fbx export ready)."
+            if bl.get("installed")
+            else "Blender executable not detected yet — built-in pure-Python watertight .obj fallback generator is active."
+        ),
+    })
+
     return {
         "ok": True,
         "ts": time.strftime("%H:%M:%S"),
@@ -411,6 +425,7 @@ def _open_folder(which):
         "logs": bridge.LOGS_DIR,
         "extension": EXT_DIR,
         "audiolab": os.path.join(HERE, "audiolab"),
+        "blender": blender_mcp.EXPORTS_DIR,
         "root": HERE,
     }
     target = mapping.get(which)
@@ -529,41 +544,8 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/skills":
             return self._send_json(200, {"ok": True, "skills": skills_manager.list_skills(include_content=True)})
 
-        if path == "/api/auth/local":
-            body = self._read_json()
-            ap = os.path.join(HERE, "auth_profile.json")
-            existing = {}
-            try:
-                existing = json.load(open(ap, "r", encoding="utf-8"))
-            except Exception:
-                pass
-            prof = {
-                "signedIn": True,
-                "provider": "local",
-                "name": str(body.get("name") or "Builder").strip() or "Builder",
-                "email": str(body.get("email") or "").strip(),
-                "picture": "",
-                "clientId": existing.get("clientId", ""),
-            }
-            with open(ap, "w", encoding="utf-8") as f:
-                json.dump(prof, f, indent=2)
-            return self._send_json(200, {"ok": True, "profile": prof})
-
-        if path == "/api/auth/logout":
-            ap = os.path.join(HERE, "auth_profile.json")
-            existing = {}
-            try:
-                existing = json.load(open(ap, "r", encoding="utf-8"))
-            except Exception:
-                pass
-            prof = {"signedIn": False, "provider": "", "name": "", "email": "", "picture": "", "clientId": existing.get("clientId", "")}
-            with open(ap, "w", encoding="utf-8") as f:
-                json.dump(prof, f, indent=2)
-            return self._send_json(200, {"ok": True, "profile": prof})
-
-        if path == "/api/auth/google":
-            webbrowser.open("https://accounts.google.com/ServiceLogin")
-            return self._send_json(200, {"ok": True, "opened": True})
+        if path == "/api/blender/status":
+            return self._send_json(200, blender_mcp.get_status())
 
         if path == "/api/settings":
             return self._send_json(200, {"ok": True, "settings": skills_manager.load_settings()})
@@ -607,7 +589,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 with urllib.request.urlopen(req, timeout=8) as resp:
                     rel = json.loads(resp.read().decode("utf-8", errors="replace"))
                 tag = str(rel.get("tag_name") or "")
-                cur = "2.0.2"
+                cur = "2.3.0"
                 def _sv(v):
                     p = v.lstrip("vV").split("-", 1)[0].split(".")
                     return tuple(int(x) if x.isdigit() else 0 for x in (p + ["0", "0", "0"])[:3])
@@ -620,7 +602,7 @@ class AppHandler(BaseHTTPRequestHandler):
                     "htmlUrl": rel.get("html_url") or "https://github.com/developsfrosty-byte/ZeroScript-Free/releases",
                 })
             except Exception as exc:
-                return self._send_json(200, {"ok": False, "currentVersion": "2.0.2", "updateAvailable": False, "error": str(exc)})
+                return self._send_json(200, {"ok": False, "currentVersion": "2.3.0", "updateAvailable": False, "error": str(exc)})
 
         if path == "/api/toolkit/summary":
             sg = zeroscript_kit.get_style_guide()
@@ -792,7 +774,7 @@ class AppHandler(BaseHTTPRequestHandler):
             if body.get("clear"):
                 zeroscript_kit.memory_clear()
                 return self._send_json(200, {"ok": True, "records": []})
-            ok, err = zeroscript_kit.memory_delete(body.get("id"))
+            ok, err = zeroscript_kit.memory_delete(body.get("id") or body.get("key"))
             if not ok:
                 return self._send_json(404, {"ok": False, "error": err})
             return self._send_json(200, {"ok": True, "records": zeroscript_kit.memory_list()})
@@ -810,8 +792,42 @@ class AppHandler(BaseHTTPRequestHandler):
                 return self._send_json(404, {"ok": False, "error": res})
             return self._send_json(200, {"ok": True, "customPrompts": res, "settings": skills_manager.load_settings()})
 
+        if path == "/api/blender/status":
+            return self._send_json(200, blender_mcp.get_status(body.get("path")))
+
+        if path == "/api/blender/set_path":
+            raw_path = str(body.get("path") or "").strip().strip('"')
+            if raw_path and not os.path.isfile(raw_path):
+                return self._send_json(400, {"ok": False, "error": f"Blender executable not found at: {raw_path}"})
+            skills_manager.save_settings({"blenderPath": raw_path})
+            return self._send_json(200, blender_mcp.get_status(raw_path or None))
+
+        if path == "/api/blender/generate":
+            res = blender_mcp.create_preset(
+                str(body.get("preset") or "crate"),
+                filename=body.get("filename") or None,
+                fmt=str(body.get("format") or "glb"),
+            )
+            return self._send_json(200 if res.get("ok") else 400, res)
+
+        if path == "/api/icons/data":
+            import base64
+            rel = str(body.get("path") or body.get("file") or "").lstrip("/\\")
+            if not rel or ".." in rel or "/" in rel.replace("\\", "/") and not rel.replace("\\", "/").startswith("ui_icons/"):
+                if ".." in rel or os.path.isabs(rel):
+                    return self._send_json(400, {"ok": False, "error": "invalid icon path"})
+            if rel.startswith("ui_icons/"):
+                rel = rel[len("ui_icons/"):]
+            fpath = os.path.abspath(os.path.join(HERE, "ui_icons", *rel.replace("\\", "/").split("/")))
+            icons_root = os.path.abspath(os.path.join(HERE, "ui_icons"))
+            if not fpath.startswith(icons_root + os.sep) or not os.path.isfile(fpath):
+                return self._send_json(404, {"ok": False, "error": "icon not found"})
+            ctype, _ = mimetypes.guess_type(fpath)
+            with open(fpath, "rb") as f:
+                b64 = base64.b64encode(f.read()).decode("ascii")
+            return self._send_json(200, {"ok": True, "dataUrl": f"data:{ctype or 'image/png'};base64,{b64}"})
+
         if path == "/api/auth/local":
-            body = self._read_json()
             ap = os.path.join(HERE, "auth_profile.json")
             existing = {}
             try:
@@ -877,27 +893,35 @@ class AppHandler(BaseHTTPRequestHandler):
                 base_url = str(body.get("baseUrl") or "").strip()
                 if pid == "zeroscript-free" or not base_url:
                     tools_list = bridge.mgr.list_tools() if getattr(bridge, "mgr", None) else []
-                    # Prioritize Sculta 3D tools first when building 3D assets
-                    tools_list = sorted(
-                        tools_list,
-                        key=lambda t: (0 if "sculta" in str(t.get("name", "")).lower() else 1),
-                    )
+                    def _tool_rank(t):
+                        nm = str(t.get("name", "")).lower()
+                        if nm.startswith("blender_"):
+                            return 0
+                        if nm in ("execute_luau", "multi_edit", "search_game_tree", "inspect_instance", "script_read", "script_search", "script_grep", "get_console_output", "screen_capture", "start_stop_play", "list_place"):
+                            return 1
+                        return 2
+                    tools_list = sorted(tools_list, key=_tool_rank)
                     raw_msgs = [m for m in (body.get("messages") or []) if isinstance(m, dict)]
                     has_images = any(bool(m.get("images")) for m in raw_msgs)
-                    use_sculta = bool(body.get("useSculta")) or has_images
-                    sculta_note = (
-                        " SCULTA 3D ASSET MODE ACTIVE: The user attached a reference picture or enabled Sculta 3D. "
-                        "Inspect the reference image carefully (shape, silhouette, proportions, materials, colors) and MUST use Sculta 3D MCP tools "
-                        "(any sculta_* / mesh / boolean / export tools in your tool list) to create the 3D object/asset and import/place it into Roblox Studio Workspace. "
-                        "If Sculta MCP tools are not yet connected, build a detailed multi-part 3D model matching the reference directly in Workspace using execute_luau and mention that connecting Sculta 3D in Studio Tools unlocks direct .glb/.obj mesh export."
-                        if use_sculta else ""
+                    use_blender = bool(body.get("useBlender") or body.get("useSculta")) or has_images
+                    mode = str(body.get("mode") or "agent").strip().lower()
+                    enabled_skills = [s.get("name") or s.get("id") for s in skills_manager.list_summary() if s.get("enabled")]
+                    skill_note = f" Active playbooks: {', '.join(enabled_skills[:8])}." if enabled_skills else ""
+                    plan_note = " PLAN MODE: Outline a concise, step-by-step plan first and avoid destructive edits until asked to execute." if mode == "plan" else ""
+                    blender_note = (
+                        " BLENDER 3D ASSET MODE ACTIVE: The user attached a reference picture or enabled Built-in Blender 3D. "
+                        "Inspect the reference image carefully (shape, silhouette, proportions, materials, colors) and prefer the built-in Blender 3D MCP tools "
+                        "(blender_status, blender_create_preset, blender_create_primitive, blender_run_python, blender_export_mesh, blender_inspect_blend) to generate .blend/.glb/.obj/.fbx meshes in exports/blender/, "
+                        "or build a detailed multi-part 3D model directly in Roblox Studio Workspace using execute_luau when appropriate."
+                        if use_blender else ""
                     )
                     sys_msg = (
-                        f"You are ZeroScript, an autonomous Roblox Studio AI coding & 3D asset agent. "
+                        f"You are ZeroScript, an autonomous Roblox Studio AI coding & Blender 3D asset agent. "
                         f"Studio connected: {bool(st.get('place'))}. MCP tools available: {len(tools_list)}. "
-                        f"Reasoning effort: {body.get('reasoningLevel') or settings_obj.get('reasoningLevel') or 'medium'}. "
-                        f"When building or editing in Roblox Studio, invoke the Roblox Studio MCP tools directly, then finish with a clear 1-2 sentence completion summary."
-                        f"{sculta_note} "
+                        f"Reasoning effort: {body.get('reasoningLevel') or settings_obj.get('reasoningLevel') or 'medium'}."
+                        f"{skill_note}{plan_note} "
+                        f"When building or editing in Roblox Studio, invoke the Roblox Studio or Blender 3D MCP tools directly, then finish with a clear 1-2 sentence completion summary."
+                        f"{blender_note} "
                         f"{settings_obj.get('globalPrompt') or ''}"
                     )
                     msgs = [{"role": "system", "content": sys_msg}]
@@ -905,8 +929,35 @@ class AppHandler(BaseHTTPRequestHandler):
                         role = m.get("role", "user")
                         txt = str(m.get("content") or "")
                         imgs = m.get("images") if isinstance(m.get("images"), list) else []
-                        if role == "user" and imgs:
-                            parts = [{"type": "text", "text": txt or "Build this reference object using Sculta 3D in Roblox Studio."}]
+                        if role == "assistant" and isinstance(m.get("toolCalls"), list) and m.get("toolCalls"):
+                            msgs.append({
+                                "role": "assistant",
+                                "content": txt or None,
+                                "tool_calls": [
+                                    {
+                                        "id": str(tc.get("id") or f"call_{idx + 1}"),
+                                        "type": "function",
+                                        "function": {
+                                            "name": str(tc.get("name") or ""),
+                                            "arguments": json.dumps(tc.get("arguments") or {}),
+                                        },
+                                    }
+                                    for idx, tc in enumerate(m.get("toolCalls") or [])
+                                    if isinstance(tc, dict) and tc.get("name")
+                                ],
+                            })
+                        elif role == "tool":
+                            if m.get("fromFallback"):
+                                msgs.append({"role": "user", "content": f"Tool output for {m.get('name') or 'tool'}:\n{txt}"})
+                            else:
+                                msgs.append({
+                                    "role": "tool",
+                                    "tool_call_id": str(m.get("toolCallId") or "call_1"),
+                                    "name": str(m.get("name") or ""),
+                                    "content": txt,
+                                })
+                        elif role == "user" and imgs:
+                            parts = [{"type": "text", "text": txt or "Build this reference object using Built-in Blender 3D for Roblox Studio."}]
                             for u in imgs[:4]:
                                 if isinstance(u, str) and u.startswith("data:image/"):
                                     parts.append({"type": "image_url", "image_url": {"url": u}})
@@ -929,7 +980,7 @@ class AppHandler(BaseHTTPRequestHandler):
                                     "parameters": t.get("inputSchema") or {"type": "object", "properties": {}},
                                 },
                             }
-                            for t in tools_list[:20]
+                            for t in tools_list[:48]
                             if t.get("name")
                         ]
                     kilo_headers = {
@@ -1014,9 +1065,13 @@ class AppHandler(BaseHTTPRequestHandler):
                 return self._send_json(400, {"ok": False, "error": str(e)})
 
         if path == "/api/chat/tool":
-            name = str(body.get("name") or "").strip()
+            name = str(body.get("name") or body.get("tool") or "").strip()
             args = body.get("arguments") if isinstance(body.get("arguments"), dict) else {}
             try:
+                if name.startswith("blender_"):
+                    t0 = time.time()
+                    ok, res = blender_mcp._dispatch(name, args)
+                    return self._send_json(200, {"ok": ok, "text": json.dumps(res)[:18000], "elapsedMs": int((time.time() - t0) * 1000)})
                 if name in ("list_commands", "list_tools"):
                     items = [{"name": t.get("name"), "description": t.get("description")} for t in bridge.mgr.list_tools()]
                     return self._send_json(200, {"ok": True, "text": json.dumps(items)[:18000]})
@@ -1029,6 +1084,12 @@ class AppHandler(BaseHTTPRequestHandler):
                     return self._send_json(200, {"ok": bool(res.get("ok", True)), "text": json.dumps(res)[:18000]})
                 if name == "route_skills":
                     res = zeroscript_kit.route_skills(args.get("query") or "", limit=args.get("limit") or 4)
+                    return self._send_json(200, {"ok": bool(res.get("ok", True)), "text": json.dumps(res)[:18000]})
+                if name == "get_style_guide":
+                    res = zeroscript_kit.get_style_guide(args.get("genre"))
+                    return self._send_json(200, {"ok": bool(res.get("ok", True)), "text": json.dumps(res)[:18000]})
+                if name == "diagnose_bug":
+                    res = zeroscript_kit.diagnose_bug(args.get("query") or "")
                     return self._send_json(200, {"ok": bool(res.get("ok", True)), "text": json.dumps(res)[:18000]})
                 if name == "read_skill":
                     sk = skills_manager.get_skill(args.get("skill_id") or args.get("name") or "")
@@ -1065,7 +1126,7 @@ class AppHandler(BaseHTTPRequestHandler):
 
         if path == "/api/audiolab/config":
             settings_obj = skills_manager.load_settings()
-            if body.get("action") == "save":
+            if body.get("action") == "save" or ("apiKey" in body and body.get("apiKey") is not None):
                 settings_obj = skills_manager.save_settings({"elevenLabsApiKey": str(body.get("apiKey") or "").strip()})
             resolved = macos_extras.resolve_elevenlabs_key(HERE, settings_obj)
             return self._send_json(200, {
@@ -1156,7 +1217,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 return self._send_json(500, {"ok": False, "error": str(e)})
 
         if path == "/api/open_folder":
-            which = str(body.get("folder") or "").strip().lower()
+            which = str(body.get("folder") or body.get("which") or "").strip().lower()
             ok, err = _open_folder(which)
             if not ok:
                 return self._send_json(400, {"ok": False, "error": err})

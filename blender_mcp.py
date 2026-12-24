@@ -1,0 +1,805 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""ZeroScript Built-in Blender MCP Server (stdio JSON-RPC 2.0).
+
+Auto-detects an installed Blender executable on Windows/macOS/Linux to run
+real headless bpy modeling, inspection, and glTF/OBJ/FBX export for Roblox
+Studio. When Blender is not installed yet, preset and primitive builders fall
+back cleanly to a built-in pure-Python watertight OBJ + Roblox Luau exporter
+so the ZeroScript 3D pipeline works out of the box with zero npm/Sculta deps.
+"""
+from __future__ import annotations
+
+import glob
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+EXPORTS_DIR = os.path.join(HERE, "exports", "blender")
+SETTINGS_PATH = os.path.join(HERE, "app_settings.json")
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+
+
+# ── Blender Executable Discovery ────────────────────────────────────────────
+
+def _read_saved_blender_path() -> str:
+    try:
+        if os.path.isfile(SETTINGS_PATH):
+            with open(SETTINGS_PATH, "r", encoding="utf-8") as f:
+                cfg = json.load(f)
+            if isinstance(cfg, dict):
+                return str(cfg.get("blenderPath") or "").strip().strip('"')
+    except Exception:
+        pass
+    return ""
+
+
+def find_blender_executable(override: str | None = None) -> str | None:
+    candidates: list[str] = []
+    for raw in (override, os.environ.get("ZS_BLENDER_PATH"), _read_saved_blender_path()):
+        p = str(raw or "").strip().strip('"')
+        if p:
+            candidates.append(p)
+
+    which_hit = shutil.which("blender")
+    if which_hit:
+        candidates.append(which_hit)
+
+    if sys.platform == "win32":
+        for var in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+            base = os.environ.get(var) or ""
+            if not base:
+                continue
+            for pat in (
+                os.path.join(base, "Blender Foundation", "Blender*", "blender.exe"),
+                os.path.join(base, "Programs", "Blender Foundation", "Blender*", "blender.exe"),
+                os.path.join(base, "Steam", "steamapps", "common", "Blender", "blender.exe"),
+            ):
+                hits = sorted(glob.glob(pat), reverse=True)
+                candidates.extend(hits)
+    elif sys.platform == "darwin":
+        candidates.extend([
+            "/Applications/Blender.app/Contents/MacOS/Blender",
+            os.path.expanduser("~/Applications/Blender.app/Contents/MacOS/Blender"),
+        ])
+    else:
+        candidates.extend(["/usr/bin/blender", "/usr/local/bin/blender", "/snap/bin/blender"])
+
+    seen: set[str] = set()
+    for c in candidates:
+        norm = os.path.normcase(os.path.abspath(c))
+        if norm in seen:
+            continue
+        seen.add(norm)
+        if os.path.isfile(c):
+            return c
+    return None
+
+
+def get_blender_version(exe: str | None) -> str:
+    if not exe:
+        return ""
+    try:
+        kwargs = {"capture_output": True, "text": True, "timeout": 10}
+        if sys.platform == "win32":
+            kwargs["creationflags"] = _NO_WINDOW
+        res = subprocess.run([exe, "--version"], **kwargs)
+        first = (res.stdout or "").splitlines()
+        return first[0].strip() if first else ""
+    except Exception:
+        return ""
+
+
+def get_status(override_path: str | None = None) -> dict:
+    exe = find_blender_executable(override_path)
+    ver = get_blender_version(exe) if exe else ""
+    os.makedirs(EXPORTS_DIR, exist_ok=True)
+    return {
+        "ok": True,
+        "installed": bool(exe),
+        "mode": "blender-headless" if exe else "builtin-python-fallback",
+        "path": exe or "",
+        "version": ver or ("Not installed (built-in OBJ/Luau generator active)" if not exe else "Blender"),
+        "exportsDir": EXPORTS_DIR,
+        "presets": list(PRESET_META.keys()),
+    }
+
+
+def _safe_slug(name: str, fallback: str = "asset") -> str:
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(name or "").strip()).strip("_")
+    return slug[:64] or fallback
+
+
+def _safe_export_path(filename: str) -> str:
+    os.makedirs(EXPORTS_DIR, exist_ok=True)
+    clean = os.path.basename(str(filename or "asset.glb").strip())
+    if not clean or clean in (".", ".."):
+        clean = "asset.glb"
+    return os.path.abspath(os.path.join(EXPORTS_DIR, clean))
+
+
+def _resolve_blend_path(path: str) -> str:
+    raw = str(path or "").strip()
+    if not raw:
+        raise ValueError("A .blend file path is required.")
+    if os.path.isabs(raw):
+        return os.path.abspath(raw)
+    return os.path.abspath(os.path.join(EXPORTS_DIR, raw))
+
+
+# ── Headless Blender Preset bpy Scripts ─────────────────────────────────────
+
+PRESET_META = {
+    "crate": {"label": "Low-Poly Sci-Fi Supply Crate", "filename": "scifi_crate", "dims": (4.0, 4.0, 4.0)},
+    "wall": {"label": "Modular Castle Battlement Wall", "filename": "castle_wall", "dims": (12.0, 10.0, 2.0)},
+    "sword": {"label": "Stylized Fantasy Greatsword", "filename": "greatsword", "dims": (2.6, 8.2, 0.55)},
+    "pillar": {"label": "Architectural Temple Pillar", "filename": "temple_pillar", "dims": (3.6, 14.0, 3.6)},
+    "turret": {"label": "Heavy Mech Defense Turret", "filename": "mech_turret", "dims": (3.4, 3.2, 5.2)},
+}
+
+
+def build_preset_bpy(preset: str, out_base: str, fmt: str = "glb") -> str:
+    p = preset if preset in PRESET_META else "crate"
+    blend_path = f"{out_base}.blend".replace("\\", "/")
+    exp_path = f"{out_base}.{fmt}".replace("\\", "/")
+
+    common_header = """import bpy, bmesh, math, os
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene = bpy.context.scene
+scene.unit_settings.system = 'METRIC'
+scene.unit_settings.scale_length = 0.28  # 1 Blender unit ~= 1 Roblox stud
+
+def make_mat(name, rgba, metallic=0.0, roughness=0.45):
+    m = bpy.data.materials.new(name=name)
+    m.use_nodes = True
+    bsdf = m.node_tree.nodes.get("Principled BSDF")
+    if bsdf:
+        bsdf.inputs["Base Color"].default_value = rgba
+        bsdf.inputs["Metallic"].default_value = metallic
+        bsdf.inputs["Roughness"].default_value = roughness
+    return m
+
+def add_bevel(obj, width=0.12, segments=2):
+    mod = obj.modifiers.new("Bevel", "BEVEL")
+    mod.width = width
+    mod.segments = segments
+    mod.limit_method = 'ANGLE'
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+
+def finalize_export(blend_file, export_file, fmt):
+    bpy.ops.object.select_all(action='SELECT')
+    bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+    # Place assembly pivot flush at Y=0 / Z=0 base
+    bpy.ops.wm.save_as_mainfile(filepath=blend_file)
+    if fmt == 'glb':
+        bpy.ops.export_scene.gltf(filepath=export_file, export_format='GLB', use_selection=True, export_yup=True)
+    elif fmt == 'obj':
+        if hasattr(bpy.ops.wm, 'obj_export'):
+            bpy.ops.wm.obj_export(filepath=export_file, export_selected_objects=True, forward_axis='NEGATIVE_Z', up_axis='Y')
+        else:
+            bpy.ops.export_scene.obj(filepath=export_file, use_selection=True, axis_forward='-Z', axis_up='Y')
+    elif fmt == 'fbx':
+        bpy.ops.export_scene.fbx(filepath=export_file, use_selection=True, axis_forward='-Z', axis_up='Y', apply_scale_options='FBX_SCALE_ALL')
+    tris = 0
+    for obj in bpy.context.scene.objects:
+        if obj.type == 'MESH':
+            me = obj.data
+            me.calc_loop_triangles()
+            tris += len(me.loop_triangles)
+    print(f"ZS_BLENDER_RESULT:{{'objects':{len(bpy.context.scene.objects)},'triangles':{tris},'blend':{blend_file!r},'export':{export_file!r}}}")
+"""
+
+    bodies = {
+        "crate": """
+mat_body = make_mat("CrateHull", (0.18, 0.22, 0.29, 1.0), metallic=0.25, roughness=0.45)
+mat_trim = make_mat("CrateAccent", (0.22, 0.74, 0.97, 1.0), metallic=0.5, roughness=0.3)
+bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, 2.0))
+core = bpy.context.active_object
+core.name = "Crate_Core"
+core.scale = (4.0, 4.0, 4.0)
+core.data.materials.append(mat_body)
+add_bevel(core, 0.08, 2)
+for z in (0.35, 3.65):
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, z))
+    band = bpy.context.active_object
+    band.name = f"Crate_Band_{int(z*10)}"
+    band.scale = (4.22, 4.22, 0.45)
+    band.data.materials.append(mat_trim)
+    add_bevel(band, 0.05, 1)
+""",
+        "wall": """
+mat_stone = make_mat("CastleStone", (0.48, 0.50, 0.54, 1.0), metallic=0.0, roughness=0.8)
+bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, 4.2))
+wall = bpy.context.active_object
+wall.name = "Wall_Body"
+wall.scale = (12.0, 2.0, 8.4)
+wall.data.materials.append(mat_stone)
+add_bevel(wall, 0.04, 1)
+for i in range(4):
+    x = -4.5 + i * 3.0
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(x, 0, 9.2))
+    merlon = bpy.context.active_object
+    merlon.name = f"Merlon_{i+1}"
+    merlon.scale = (1.6, 2.15, 1.8)
+    merlon.data.materials.append(mat_stone)
+    add_bevel(merlon, 0.05, 1)
+""",
+        "sword": """
+mat_blade = make_mat("BladeSteel", (0.78, 0.84, 0.92, 1.0), metallic=0.85, roughness=0.22)
+mat_guard = make_mat("GuardGold", (0.92, 0.68, 0.22, 1.0), metallic=0.9, roughness=0.25)
+mat_grip = make_mat("GripLeather", (0.20, 0.14, 0.11, 1.0), metallic=0.0, roughness=0.75)
+bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, 5.2))
+blade = bpy.context.active_object
+blade.name = "Sword_Blade"
+blade.scale = (0.75, 0.20, 6.2)
+blade.data.materials.append(mat_blade)
+add_bevel(blade, 0.06, 2)
+bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, 2.05))
+guard = bpy.context.active_object
+guard.name = "Sword_Crossguard"
+guard.scale = (2.6, 0.52, 0.44)
+guard.data.materials.append(mat_guard)
+add_bevel(guard, 0.05, 1)
+bpy.ops.mesh.primitive_cylinder_add(vertices=12, radius=0.18, depth=1.8, location=(0, 0, 1.0))
+grip = bpy.context.active_object
+grip.name = "Sword_Grip"
+grip.data.materials.append(mat_grip)
+bpy.ops.mesh.primitive_uv_sphere_add(segments=12, ring_count=8, radius=0.28, location=(0, 0, 0.25))
+pommel = bpy.context.active_object
+pommel.name = "Sword_Pommel"
+pommel.data.materials.append(mat_guard)
+""",
+        "pillar": """
+mat_marble = make_mat("TempleMarble", (0.86, 0.85, 0.80, 1.0), metallic=0.0, roughness=0.55)
+bpy.ops.mesh.primitive_cylinder_add(vertices=12, radius=1.35, depth=11.8, location=(0, 0, 7.0))
+shaft = bpy.context.active_object
+shaft.name = "Pillar_Shaft"
+shaft.data.materials.append(mat_marble)
+for name, z in (("Pillar_Base", 0.6), ("Pillar_Capital", 13.4)):
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, z))
+    cap = bpy.context.active_object
+    cap.name = name
+    cap.scale = (3.6, 3.6, 1.2)
+    cap.data.materials.append(mat_marble)
+    add_bevel(cap, 0.06, 2)
+""",
+        "turret": """
+mat_dark = make_mat("ArmorSlate", (0.20, 0.23, 0.28, 1.0), metallic=0.55, roughness=0.4)
+mat_gun = make_mat("BarrelMetal", (0.42, 0.46, 0.52, 1.0), metallic=0.8, roughness=0.3)
+bpy.ops.mesh.primitive_cylinder_add(vertices=12, radius=2.1, depth=1.3, location=(0, 0, 0.65))
+base = bpy.context.active_object
+base.name = "Turret_Base"
+base.data.materials.append(mat_dark)
+bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, 2.0))
+head = bpy.context.active_object
+head.name = "Turret_Housing"
+head.scale = (2.8, 3.2, 1.7)
+head.data.materials.append(mat_dark)
+add_bevel(head, 0.07, 2)
+for i, x in enumerate((-0.6, 0.6)):
+    bpy.ops.mesh.primitive_cylinder_add(vertices=10, radius=0.26, depth=4.0, location=(x, 2.5, 2.1), rotation=(math.pi / 2, 0, 0))
+    bar = bpy.context.active_object
+    bar.name = f"Turret_Barrel_{i+1}"
+    bar.data.materials.append(mat_gun)
+""",
+    }
+    return common_header + bodies[p] + f"\nfinalize_export({blend_path!r}, {exp_path!r}, {fmt!r})\n"
+
+
+# ── Pure-Python Fallback Watertight OBJ Generator ───────────────────────────
+
+def _box_mesh(cx: float, cy: float, cz: float, sx: float, sy: float, sz: float):
+    hx, hy, hz = sx / 2.0, sy / 2.0, sz / 2.0
+    verts = [
+        (cx - hx, cy - hy, cz - hz), (cx + hx, cy - hy, cz - hz),
+        (cx + hx, cy + hy, cz - hz), (cx - hx, cy + hy, cz - hz),
+        (cx - hx, cy - hy, cz + hz), (cx + hx, cy - hy, cz + hz),
+        (cx + hx, cy + hy, cz + hz), (cx - hx, cy + hy, cz + hz),
+    ]
+    faces = [
+        (0, 3, 2), (0, 2, 1),
+        (4, 5, 6), (4, 6, 7),
+        (0, 1, 5), (0, 5, 4),
+        (2, 3, 7), (2, 7, 6),
+        (0, 4, 7), (0, 7, 3),
+        (1, 2, 6), (1, 6, 5),
+    ]
+    return verts, faces
+
+
+def _cyl_mesh(cx: float, cy: float, cz: float, r: float, h: float, segs: int = 12, axis: str = "y"):
+    verts = []
+    faces = []
+    hh = h / 2.0
+    for ring in (-hh, hh):
+        for i in range(segs):
+            ang = 2.0 * math.pi * i / segs
+            ca, sa = math.cos(ang) * r, math.sin(ang) * r
+            if axis == "z":
+                verts.append((cx + ca, cy + sa, cz + ring))
+            elif axis == "x":
+                verts.append((cx + ring, cy + ca, cz + sa))
+            else:
+                verts.append((cx + ca, cy + ring, cz + sa))
+    bot_c = len(verts)
+    verts.append((cx, cy - hh, cz) if axis == "y" else ((cx, cy, cz - hh) if axis == "z" else (cx - hh, cy, cz)))
+    top_c = len(verts)
+    verts.append((cx, cy + hh, cz) if axis == "y" else ((cx, cy, cz + hh) if axis == "z" else (cx + hh, cy, cz)))
+    for i in range(segs):
+        j = (i + 1) % segs
+        b0, b1, t0, t1 = i, j, segs + i, segs + j
+        faces.append((b0, b1, t1))
+        faces.append((b0, t1, t0))
+        faces.append((bot_c, b1, b0))
+        faces.append((top_c, t0, t1))
+    return verts, faces
+
+
+def _sphere_mesh(cx: float, cy: float, cz: float, r: float, segs: int = 12, rings: int = 8):
+    verts = []
+    faces = []
+    for ri in range(rings + 1):
+        phi = math.pi * ri / rings
+        y = math.cos(phi) * r
+        sr = math.sin(phi) * r
+        for si in range(segs):
+            th = 2.0 * math.pi * si / segs
+            verts.append((cx + math.cos(th) * sr, cy + y, cz + math.sin(th) * sr))
+    for ri in range(rings):
+        for si in range(segs):
+            sj = (si + 1) % segs
+            a = ri * segs + si
+            b = ri * segs + sj
+            c = (ri + 1) * segs + sj
+            d = (ri + 1) * segs + si
+            if ri > 0:
+                faces.append((a, b, c))
+            if ri < rings - 1:
+                faces.append((a, c, d))
+    return verts, faces
+
+
+def _write_obj(path: str, parts: list[tuple[str, list, list]]) -> int:
+    tris = 0
+    v_off = 1
+    lines = ["# Exported by ZeroScript Built-in Blender Fallback Pipeline (Y-up, stud scale)"]
+    for name, verts, faces in parts:
+        lines.append(f"o {name}")
+        for x, y, z in verts:
+            lines.append(f"v {x:.4f} {y:.4f} {z:.4f}")
+        for a, b, c in faces:
+            lines.append(f"f {a + v_off} {b + v_off} {c + v_off}")
+            tris += 1
+        v_off += len(verts)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    return tris
+
+
+def _fallback_preset_parts(preset: str) -> list[tuple[str, list, list]]:
+    if preset == "wall":
+        parts = [("Wall_Body", *_box_mesh(0, 4.2, 0, 12.0, 8.4, 2.0))]
+        for i in range(4):
+            parts.append((f"Merlon_{i+1}", *_box_mesh(-4.5 + i * 3.0, 9.2, 0, 1.6, 1.8, 2.15)))
+        return parts
+    if preset == "sword":
+        return [
+            ("Sword_Blade", *_box_mesh(0, 5.2, 0, 0.75, 6.2, 0.20)),
+            ("Sword_Crossguard", *_box_mesh(0, 2.05, 0, 2.6, 0.44, 0.52)),
+            ("Sword_Grip", *_cyl_mesh(0, 1.0, 0, 0.18, 1.8, 12, "y")),
+            ("Sword_Pommel", *_sphere_mesh(0, 0.25, 0, 0.28, 10, 6)),
+        ]
+    if preset == "pillar":
+        return [
+            ("Pillar_Base", *_box_mesh(0, 0.6, 0, 3.6, 1.2, 3.6)),
+            ("Pillar_Shaft", *_cyl_mesh(0, 7.0, 0, 1.35, 11.8, 12, "y")),
+            ("Pillar_Capital", *_box_mesh(0, 13.4, 0, 3.6, 1.2, 3.6)),
+        ]
+    if preset == "turret":
+        return [
+            ("Turret_Base", *_cyl_mesh(0, 0.65, 0, 2.1, 1.3, 12, "y")),
+            ("Turret_Housing", *_box_mesh(0, 2.0, 0, 2.8, 1.7, 3.2)),
+            ("Turret_Barrel_1", *_cyl_mesh(-0.6, 2.1, 2.5, 0.26, 4.0, 10, "z")),
+            ("Turret_Barrel_2", *_cyl_mesh(0.6, 2.1, 2.5, 0.26, 4.0, 10, "z")),
+        ]
+    return [
+        ("Crate_Core", *_box_mesh(0, 2.0, 0, 4.0, 4.0, 4.0)),
+        ("Crate_Band_Bottom", *_box_mesh(0, 0.35, 0, 4.22, 0.45, 4.22)),
+        ("Crate_Band_Top", *_box_mesh(0, 3.65, 0, 4.22, 0.45, 4.22)),
+    ]
+
+
+# ── Headless Runner ─────────────────────────────────────────────────────────
+
+def _run_bpy_script(exe: str, code: str, timeout: int = 90) -> tuple[int, str, str]:
+    with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as tf:
+        tf.write(code)
+        script_path = tf.name
+    try:
+        kwargs = {"capture_output": True, "text": True, "encoding": "utf-8", "errors": "replace", "timeout": timeout}
+        if sys.platform == "win32":
+            kwargs["creationflags"] = _NO_WINDOW
+        res = subprocess.run([exe, "--background", "--factory-startup", "--python", script_path], **kwargs)
+        return res.returncode, res.stdout or "", res.stderr or ""
+    finally:
+        try:
+            os.remove(script_path)
+        except OSError:
+            pass
+
+
+# ── Tool Implementations ────────────────────────────────────────────────────
+
+def create_preset(preset: str, filename: str | None = None, fmt: str = "glb", override_path: str | None = None) -> dict:
+    p = str(preset or "crate").strip().lower()
+    if p not in PRESET_META:
+        return {"ok": False, "error": f"Unknown preset '{preset}'. Valid: {', '.join(PRESET_META)}"}
+    ext = str(fmt or "glb").strip().lower().lstrip(".")
+    if ext not in ("glb", "obj", "fbx"):
+        ext = "glb"
+    meta = PRESET_META[p]
+    os.makedirs(EXPORTS_DIR, exist_ok=True)
+    slug = _safe_slug(filename or meta["filename"], meta["filename"])
+    out_base = os.path.join(EXPORTS_DIR, slug)
+
+    exe = find_blender_executable(override_path)
+    if exe:
+        code = build_preset_bpy(p, out_base, ext)
+        rc, out, err = _run_bpy_script(exe, code, timeout=120)
+        exp_file = f"{out_base}.{ext}"
+        blend_file = f"{out_base}.blend"
+        if rc == 0 and os.path.isfile(exp_file):
+            return {
+                "ok": True,
+                "engine": "blender-headless",
+                "preset": p,
+                "label": meta["label"],
+                "exportPath": exp_file,
+                "blendPath": blend_file if os.path.isfile(blend_file) else "",
+                "format": ext,
+                "bytes": os.path.getsize(exp_file),
+                "stdout": out[-1200:],
+            }
+        return {"ok": False, "error": f"Blender failed (exit {rc}): {(err or out)[-600:]}"}
+
+    # Built-in pure-Python fallback -> watertight OBJ ready for Studio Importer
+    obj_path = f"{out_base}.obj"
+    tris = _write_obj(obj_path, _fallback_preset_parts(p))
+    return {
+        "ok": True,
+        "engine": "builtin-python-fallback",
+        "preset": p,
+        "label": meta["label"],
+        "exportPath": obj_path,
+        "blendPath": "",
+        "format": "obj",
+        "triangles": tris,
+        "bytes": os.path.getsize(obj_path),
+        "note": "Blender executable not installed yet — generated watertight .obj via built-in fallback. Install Blender for .blend/.glb/.fbx export and custom bpy scripts.",
+    }
+
+
+def create_primitive(
+    shape: str,
+    name: str = "Primitive",
+    size: list | None = None,
+    location: list | None = None,
+    fmt: str = "glb",
+    override_path: str | None = None,
+) -> dict:
+    sh = str(shape or "box").strip().lower()
+    if sh not in ("box", "cube", "cylinder", "sphere", "cone", "torus"):
+        return {"ok": False, "error": f"Unsupported shape '{shape}'."}
+    ext = str(fmt or "glb").strip().lower().lstrip(".")
+    if ext not in ("glb", "obj", "fbx"):
+        ext = "glb"
+    sx, sy, sz = (float(size[0]), float(size[1]), float(size[2])) if isinstance(size, list) and len(size) >= 3 else (4.0, 4.0, 4.0)
+    lx, ly, lz = (float(location[0]), float(location[1]), float(location[2])) if isinstance(location, list) and len(location) >= 3 else (0.0, sy / 2.0, 0.0)
+    slug = _safe_slug(name, sh)
+    os.makedirs(EXPORTS_DIR, exist_ok=True)
+    out_base = os.path.join(EXPORTS_DIR, slug)
+
+    exe = find_blender_executable(override_path)
+    if exe:
+        blend_file = f"{out_base}.blend".replace("\\", "/")
+        exp_file = f"{out_base}.{ext}".replace("\\", "/")
+        op_map = {
+            "box": "bpy.ops.mesh.primitive_cube_add(size=1.0)",
+            "cube": "bpy.ops.mesh.primitive_cube_add(size=1.0)",
+            "cylinder": "bpy.ops.mesh.primitive_cylinder_add(vertices=16, radius=0.5, depth=1.0)",
+            "sphere": "bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=10, radius=0.5)",
+            "cone": "bpy.ops.mesh.primitive_cone_add(vertices=16, radius1=0.5, depth=1.0)",
+            "torus": "bpy.ops.mesh.primitive_torus_add(major_radius=0.5, minor_radius=0.16)",
+        }
+        bpy_code = f"""import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.context.scene.unit_settings.scale_length = 0.28
+{op_map[sh]}
+obj = bpy.context.active_object
+obj.name = {slug!r}
+obj.scale = ({sx}, {sz}, {sy})
+obj.location = ({lx}, {lz}, {ly})
+bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+bpy.ops.wm.save_as_mainfile(filepath={blend_file!r})
+if {ext!r} == 'glb':
+    bpy.ops.export_scene.gltf(filepath={exp_file!r}, export_format='GLB', use_selection=True, export_yup=True)
+elif {ext!r} == 'obj':
+    if hasattr(bpy.ops.wm, 'obj_export'):
+        bpy.ops.wm.obj_export(filepath={exp_file!r}, export_selected_objects=True, forward_axis='NEGATIVE_Z', up_axis='Y')
+    else:
+        bpy.ops.export_scene.obj(filepath={exp_file!r}, use_selection=True, axis_forward='-Z', axis_up='Y')
+else:
+    bpy.ops.export_scene.fbx(filepath={exp_file!r}, use_selection=True, axis_forward='-Z', axis_up='Y')
+print("EXPORTED", {exp_file!r})
+"""
+        rc, out, err = _run_bpy_script(exe, bpy_code, timeout=90)
+        if rc == 0 and os.path.isfile(f"{out_base}.{ext}"):
+            return {"ok": True, "engine": "blender-headless", "exportPath": f"{out_base}.{ext}", "blendPath": f"{out_base}.blend", "format": ext}
+        return {"ok": False, "error": f"Blender error (exit {rc}): {(err or out)[-600:]}"}
+
+    obj_path = f"{out_base}.obj"
+    if sh in ("box", "cube"):
+        part = (slug, *_box_mesh(lx, ly, lz, sx, sy, sz))
+    elif sh == "cylinder":
+        part = (slug, *_cyl_mesh(lx, ly, lz, min(sx, sz) / 2.0, sy, 16, "y"))
+    else:
+        part = (slug, *_sphere_mesh(lx, ly, lz, max(sx, sy, sz) / 2.0, 14, 10))
+    tris = _write_obj(obj_path, [part])
+    return {"ok": True, "engine": "builtin-python-fallback", "exportPath": obj_path, "format": "obj", "triangles": tris}
+
+
+def run_blender_python(code: str, export_filename: str | None = None, override_path: str | None = None) -> dict:
+    exe = find_blender_executable(override_path)
+    if not exe:
+        return {
+            "ok": False,
+            "error": "Blender executable not found. Install Blender or set its path in Studio Tools > Blender 3D, or use blender_create_preset / blender_create_primitive.",
+        }
+    os.makedirs(EXPORTS_DIR, exist_ok=True)
+    header = f"import os, bpy\nEXPORTS_DIR = {EXPORTS_DIR!r}\nos.makedirs(EXPORTS_DIR, exist_ok=True)\n"
+    footer = ""
+    if export_filename:
+        exp_path = _safe_export_path(export_filename).replace("\\", "/")
+        ext = os.path.splitext(exp_path)[1].lower().lstrip(".")
+        if ext == "glb":
+            footer = f"\nbpy.ops.export_scene.gltf(filepath={exp_path!r}, export_format='GLB', export_yup=True)\nprint('ZS_EXPORT:', {exp_path!r})\n"
+        elif ext == "obj":
+            footer = f"\nif hasattr(bpy.ops.wm, 'obj_export'): bpy.ops.wm.obj_export(filepath={exp_path!r}, forward_axis='NEGATIVE_Z', up_axis='Y')\nelse: bpy.ops.export_scene.obj(filepath={exp_path!r})\nprint('ZS_EXPORT:', {exp_path!r})\n"
+        elif ext == "fbx":
+            footer = f"\nbpy.ops.export_scene.fbx(filepath={exp_path!r}, axis_forward='-Z', axis_up='Y')\nprint('ZS_EXPORT:', {exp_path!r})\n"
+    rc, out, err = _run_bpy_script(exe, header + str(code or "") + footer, timeout=120)
+    return {
+        "ok": rc == 0,
+        "exitCode": rc,
+        "stdout": out[-4000:],
+        "stderr": err[-2000:],
+        "exportPath": _safe_export_path(export_filename) if export_filename and rc == 0 else "",
+    }
+
+
+def export_blend(blend_path: str, output_filename: str | None = None, fmt: str = "glb") -> dict:
+    exe = find_blender_executable()
+    if not exe:
+        return {"ok": False, "error": "Blender executable not found."}
+    src = _resolve_blend_path(blend_path)
+    if not os.path.isfile(src):
+        return {"ok": False, "error": f".blend file not found: {src}"}
+    ext = str(fmt or "glb").strip().lower().lstrip(".")
+    if ext not in ("glb", "obj", "fbx"):
+        ext = "glb"
+    base = os.path.splitext(os.path.basename(output_filename or src))[0]
+    exp_path = _safe_export_path(f"{base}.{ext}").replace("\\", "/")
+    script = f"""import bpy
+bpy.ops.wm.open_mainfile(filepath={src.replace(chr(92), '/')!r})
+bpy.ops.object.select_all(action='SELECT')
+if {ext!r} == 'glb':
+    bpy.ops.export_scene.gltf(filepath={exp_path!r}, export_format='GLB', use_selection=True, export_yup=True)
+elif {ext!r} == 'obj':
+    if hasattr(bpy.ops.wm, 'obj_export'):
+        bpy.ops.wm.obj_export(filepath={exp_path!r}, export_selected_objects=True, forward_axis='NEGATIVE_Z', up_axis='Y')
+    else:
+        bpy.ops.export_scene.obj(filepath={exp_path!r}, use_selection=True, axis_forward='-Z', axis_up='Y')
+else:
+    bpy.ops.export_scene.fbx(filepath={exp_path!r}, use_selection=True, axis_forward='-Z', axis_up='Y')
+print('ZS_EXPORT:', {exp_path!r})
+"""
+    rc, out, err = _run_bpy_script(exe, script, timeout=120)
+    if rc == 0 and os.path.isfile(exp_path):
+        return {"ok": True, "exportPath": exp_path, "format": ext, "bytes": os.path.getsize(exp_path)}
+    return {"ok": False, "error": (err or out)[-800:] or f"Blender exit {rc}"}
+
+
+def inspect_blend(blend_path: str) -> dict:
+    exe = find_blender_executable()
+    if not exe:
+        return {"ok": False, "error": "Blender executable not found."}
+    src = _resolve_blend_path(blend_path)
+    if not os.path.isfile(src):
+        return {"ok": False, "error": f".blend file not found: {src}"}
+    script = f"""import bpy, json
+bpy.ops.wm.open_mainfile(filepath={src.replace(chr(92), '/')!r})
+objs = []
+for o in bpy.context.scene.objects:
+    info = {{"name": o.name, "type": o.type, "dimensions": [round(x, 3) for x in o.dimensions]}}
+    if o.type == 'MESH':
+        me = o.data
+        me.calc_loop_triangles()
+        info["verts"] = len(me.vertices)
+        info["tris"] = len(me.loop_triangles)
+        info["materials"] = [m.name for m in me.materials if m]
+        info["uvLayers"] = [uv.name for uv in me.uv_layers]
+    objs.append(info)
+print("ZS_INSPECT:" + json.dumps({{"objects": objs}}))
+"""
+    rc, out, err = _run_bpy_script(exe, script, timeout=60)
+    if rc != 0:
+        return {"ok": False, "error": (err or out)[-800:]}
+    for line in reversed(out.splitlines()):
+        if line.startswith("ZS_INSPECT:"):
+            try:
+                return {"ok": True, **json.loads(line[len("ZS_INSPECT:"):])}
+            except Exception:
+                break
+    return {"ok": True, "raw": out[-1500:]}
+
+
+# ── MCP Tool Definitions & JSON-RPC Loop ────────────────────────────────────
+
+TOOLS = [
+    {
+        "name": "blender_status",
+        "description": "Check built-in Blender detection (installed path, version, headless vs fallback mode, exports folder, and preset list).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "blender_create_preset",
+        "description": "Generate a Roblox-scaled 3D asset preset (crate, wall, sword, pillar, turret) via headless Blender (.blend+.glb/.obj/.fbx) or built-in watertight .obj fallback.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "preset": {"type": "string", "enum": ["crate", "wall", "sword", "pillar", "turret"], "description": "Asset preset to build"},
+                "filename": {"type": "string", "description": "Base output filename without extension"},
+                "format": {"type": "string", "enum": ["glb", "obj", "fbx"], "description": "Export format (default glb)"},
+            },
+            "required": ["preset"],
+        },
+    },
+    {
+        "name": "blender_create_primitive",
+        "description": "Create a Roblox-scaled primitive mesh (box, cylinder, sphere, cone, torus) and export it cleanly to exports/blender/.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "shape": {"type": "string", "enum": ["box", "cylinder", "sphere", "cone", "torus"]},
+                "name": {"type": "string"},
+                "size": {"type": "array", "items": {"type": "number"}, "description": "[x, y, z] dimensions in studs"},
+                "location": {"type": "array", "items": {"type": "number"}, "description": "[x, y, z] position in studs"},
+                "format": {"type": "string", "enum": ["glb", "obj", "fbx"]},
+            },
+            "required": ["shape"],
+        },
+    },
+    {
+        "name": "blender_run_python",
+        "description": "Execute a headless Blender bpy Python script (requires Blender installed). Optionally exports the scene to exports/blender/<export_filename>.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "code": {"type": "string", "description": "Python bpy code to run in Blender --background"},
+                "export_filename": {"type": "string", "description": "Optional filename (.glb/.obj/.fbx) inside exports/blender/"},
+            },
+            "required": ["code"],
+        },
+    },
+    {
+        "name": "blender_export_mesh",
+        "description": "Export an existing .blend file to Roblox-ready .glb, .obj, or .fbx inside exports/blender/.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "blend_path": {"type": "string"},
+                "output_filename": {"type": "string"},
+                "format": {"type": "string", "enum": ["glb", "obj", "fbx"]},
+            },
+            "required": ["blend_path"],
+        },
+    },
+    {
+        "name": "blender_inspect_blend",
+        "description": "Inspect objects, vertices, triangles, materials, dimensions, and UV layers inside a .blend file.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"blend_path": {"type": "string"}},
+            "required": ["blend_path"],
+        },
+    },
+]
+
+
+def _dispatch(name: str, args: dict) -> tuple[bool, dict]:
+    if name == "blender_status":
+        res = get_status()
+        return True, res
+    if name == "blender_create_preset":
+        res = create_preset(args.get("preset", "crate"), args.get("filename"), args.get("format", "glb"))
+        return bool(res.get("ok")), res
+    if name == "blender_create_primitive":
+        res = create_primitive(args.get("shape", "box"), args.get("name", "Primitive"), args.get("size"), args.get("location"), args.get("format", "glb"))
+        return bool(res.get("ok")), res
+    if name == "blender_run_python":
+        res = run_blender_python(args.get("code", ""), args.get("export_filename"))
+        return bool(res.get("ok")), res
+    if name == "blender_export_mesh":
+        res = export_blend(args.get("blend_path", ""), args.get("output_filename"), args.get("format", "glb"))
+        return bool(res.get("ok")), res
+    if name == "blender_inspect_blend":
+        res = inspect_blend(args.get("blend_path", ""))
+        return bool(res.get("ok")), res
+    return False, {"ok": False, "error": f"Unknown Blender tool: {name}"}
+
+
+def _send(obj: dict) -> None:
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def main() -> int:
+    os.makedirs(EXPORTS_DIR, exist_ok=True)
+    for line in sys.stdin:
+        raw = line.strip()
+        if not raw:
+            continue
+        try:
+            msg = json.loads(raw)
+        except Exception:
+            continue
+        mid = msg.get("id")
+        method = msg.get("method")
+        params = msg.get("params") or {}
+
+        if method == "initialize":
+            _send({
+                "jsonrpc": "2.0",
+                "id": mid,
+                "result": {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "zeroscript-blender-builtin", "version": "1.0.0"},
+                },
+            })
+        elif method == "notifications/initialized":
+            continue
+        elif method == "tools/list":
+            _send({"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}})
+        elif method == "tools/call":
+            tname = str(params.get("name") or "")
+            targs = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+            try:
+                ok, payload = _dispatch(tname, targs)
+            except Exception as exc:
+                ok, payload = False, {"ok": False, "error": str(exc)}
+            _send({
+                "jsonrpc": "2.0",
+                "id": mid,
+                "result": {
+                    "isError": not ok,
+                    "content": [{"type": "text", "text": json.dumps(payload, indent=2)}],
+                },
+            })
+        elif method == "ping" and mid is not None:
+            _send({"jsonrpc": "2.0", "id": mid, "result": {}})
+        elif mid is not None:
+            _send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"Method not found: {method}"}})
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+

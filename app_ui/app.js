@@ -48,7 +48,7 @@
     openTabs: [],
     activeTab: null,
     fullAutonomy: true,
-    scultaMode: false,
+    blenderMode: false,
     chatRefImages: [],
     chatBusy: false,
     provFilter: "all",
@@ -273,19 +273,27 @@
     const q = ($("#session-search") ? $("#session-search").value : "").trim().toLowerCase();
     const list = state.openTabs.length ? state.openTabs : ["deepseek", "claude", "chatgpt"];
     const rows = list
-      .map((id) => providerById(id))
-      .filter((p) => p && (!q || p.name.toLowerCase().includes(q)));
+      .map((tabId) => {
+        const meta = state.tabMeta[tabId] || { tabId, providerId: tabId };
+        const p = providerById(meta.providerId);
+        return p ? { tabId, meta, p, label: meta.label || p.name } : null;
+      })
+      .filter((item) => item && (!q || item.label.toLowerCase().includes(q) || item.p.name.toLowerCase().includes(q)));
     box.innerHTML = rows
-      .map((p) => {
-        const isOpen = state.openTabs.includes(p.id);
-        const isActive = state.view === "workspace" && state.activeTab === p.id;
+      .map(({ tabId, p, label }) => {
+        const isOpen = state.openTabs.includes(tabId);
+        const isActive = state.view === "workspace" && state.activeTab === tabId;
         const logo = providerLogoUrl(p.id);
         const ico = logo ? `<img class="tb-tab-logo" src="${logo}" alt="" />` : `<span class="tb-tab-dot" style="background:${p.color}"></span>`;
-        return `<button class="session-row${isActive ? " active" : ""}" data-sess="${p.id}" type="button"><span class="session-row-left">${ico}<span class="session-row-name">${esc(p.name)}</span></span><span class="session-row-tag">${isOpen ? "live" : "open"}</span></button>`;
+        return `<button class="session-row${isActive ? " active" : ""}" data-sess="${esc(tabId)}" type="button"><span class="session-row-left">${ico}<span class="session-row-name">${esc(label)}</span></span><span class="session-row-tag">${isOpen ? "live" : "open"}</span></button>`;
       })
       .join("");
     $$("[data-sess]", box).forEach((b) =>
-      b.addEventListener("click", () => openProviderInApp(b.dataset.sess))
+      b.addEventListener("click", () => {
+        const tid = b.dataset.sess;
+        const meta = state.tabMeta[tid] || { providerId: tid };
+        openProviderInApp(meta.providerId, meta);
+      })
     );
   }
 
@@ -345,7 +353,7 @@
 
     if (view === "skills") loadSkills();
     if (view === "swarm") renderSwarmList();
-    if (view === "toolkit") { loadIcons(); loadModules(); loadMemory(); renderVfxCode(); renderScultaCode(); syncScultaStatus(); }
+    if (view === "toolkit") { loadIcons(); loadModules(); loadMemory(); renderVfxCode(); renderBlenderCode(); syncBlenderStatus(); }
     if (view === "audiolab") loadAudioLab();
     if (view === "activity") loadActivityAndLogs();
     if (view === "connections") loadConnections();
@@ -404,7 +412,7 @@
       $("#nav-activity-badge").textContent = String(totalCalls);
 
       renderOverviewMiniActivity(act.slice(-5).reverse());
-      syncScultaStatus(servers);
+      syncBlenderStatus(servers);
     } catch (e) {
       $("#header-dot").className = "status-dot off";
       $("#header-pill-txt").textContent = "Bridge Offline";
@@ -531,7 +539,8 @@
     state.modalDepth = Math.max(0, state.modalDepth - 1);
     if (state.modalDepth === 0 && state.view === "workspace" && state.activeTab && IS_TAURI) {
       const b = getViewportBounds();
-      tauriInvoke("workspace_open", { id: state.activeTab, ...b }).catch(() => {});
+      const meta = state.tabMeta[state.activeTab] || { providerId: state.activeTab, tabId: state.activeTab };
+      tauriInvoke("workspace_open", { id: meta.providerId, tabId: meta.tabId, ...b }).catch(() => {});
     }
   }
 
@@ -789,84 +798,169 @@
     );
   }
 
-  // ── Sculta 3D Builds (Blender Replacement) ──────────────────────────
-  const SCULTA_RECIPES = {
-    crate: `# Low-Poly Sci-Fi Supply Crate (Roblox ~4x4x4 studs)
-box 4 4 4
-| bevel outer_rim 0.25
-| inset sides 0.35
-| extrude inner_faces -0.2
-| export exports/sculta/scifi_crate.glb`,
+  // ── Built-in Blender 3D Engine (Headless bpy + Pure-Python Fallback) ─
+  const BLENDER_RECIPES = {
+    crate: `# Low-Poly Sci-Fi Supply Crate (~4x4x4 Roblox studs)
+import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.context.scene.unit_settings.scale_length = 0.28
+bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, 2.0))
+core = bpy.context.active_object
+core.name = "Crate_Core"
+core.scale = (4.0, 4.0, 4.0)
+for z in (0.35, 3.65):
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, z))
+    band = bpy.context.active_object
+    band.scale = (4.22, 4.22, 0.45)
+bpy.ops.object.select_all(action='SELECT')
+bpy.ops.object.transform_apply(rotation=True, scale=True)
+bpy.ops.export_scene.gltf(filepath="exports/blender/scifi_crate.glb", export_format='GLB', export_yup=True)`,
     wall: `# Modular Castle Battlement Wall (12w x 10h x 2d studs)
-box 12 10 2
-| bevel top_rim 0.15
-| array_cut top 4 1.6 1.8
-| export exports/sculta/castle_wall.glb`,
+import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.context.scene.unit_settings.scale_length = 0.28
+bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, 4.2))
+wall = bpy.context.active_object
+wall.name = "Wall_Body"
+wall.scale = (12.0, 2.0, 8.4)
+for i in range(4):
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(-4.5 + i * 3.0, 0, 9.2))
+    m = bpy.context.active_object
+    m.scale = (1.6, 2.15, 1.8)
+bpy.ops.object.select_all(action='SELECT')
+bpy.ops.object.transform_apply(rotation=True, scale=True)
+bpy.ops.export_scene.gltf(filepath="exports/blender/castle_wall.glb", export_format='GLB', export_yup=True)`,
     sword: `# Stylized Fantasy Greatsword
-box 0.7 7.5 0.22
-| taper top 0.15
-| bevel edges 0.08
-| union (box 2.6 0.45 0.55 @ 0 -3.8 0 | bevel outer_rim 0.1)
-| union (cylinder 0.18 1.8 @ 0 -4.9 0)
-| export exports/sculta/greatsword.glb`,
-    pillar: `# Architectural Temple Pillar (base + fluted shaft + capital)
-cylinder 1.4 14 12
-| union (box 3.6 1.2 3.6 @ 0 -7 0 | bevel top_rim 0.2)
-| union (box 3.6 1.2 3.6 @ 0 7 0 | bevel bottom_rim 0.2)
-| export exports/sculta/temple_pillar.glb`,
+import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.context.scene.unit_settings.scale_length = 0.28
+bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, 5.2))
+bpy.context.active_object.scale = (0.75, 0.20, 6.2)
+bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, 2.05))
+bpy.context.active_object.scale = (2.6, 0.52, 0.44)
+bpy.ops.mesh.primitive_cylinder_add(vertices=12, radius=0.18, depth=1.8, location=(0, 0, 1.0))
+bpy.ops.mesh.primitive_uv_sphere_add(segments=12, ring_count=8, radius=0.28, location=(0, 0, 0.25))
+bpy.ops.object.select_all(action='SELECT')
+bpy.ops.object.transform_apply(rotation=True, scale=True)
+bpy.ops.export_scene.gltf(filepath="exports/blender/greatsword.glb", export_format='GLB', export_yup=True)`,
+    pillar: `# Architectural Temple Pillar (base + shaft + capital)
+import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.context.scene.unit_settings.scale_length = 0.28
+bpy.ops.mesh.primitive_cylinder_add(vertices=12, radius=1.35, depth=11.8, location=(0, 0, 7.0))
+for z in (0.6, 13.4):
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, z))
+    bpy.context.active_object.scale = (3.6, 3.6, 1.2)
+bpy.ops.object.select_all(action='SELECT')
+bpy.ops.object.transform_apply(rotation=True, scale=True)
+bpy.ops.export_scene.gltf(filepath="exports/blender/temple_pillar.glb", export_format='GLB', export_yup=True)`,
     turret: `# Heavy Mech Defense Turret
-cylinder 2.4 1.4 12
-| union (box 2.8 1.8 3.2 @ 0 1.4 0 | bevel outer_rim 0.25)
-| union (cylinder 0.28 4.2 @ -0.6 1.5 2.4 rot 90 0 0)
-| union (cylinder 0.28 4.2 @ 0.6 1.5 2.4 rot 90 0 0)
-| export exports/sculta/mech_turret.glb`,
+import bpy, math
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.context.scene.unit_settings.scale_length = 0.28
+bpy.ops.mesh.primitive_cylinder_add(vertices=12, radius=2.1, depth=1.3, location=(0, 0, 0.65))
+bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, 2.0))
+bpy.context.active_object.scale = (2.8, 3.2, 1.7)
+for x in (-0.6, 0.6):
+    bpy.ops.mesh.primitive_cylinder_add(vertices=10, radius=0.26, depth=4.0, location=(x, 2.5, 2.1), rotation=(math.pi / 2, 0, 0))
+bpy.ops.object.select_all(action='SELECT')
+bpy.ops.object.transform_apply(rotation=True, scale=True)
+bpy.ops.export_scene.gltf(filepath="exports/blender/mech_turret.glb", export_format='GLB', export_yup=True)`,
   };
 
-  function renderScultaCode() {
-    const sel = $("#sculta-preset");
+  function renderBlenderCode() {
+    const sel = $("#blender-preset");
     if (!sel) return;
-    $("#sculta-code").textContent = SCULTA_RECIPES[sel.value] || SCULTA_RECIPES.crate;
+    const fmt = ($("#blender-format") && $("#blender-format").value) || "glb";
+    const base = BLENDER_RECIPES[sel.value] || BLENDER_RECIPES.crate;
+    $("#blender-code").textContent = fmt === "glb" ? base : base.replace(/\.glb/g, `.${fmt}`);
   }
 
-  function syncScultaStatus(serversList) {
+  async function syncBlenderStatus(serversList) {
     const servers = serversList || (state.status && state.status.servers) || [];
-    const sc = servers.find((s) => s.id === "sculta");
-    const badge = $("#sculta-status-badge");
-    const btnConn = $("#btn-sculta-connect");
-    const btnRm = $("#btn-sculta-remove");
+    const blSrv = servers.find((s) => s.id === "blender");
+    const badge = $("#blender-status-badge");
+    const detail = $("#blender-detect-detail");
+    const pathInput = $("#blender-path-input");
+    const btnConn = $("#btn-blender-connect");
+    const btnRm = $("#btn-blender-remove");
     if (!badge) return;
-    if (sc && sc.alive) {
-      badge.textContent = `ONLINE (${sc.tools || 0} tools)`;
+
+    let info = null;
+    try {
+      info = await api("/api/blender/status");
+    } catch {}
+
+    const installed = !!(info && info.installed);
+    const mcpAlive = !!(blSrv && blSrv.alive);
+    if (installed) {
+      badge.textContent = mcpAlive ? `BLENDER READY (${blSrv.tools || 6} tools)` : "BLENDER DETECTED";
       badge.style.color = "var(--green)";
-      btnConn.textContent = "Connected ✓";
-      btnRm.classList.remove("hidden");
-    } else if (sc) {
-      badge.textContent = "Starting / Offline";
+    } else if (mcpAlive) {
+      badge.textContent = `FALLBACK OBJ (${blSrv.tools || 6} tools)`;
       badge.style.color = "var(--amber)";
-      btnConn.textContent = "Reconnect Sculta";
-      btnRm.classList.remove("hidden");
     } else {
-      badge.textContent = "Not Installed";
-      badge.style.color = "var(--text-3)";
-      btnConn.textContent = "Connect Sculta 3D MCP";
-      btnRm.classList.add("hidden");
+      badge.textContent = "FALLBACK OBJ READY";
+      badge.style.color = "var(--amber)";
     }
+    if (detail && info) {
+      detail.textContent = installed
+        ? `${info.version} · ${info.path}`
+        : `Blender not installed — pure-Python watertight .obj fallback active (exports/blender/).`;
+    }
+    if (pathInput && !pathInput.matches(":focus") && info && info.path && !pathInput.value) {
+      pathInput.value = info.path;
+    }
+    if (btnConn) btnConn.textContent = mcpAlive ? "Reconnect Blender MCP" : "Enable Blender MCP";
+    if (btnRm) btnRm.classList.toggle("hidden", !blSrv);
   }
 
-  async function connectScultaMcp() {
-    toast("Connecting Sculta 3D MCP (npx sculta-3d)…");
+  async function connectBlenderMcp() {
+    toast("Connecting Built-in Blender 3D MCP…");
     const r = await api("/api/servers/add", {
-      id: "sculta",
-      command: "npx",
-      args: ["-y", "-p", "sculta-3d", "sculta-mcp"],
+      id: "blender",
+      command: "blender_mcp.py",
+      args: [],
     });
     if (r.ok || (r.error && String(r.error).includes("exists"))) {
-      toast("Sculta 3D MCP connected! All 17 AIs can now build 3D meshes.");
+      toast("Built-in Blender 3D MCP enabled!");
     } else {
-      toast(r.error || "Could not add Sculta MCP (ensure Node.js 18+ is installed)");
+      toast(r.error || "Could not enable Blender MCP");
     }
     refreshStatus();
     loadConnections();
+  }
+
+  async function saveBlenderPath() {
+    const p = ($("#blender-path-input") ? $("#blender-path-input").value : "").trim();
+    const r = await api("/api/blender/set_path", { path: p });
+    if (r && r.ok) {
+      toast(r.installed ? `Saved Blender: ${r.version}` : "Cleared custom path (auto-detect + fallback active)");
+      syncBlenderStatus();
+    } else {
+      toast((r && r.error) || "Invalid Blender executable path");
+    }
+  }
+
+  async function generateBlenderPreset() {
+    const preset = ($("#blender-preset") && $("#blender-preset").value) || "crate";
+    const format = ($("#blender-format") && $("#blender-format").value) || "glb";
+    const outEl = $("#blender-gen-result");
+    if (outEl) outEl.textContent = "Generating asset…";
+    try {
+      const r = await api("/api/blender/generate", { preset, format });
+      if (r && r.ok) {
+        const msg = `Generated (${r.engine}): ${r.exportPath}${r.triangles ? ` · ${r.triangles} tris` : ""}`;
+        if (outEl) outEl.textContent = msg;
+        toast(r.engine === "blender-headless" ? "Blender exported asset!" : "Generated fallback .obj asset!");
+      } else {
+        if (outEl) outEl.textContent = (r && r.error) || "Generation failed";
+        toast((r && r.error) || "Generation failed");
+      }
+    } catch (e) {
+      if (outEl) outEl.textContent = String(e);
+      toast("Generation failed");
+    }
   }
 
   // ── Toolkit & VFX ───────────────────────────────────────────────────
@@ -961,25 +1055,30 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
   async function loadMemory() {
     try {
       const res = await api("/api/toolkit/memory");
-      const entries = res.entries || res.memory || {};
       const box = $("#mem-list");
-      const keys = Object.keys(entries);
-      if (!keys.length) {
+      let rows = [];
+      if (Array.isArray(res.records)) {
+        rows = res.records;
+      } else {
+        const entries = res.entries || res.memory || {};
+        rows = Object.keys(entries).map((k) => ({ id: k, key: k, value: entries[k] }));
+      }
+      if (!rows.length) {
         box.innerHTML = `<div class="muted" style="margin-top:10px;">No saved memory entries yet.</div>`;
         return;
       }
-      box.innerHTML = keys
+      box.innerHTML = rows
         .map(
-          (k) => `
+          (r) => `
         <div class="mem-row" style="margin-top:8px;">
-          <div><strong>${esc(k)}</strong><div class="muted">${esc(typeof entries[k] === "string" ? entries[k] : JSON.stringify(entries[k]))}</div></div>
-          <button class="btn small danger mem-del" data-k="${esc(k)}" type="button">Delete</button>
+          <div><strong>${esc(r.key || r.id)}</strong><div class="muted">${esc(typeof r.value === "string" ? r.value : JSON.stringify(r.value))}</div></div>
+          <button class="btn small danger mem-del" data-id="${esc(r.id || r.key)}" data-k="${esc(r.key || "")}" type="button">Delete</button>
         </div>`
         )
         .join("");
       $$(".mem-del", box).forEach((b) =>
         b.addEventListener("click", async () => {
-          await api("/api/toolkit/memory/delete", { key: b.dataset.k });
+          await api("/api/toolkit/memory/delete", { id: b.dataset.id, key: b.dataset.k });
           loadMemory();
         })
       );
@@ -991,7 +1090,7 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     try {
       const cfg = await api("/api/audiolab/config");
       $("#audio-key-status").textContent = cfg.hasKey ? `Configured (${cfg.maskedKey || "saved"})` : "Not configured";
-      const items = Array.isArray(cfg.items) ? cfg.items : [];
+      const items = Array.isArray(cfg.history) ? cfg.history : (Array.isArray(cfg.items) ? cfg.items : []);
       const box = $("#audio-list");
       if (!items.length) {
         box.innerHTML = `<div class="muted">No generated audio clips yet.</div>`;
@@ -1002,7 +1101,7 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
           (it) => `
         <div class="audio-row">
           <div>
-            <strong>${esc(it.name || it.id)}</strong>
+            <strong>${esc(it.title || it.name || it.id)}</strong>
             <div class="muted">${esc((it.prompt || "").slice(0, 70))}</div>
           </div>
           <div class="inline-row">
@@ -1130,12 +1229,12 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     }
   }
 
-  function setScultaMode(on) {
-    state.scultaMode = !!on;
-    const btn = $("#btn-sculta-mode");
-    const dot = $("#sculta-dot");
-    if (btn) btn.classList.toggle("sculta-on", state.scultaMode);
-    if (dot) dot.className = "status-dot " + (state.scultaMode ? "on" : "off");
+  function setBlenderMode(on) {
+    state.blenderMode = !!on;
+    const btn = $("#btn-blender-mode");
+    const dot = $("#blender-dot");
+    if (btn) btn.classList.toggle("blender-on", state.blenderMode);
+    if (dot) dot.className = "status-dot " + (state.blenderMode ? "on" : "off");
   }
 
   function compressRefImage(file) {
@@ -1208,7 +1307,7 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
         </div>`
         )
         .join("") +
-      `<span class="ref-sculta-tag">Sculta 3D Reference Active</span>`;
+      `<span class="ref-blender-tag">Blender 3D Reference Active</span>`;
     $$("[data-rm-ref]", strip).forEach((b) =>
       b.addEventListener("click", () => {
         state.chatRefImages.splice(Number(b.dataset.rmRef), 1);
@@ -1231,10 +1330,10 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
       } catch {}
     }
     if (state.chatRefImages.length) {
-      setScultaMode(true);
+      setBlenderMode(true);
       const modeSel = $("#chat-mode-select");
       if (modeSel && modeSel.value === "ask") modeSel.value = "build";
-      toast("Reference image attached — Sculta 3D mode enabled");
+      toast("Reference image attached — Blender 3D mode enabled");
     }
     renderRefStrip();
   }
@@ -1242,7 +1341,7 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
   function renderChatFeed() {
     const feed = $("#chat-feed");
     if (!state.chatMessages.length) {
-      feed.innerHTML = `<div class="empty-state"><div style="font-size:18px;font-weight:700;color:var(--text);margin-bottom:6px;">ZeroScript Studio Agent</div><div>Ask anything to build, edit, or inspect directly in Roblox Studio — or attach a reference picture to generate 3D assets with Sculta 3D.</div></div>`;
+      feed.innerHTML = `<div class="empty-state"><div style="font-size:18px;font-weight:700;color:var(--text);margin-bottom:6px;">ZeroScript Studio Agent</div><div>Ask anything to build, edit, or inspect directly in Roblox Studio — or attach a reference picture to generate 3D assets with Built-in Blender 3D.</div></div>`;
       return;
     }
     feed.innerHTML = state.chatMessages
@@ -1304,21 +1403,20 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     const attached = state.chatRefImages.map((x) => x.dataUrl);
     if (!text && !attached.length) return;
     if (!text && attached.length) {
-      text = "Build this 3D object/asset from the attached reference picture using Sculta 3D and place it in Roblox Studio Workspace.";
+      text = "Build this 3D object/asset from the attached reference picture using Built-in Blender 3D and place it in Roblox Studio Workspace.";
     }
 
     // Built-in slash commands
     if (text === "/clear") { state.chatMessages = []; state.chatRefImages = []; renderRefStrip(); input.value = ""; renderChatFeed(); return; }
     if (text === "/icons") { input.value = ""; switchView("toolkit"); return; }
     if (text === "/skills") { input.value = ""; switchView("skills"); return; }
-    if (text === "/sculta") { input.value = ""; switchView("toolkit"); const b = $('[data-tab="sculta"]'); if (b) b.click(); return; }
+    if (text === "/blender" || text === "/sculta") { input.value = ""; switchView("toolkit"); const b = $('[data-tab="blender"]'); if (b) b.click(); return; }
 
     input.value = "";
-    const attached = state.chatRefImages.map((x) => x.dataUrl);
     const imageMeta = state.chatRefImages.map((x) => x.summary).filter(Boolean).join(" | ");
     state.chatRefImages = [];
     renderRefStrip();
-    const useSculta = state.scultaMode || attached.length > 0;
+    const useBlender = state.blenderMode || attached.length > 0;
 
     state.chatMessages.push({ role: "user", content: text, images: attached, imageMeta });
     const aiMsg = { role: "assistant", content: "", tools: [], model: $("#chat-model-select")?.value || "kilo-auto/free", pending: true, completed: false };
@@ -1349,8 +1447,9 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
           apiKey: isFree ? "anonymous" : undefined,
           kind: isFree ? "openai" : undefined,
           model: $("#chat-model-select")?.value || "kilo-auto/free",
+          mode,
           useTools: state.fullAutonomy && mode !== "ask",
-          useSculta,
+          useBlender,
           reasoningLevel: state.reasoningLevel,
           messages: apiMessages,
         });
@@ -1376,15 +1475,22 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
         }
 
         if (replyText) aiMsg.content = replyText;
-        apiMessages.push({ role: "assistant", content: replyText || "Executing Studio tools…" });
+        apiMessages.push({
+          role: "assistant",
+          content: replyText || "",
+          toolCalls: calls,
+        });
 
         for (const tc of calls) {
           const toolRes = await api("/api/chat/tool", { name: tc.name, arguments: tc.arguments || {} });
           aiMsg.tools.push({ name: tc.name, ok: !!(toolRes && toolRes.ok) });
           renderChatFeed();
           apiMessages.push({
-            role: "user",
-            content: `Tool "${tc.name}" result (${toolRes && toolRes.ok ? "OK" : "ERROR"}): ${(toolRes && (toolRes.text || toolRes.error)) || ""}`,
+            role: "tool",
+            toolCallId: tc.id || `call_${step + 1}`,
+            name: tc.name,
+            fromFallback: !!tc.fromFallback,
+            content: `${toolRes && toolRes.ok ? "OK" : "ERROR"}: ${(toolRes && (toolRes.text || toolRes.error)) || ""}`,
           });
         }
       }
@@ -1406,8 +1512,9 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
               apiKey: isFree ? "anonymous" : undefined,
               kind: isFree ? "openai" : undefined,
               model: $("#chat-model-select")?.value || "kilo-auto/free",
+              mode: "ask",
               useTools: false,
-              useSculta,
+              useBlender,
               reasoningLevel: "low",
               messages: apiMessages,
             });
@@ -1483,7 +1590,7 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
         }
       } else {
         $("#btn-tb-update").classList.add("hidden");
-        if (statusEl) statusEl.textContent = `v${info.currentVersion || "2.0.2"} · Up to date`;
+        if (statusEl) statusEl.textContent = `v${info.currentVersion || "2.3.0"} · Up to date`;
         if (manual) toast("ZeroScript is already up to date!");
       }
     } catch (e) {
@@ -1514,7 +1621,8 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     const q = query.trim().toLowerCase();
     const items = [
       ...PROVIDERS.map((p) => ({ title: `Launch ${p.name}`, sub: `In-App AI · ${p.tag}`, run: () => openProviderInApp(p.id) })),
-      { title: "Go to AI Workspace", sub: "17 In-App Providers", run: () => switchView("workspace") },
+      { title: "Go to AI Workspace", sub: "17 Web Providers + Swarm", run: () => switchView("workspace") },
+      { title: "Built-in Blender 3D", sub: "Headless bpy & OBJ Generator", run: () => { switchView("toolkit"); const b = $('[data-tab="blender"]'); if (b) b.click(); } },
       { title: "Go to Overview", sub: "Studio Telemetry", run: () => switchView("home") },
       { title: "Go to Skills", sub: "Agent Playbooks", run: () => switchView("skills") },
       { title: "Go to Toolkit & VFX", sub: "Luau Auditor, Modules, VFX", run: () => switchView("toolkit") },
@@ -1583,10 +1691,10 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
       $("#fc-send-btn").addEventListener("click", launchFromComposer);
       $("#fc-task-input").addEventListener("keydown", (e) => { if (e.key === "Enter") launchFromComposer(); });
       $("#fc-btn-icons").addEventListener("click", () => switchView("toolkit"));
-      $("#fc-btn-sculta").addEventListener("click", () => {
+      $("#fc-btn-blender").addEventListener("click", () => {
         switchView("toolkit");
-        const scBtn = $('[data-tab="sculta"]');
-        if (scBtn) scBtn.click();
+        const blBtn = $('[data-tab="blender"]');
+        if (blBtn) blBtn.click();
       });
       $("#fc-btn-api-chat").addEventListener("click", () => switchView("chat"));
     }
@@ -1747,7 +1855,7 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     $("#btn-go-workspace").addEventListener("click", () => switchView("workspace"));
     $("#btn-see-all-ai").addEventListener("click", () => { switchView("workspace", { keepActiveTab: false }); showProviderPicker(); });
     $("#btn-view-all-activity").addEventListener("click", () => switchView("activity"));
-    $("#btn-open-ext-folder").addEventListener("click", () => api("/api/open_folder", { which: "extension" }));
+    $("#btn-open-ext-folder").addEventListener("click", () => api("/api/open_folder", { folder: "extension" }));
 
     $$("[data-ext-url]").forEach((b) => b.addEventListener("click", () => api("/api/open_url", { url: b.dataset.extUrl })));
 
@@ -1768,8 +1876,10 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     // Embedded AI browser toolbar
     $("#ws-btn-reload").addEventListener("click", () => state.activeTab && tauriInvoke("workspace_reload", { id: state.activeTab }).catch(() => {}));
     $("#ws-btn-newchat").addEventListener("click", () => {
-      const p = providerById(state.activeTab);
-      if (p) tauriInvoke("workspace_navigate", { id: p.id, url: p.url }).catch(() => {});
+      if (!state.activeTab) return;
+      const meta = state.tabMeta[state.activeTab] || { providerId: state.activeTab };
+      const p = providerById(meta.providerId);
+      if (p && p.url) tauriInvoke("workspace_navigate", { id: state.activeTab, url: p.url }).catch(() => {});
     });
     $("#ws-btn-reinject").addEventListener("click", async () => {
       if (!state.activeTab) return;
@@ -1778,8 +1888,10 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
       toast("Re-injected ZeroScript bar");
     });
     $("#ws-btn-external").addEventListener("click", () => {
-      const p = providerById(state.activeTab);
-      if (p) api("/api/open_url", { url: p.url });
+      if (!state.activeTab) return;
+      const meta = state.tabMeta[state.activeTab] || { providerId: state.activeTab };
+      const p = providerById(meta.providerId);
+      if (p && p.url) api("/api/open_url", { url: p.url });
     });
     $("#ws-btn-picker").addEventListener("click", () => showProviderPicker());
     $("#ws-btn-close").addEventListener("click", () => state.activeTab && closeProviderTab(state.activeTab));
@@ -1791,7 +1903,7 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
 
     // Skills
     $("#skill-search").addEventListener("input", (e) => { state.skillQuery = e.target.value; renderSkillsGrid(); });
-    $("#btn-open-skills-dir").addEventListener("click", () => api("/api/open_folder", { which: "skills" }));
+    $("#btn-open-skills-dir").addEventListener("click", () => api("/api/open_folder", { folder: "skills" }));
     $("#btn-new-skill").addEventListener("click", () => openSkillModal(null));
     $("#btn-close-skill-modal").addEventListener("click", () => closeModal($("#skill-modal")));
     $("#btn-save-skill").addEventListener("click", async () => {
@@ -1816,7 +1928,7 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     });
 
     // UI Icons Library
-    $("#btn-open-icons-dir").addEventListener("click", () => api("/api/open_folder", { folder: "icons", which: "icons" }));
+    $("#btn-open-icons-dir").addEventListener("click", () => api("/api/open_folder", { folder: "icons" }));
     $("#icon-search").addEventListener("input", (e) => {
       state.iconQuery = e.target.value;
       state.iconLimit = 60;
@@ -1881,24 +1993,29 @@ icon.Parent = btn`;
       toast(`Copied styled Luau for "${ic.name}"!`);
     });
 
-    // Sculta 3D MCP
-    $("#sculta-preset").addEventListener("change", renderScultaCode);
-    $("#btn-sculta-connect").addEventListener("click", connectScultaMcp);
-    $("#btn-conn-add-sculta").addEventListener("click", connectScultaMcp);
-    $("#btn-sculta-remove").addEventListener("click", async () => {
-      await api("/api/servers/remove", { id: "sculta" });
-      toast("Removed Sculta 3D MCP");
+    // Built-in Blender 3D MCP
+    $("#blender-preset").addEventListener("change", renderBlenderCode);
+    if ($("#blender-format")) $("#blender-format").addEventListener("change", renderBlenderCode);
+    $("#btn-blender-connect").addEventListener("click", connectBlenderMcp);
+    if ($("#btn-conn-add-blender")) $("#btn-conn-add-blender").addEventListener("click", connectBlenderMcp);
+    $("#btn-blender-remove").addEventListener("click", async () => {
+      await api("/api/servers/remove", { id: "blender" });
+      toast("Disabled Blender 3D MCP");
       refreshStatus();
       loadConnections();
     });
-    $("#btn-sculta-copy-pipe").addEventListener("click", () => {
-      navigator.clipboard.writeText($("#sculta-code").textContent || "");
-      toast("Copied Sculta-Pipe recipe");
+    if ($("#btn-blender-save-path")) $("#btn-blender-save-path").addEventListener("click", saveBlenderPath);
+    if ($("#btn-blender-open-exports")) $("#btn-blender-open-exports").addEventListener("click", () => api("/api/open_folder", { folder: "blender" }));
+    if ($("#btn-blender-generate")) $("#btn-blender-generate").addEventListener("click", generateBlenderPreset);
+    $("#btn-blender-copy-bpy").addEventListener("click", () => {
+      navigator.clipboard.writeText($("#blender-code").textContent || "");
+      toast("Copied Blender bpy script");
     });
-    $("#btn-sculta-copy-prompt").addEventListener("click", () => {
-      const name = $("#sculta-preset").selectedOptions[0].textContent;
-      const pipe = $("#sculta-code").textContent || "";
-      const prompt = `Use the connected Sculta 3D MCP server to generate a clean, watertight Roblox-ready 3D mesh for "${name}" starting from this Sculta-Pipe recipe, export it as .glb, and give me the Roblox Studio MeshPart setup:\n\n\`\`\`\n${pipe}\n\`\`\``;
+    $("#btn-blender-copy-prompt").addEventListener("click", () => {
+      const name = $("#blender-preset").selectedOptions[0].textContent;
+      const fmt = ($("#blender-format") && $("#blender-format").value) || "glb";
+      const script = $("#blender-code").textContent || "";
+      const prompt = `Use the built-in Blender 3D MCP server (blender_create_preset / blender_run_python) to build a clean, watertight Roblox-ready 3D mesh for "${name}", export it as .${fmt} inside exports/blender/, and provide the Roblox Studio MeshPart setup:\n\n\`\`\`python\n${script}\n\`\`\``;
       navigator.clipboard.writeText(prompt);
       toast("Copied AI build prompt — paste into any AI tab!");
     });
@@ -1930,7 +2047,7 @@ icon.Parent = btn`;
       const code = $("#vfx-code").textContent || "";
       const r = IS_TAURI
         ? await tauriInvoke("request", { action: "call_tool", params: { name: "execute_luau", arguments: { code } } })
-        : await api("/api/chat/tool", { tool: "execute_luau", arguments: { code } });
+        : await api("/api/chat/tool", { name: "execute_luau", arguments: { code } });
       toast(r.ok ? "Executed VFX in Roblox Studio!" : r.error || "Studio not connected");
     });
     $("#btn-mem-save").addEventListener("click", async () => {
@@ -1947,7 +2064,7 @@ icon.Parent = btn`;
     // AudioLab
     $("#btn-audio-folder").addEventListener("click", () => api("/api/audiolab/open_folder", {}));
     $("#btn-audio-save-key").addEventListener("click", async () => {
-      await api("/api/audiolab/config", { apiKey: $("#audio-api-key").value.trim() });
+      await api("/api/audiolab/config", { action: "save", apiKey: $("#audio-api-key").value.trim() });
       $("#audio-api-key").value = "";
       toast("ElevenLabs key saved");
       loadAudioLab();
@@ -1982,7 +2099,7 @@ icon.Parent = btn`;
       state.chatSelectedProfile = $("#chat-profile-select").value;
       syncChatModels();
     });
-    $("#btn-chat-clear").addEventListener("click", () => { state.chatMessages = []; renderChatFeed(); toast("Started fresh chat"); });
+    $("#btn-chat-clear").addEventListener("click", () => { state.chatMessages = []; state.chatRefImages = []; renderRefStrip(); renderChatFeed(); toast("Started fresh chat"); });
     if ($("#btn-full-autonomy")) {
       $("#btn-full-autonomy").addEventListener("click", () => {
         state.fullAutonomy = !state.fullAutonomy;
@@ -1991,10 +2108,10 @@ icon.Parent = btn`;
         toast(state.fullAutonomy ? "Full Autonomy ON (auto-runs Roblox Studio tools)" : "Full Autonomy OFF");
       });
     }
-    if ($("#btn-sculta-mode")) {
-      $("#btn-sculta-mode").addEventListener("click", () => {
-        setScultaMode(!state.scultaMode);
-        toast(state.scultaMode ? "Sculta 3D Mode ON — AI will build assets using Sculta 3D" : "Sculta 3D Mode OFF");
+    if ($("#btn-blender-mode")) {
+      $("#btn-blender-mode").addEventListener("click", () => {
+        setBlenderMode(!state.blenderMode);
+        toast(state.blenderMode ? "Blender 3D Mode ON — AI will build assets using Built-in Blender 3D" : "Blender 3D Mode OFF");
       });
     }
     if ($("#btn-chat-attach") && $("#chat-file-input")) {
@@ -2059,16 +2176,20 @@ icon.Parent = btn`;
     // Save/Fetch custom chat profile
     $("#btn-chat-save-profile").addEventListener("click", async () => {
       const name = $("#cfg-chat-name").value.trim();
+      const kind = ($("#cfg-chat-kind") && $("#cfg-chat-kind").value) || "openai";
       const baseUrl = $("#cfg-chat-url").value.trim();
       const apiKey = $("#cfg-chat-key").value.trim();
       const models = $("#cfg-chat-models").value.split(",").map((s) => s.trim()).filter(Boolean);
-      const r = await api("/api/chat/profiles", { action: "save", name, baseUrl, apiKey, models });
+      const r = await api("/api/chat/profiles", { action: "save", profile: { name, kind, baseUrl, apiKey, models } });
       toast(r.ok ? "API profile saved" : r.error || "Save failed");
-      $("#chat-config-panel").classList.add("hidden");
-      loadChatProfiles();
+      if (r.ok) {
+        $("#chat-config-panel").classList.add("hidden");
+        loadChatProfiles();
+      }
     });
     $("#btn-chat-fetch-models").addEventListener("click", async () => {
-      const r = await api("/api/chat/models", { baseUrl: $("#cfg-chat-url").value.trim(), apiKey: $("#cfg-chat-key").value.trim() });
+      const kind = ($("#cfg-chat-kind") && $("#cfg-chat-kind").value) || "openai";
+      const r = await api("/api/chat/models", { kind, baseUrl: $("#cfg-chat-url").value.trim(), apiKey: $("#cfg-chat-key").value.trim() });
       if (r.ok && Array.isArray(r.models)) {
         $("#cfg-chat-models").value = r.models.slice(0, 12).join(", ");
         toast(`Fetched ${r.models.length} models`);
@@ -2104,8 +2225,8 @@ icon.Parent = btn`;
     });
     $("#btn-check-updates").addEventListener("click", () => checkForUpdates({ manual: true }));
     $("#btn-tb-update").addEventListener("click", applyUpdate);
-    $("#btn-open-root-dir").addEventListener("click", () => api("/api/open_folder", { which: "root" }));
-    $("#btn-open-ext-dir").addEventListener("click", () => api("/api/open_folder", { which: "extension" }));
+    $("#btn-open-root-dir").addEventListener("click", () => api("/api/open_folder", { folder: "root" }));
+    $("#btn-open-ext-dir").addEventListener("click", () => api("/api/open_folder", { folder: "extension" }));
 
     // Command Palette
     $("#btn-open-palette").addEventListener("click", async () => {

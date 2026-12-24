@@ -169,10 +169,10 @@
               <div class="ws-filter-bar">
                 <div class="search-box">
                   <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
-                  <input type="text" id="prov-search" placeholder="Search 17 providers (DeepSeek, Claude, ChatGPT, Gemini, Duck.ai...)" />
+                  <input type="text" id="prov-search" placeholder="Search 17 web providers + Swarm (DeepSeek, Claude, ChatGPT, Gemini...)" />
                 </div>
                 <div class="pill-group" id="prov-filters">
-                  <button class="pill active" data-cat="all" type="button">All (18)</button>
+                  <button class="pill active" data-cat="all" type="button">All (17 + Swarm)</button>
                   <button class="pill" data-cat="Swarm" type="button">Unlimited Agents</button>
                   <button class="pill" data-cat="Coding" type="button">Coding</button>
                   <button class="pill" data-cat="Vision" type="button">Vision</button>
@@ -191,7 +191,7 @@
                 <div class="fc-bar">
                   <div class="fc-left">
                     <button class="fc-mini" id="fc-btn-icons" type="button" title="UI Icons (983)">Icons</button>
-                    <button class="fc-mini" id="fc-btn-sculta" type="button" title="Sculta 3D Builds">Sculta 3D</button>
+                    <button class="fc-mini" id="fc-btn-blender" type="button" title="Built-in Blender 3D">Blender 3D</button>
                   </div>
                   <div class="fc-right">
                     <span class="fc-mode">Full Access</span>
@@ -291,7 +291,7 @@
                     <option value="Game Architect">Game Architect &amp; Planner</option>
                     <option value="Luau Scripter">Luau Systems &amp; Combat Scripter</option>
                     <option value="UI & Icons Designer">UI &amp; 983 Icons Designer</option>
-                    <option value="Sculta 3D Builder">Sculta 3D Asset &amp; Map Builder</option>
+                    <option value="Blender 3D Builder">Blender 3D Asset &amp; Map Builder</option>
                     <option value="VFX & Audio Artist">VFX, Lighting &amp; AudioLab Artist</option>
                     <option value="QA & Bug Auditor">QA, Security &amp; Bug Auditor</option>
                   </select>
@@ -393,14 +393,21 @@
         <section class="view active chat-view" id="view-chat">
           <div class="card hidden" id="chat-config-panel" style="margin:12px auto 0;max-width:740px;width:calc(100% - 32px);">
             <div class="card-head">
-              <h2>Custom OpenAI-Compatible API Profile (Optional)</h2>
+              <h2>Custom API Profile (Optional)</h2>
               <button class="btn small" id="btn-chat-close-cfg" type="button">Close</button>
             </div>
             <div class="form-grid">
               <label>Profile Name<input class="input" id="cfg-chat-name" placeholder="OpenRouter / Ollama / OpenAI" /></label>
+              <label>Protocol
+                <select class="select" id="cfg-chat-kind" style="width:100%;">
+                  <option value="openai">OpenAI-Compatible</option>
+                  <option value="anthropic">Anthropic (Claude)</option>
+                  <option value="gemini">Google Gemini</option>
+                </select>
+              </label>
               <label>Base URL<input class="input" id="cfg-chat-url" placeholder="https://api.openai.com/v1" /></label>
               <label>API Key<input class="input" id="cfg-chat-key" type="password" placeholder="sk-... (optional for local)" /></label>
-              <label>Models (comma-separated)<input class="input" id="cfg-chat-models" placeholder="gpt-4o, deepseek-chat" /></label>
+              <label style="grid-column:1 / -1;">Models (comma-separated)<input class="input" id="cfg-chat-models" placeholder="gpt-4o, deepseek-chat" /></label>
             </div>
             <div class="row-end">
               <button class="btn small" id="btn-chat-fetch-models" type="button">Fetch Models</button>
@@ -418,11 +425,11 @@
           <div class="astro-composer-wrap">
             <div class="astro-composer" id="astro-composer">
               <div class="ref-strip hidden" id="chat-ref-strip"></div>
-              <textarea class="fc-textarea" id="chat-input" rows="2" placeholder="Ask anything, paste/drop a reference pic to build with Sculta 3D, or / for commands..."></textarea>
+              <textarea class="fc-textarea" id="chat-input" rows="2" placeholder="Ask anything, paste/drop a reference pic to build with Blender 3D, or / for commands..."></textarea>
               <input type="file" id="chat-file-input" accept="image/*" multiple class="hidden" />
               <div class="fc-bar">
                 <div class="fc-left">
-                  <button class="fc-attach-btn" id="btn-chat-attach" type="button" title="Attach reference picture(s) for Sculta 3D">
+                  <button class="fc-attach-btn" id="btn-chat-attach" type="button" title="Attach reference picture(s) for Built-in Blender 3D">
                     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
                     <span>Ref Pic</span>
                   </button>
@@ -463,9 +470,9 @@
                 <span class="muted">ZeroScript.exe</span>
               </div>
               <div class="inline-row">
-                <button class="astro-auto-btn" id="btn-sculta-mode" type="button" title="Force AI to build 3D objects/assets with Sculta 3D">
-                  <span class="status-dot" id="sculta-dot"></span>
-                  <span>Sculta 3D</span>
+                <button class="astro-auto-btn" id="btn-blender-mode" type="button" title="Build 3D objects/assets with Built-in Blender 3D MCP">
+                  <span class="status-dot" id="blender-dot"></span>
+                  <span>Blender 3D</span>
                 </button>
                 <button class="astro-auto-btn active" id="btn-full-autonomy" type="button" title="Automatically execute Roblox Studio MCP tools">
                   <span class="status-dot on" id="auto-dot"></span>
@@ -502,16 +509,16 @@
           <div class="skills-grid" id="skills-grid"></div>
         </section>
 
-        <!-- VIEW 5: STUDIO TOOLS (UI Icons, Sculta 3D, Auditor, Modules, VFX, Memory) -->
+        <!-- VIEW 5: STUDIO TOOLS (UI Icons, Blender 3D, Auditor, Modules, VFX, Memory) -->
         <section class="view scroll-view" id="view-toolkit">
           <div class="page-head">
             <div>
               <div class="eyebrow">STUDIO TOOLS</div>
-              <h1 class="h1">Icons, Sculta 3D &amp; Workbench</h1>
+              <h1 class="h1">Icons, Blender 3D &amp; Workbench</h1>
             </div>
             <div class="pill-group" id="toolkit-tabs">
               <button class="pill active" data-tab="icons" type="button">UI Icons (983)</button>
-              <button class="pill" data-tab="sculta" type="button">Sculta 3D</button>
+              <button class="pill" data-tab="blender" type="button">Blender 3D</button>
               <button class="pill" data-tab="auditor" type="button">Luau Auditor</button>
               <button class="pill" data-tab="modules" type="button">19 Modules</button>
               <button class="pill" data-tab="vfx" type="button">VFX</button>
@@ -572,38 +579,56 @@
             </div>
           </div>
 
-          <div class="tk-panel" id="tk-sculta">
+          <div class="tk-panel" id="tk-blender">
             <div class="two-col">
               <div class="card">
                 <div class="card-head">
-                  <h2>Sculta 3D MCP Engine</h2>
-                  <span class="rail-badge" id="sculta-status-badge">Checking…</span>
+                  <h2>Built-in Blender 3D Engine</h2>
+                  <span class="rail-badge" id="blender-status-badge">Checking…</span>
                 </div>
-                <p class="muted" style="margin-bottom:12px;">
-                  Headless Rust 3D modeling engine built for AI agents. Generates watertight <code>.glb</code> / <code>.obj</code> Roblox assets in milliseconds — no Blender required. (Requires Node.js 18+.)
+                <p class="muted" style="margin-bottom:10px;">
+                  ZeroScript's built-in Python MCP server (<code>blender_mcp.py</code>) auto-detects Blender for headless <code>.blend</code> / <code>.glb</code> / <code>.obj</code> / <code>.fbx</code> builds — and falls back cleanly to a built-in watertight <code>.obj</code> generator when Blender isn't installed yet.
                 </p>
+                <div class="muted" id="blender-detect-detail" style="margin-bottom:10px;font-family:var(--mono);font-size:11px;">Detecting Blender…</div>
+                <label class="field-label">Blender Executable Path (optional override)</label>
+                <div class="inline-row" style="margin-bottom:12px;">
+                  <input class="input" id="blender-path-input" placeholder="Auto-detected (e.g. C:\Program Files\Blender Foundation\Blender 4.2\blender.exe)" />
+                  <button class="btn small" id="btn-blender-save-path" type="button">Save</button>
+                </div>
                 <div class="inline-row" style="flex-wrap:wrap;">
-                  <button class="btn primary" id="btn-sculta-connect" type="button">Connect Sculta 3D MCP</button>
-                  <button class="btn danger hidden" id="btn-sculta-remove" type="button">Disconnect</button>
-                  <button class="btn" data-ext-url="https://sculta.org" type="button">Sculta Docs ↗</button>
+                  <button class="btn primary" id="btn-blender-connect" type="button">Reconnect Blender MCP</button>
+                  <button class="btn" id="btn-blender-open-exports" type="button">Open Exports</button>
+                  <button class="btn danger hidden" id="btn-blender-remove" type="button">Disable MCP</button>
                 </div>
                 <div class="divider"></div>
-                <label class="field-label">Build Recipe Preset</label>
-                <select class="select" id="sculta-preset" style="width:100%;">
-                  <option value="crate">Low-Poly Sci-Fi Supply Crate</option>
-                  <option value="wall">Modular Castle Battlement Wall</option>
-                  <option value="sword">Stylized Fantasy Greatsword</option>
-                  <option value="pillar">Architectural Temple Pillar</option>
-                  <option value="turret">Heavy Mech Defense Turret</option>
-                </select>
-                <div class="inline-row" style="margin-top:12px;flex-wrap:wrap;">
-                  <button class="btn small" id="btn-sculta-copy-pipe" type="button">Copy Sculta-Pipe</button>
-                  <button class="btn primary small" id="btn-sculta-copy-prompt" type="button">Copy AI Build Prompt</button>
+                <div class="form-grid">
+                  <label>Asset Preset
+                    <select class="select" id="blender-preset" style="width:100%;">
+                      <option value="crate">Low-Poly Sci-Fi Supply Crate</option>
+                      <option value="wall">Modular Castle Battlement Wall</option>
+                      <option value="sword">Stylized Fantasy Greatsword</option>
+                      <option value="pillar">Architectural Temple Pillar</option>
+                      <option value="turret">Heavy Mech Defense Turret</option>
+                    </select>
+                  </label>
+                  <label>Export Format
+                    <select class="select" id="blender-format" style="width:100%;">
+                      <option value="glb">.glb (glTF Binary)</option>
+                      <option value="obj">.obj (Wavefront / Fallback)</option>
+                      <option value="fbx">.fbx (Autodesk FBX)</option>
+                    </select>
+                  </label>
                 </div>
+                <div class="inline-row" style="margin-top:12px;flex-wrap:wrap;">
+                  <button class="btn primary small" id="btn-blender-generate" type="button">Generate Asset</button>
+                  <button class="btn small" id="btn-blender-copy-bpy" type="button">Copy bpy Script</button>
+                  <button class="btn small" id="btn-blender-copy-prompt" type="button">Copy AI Build Prompt</button>
+                </div>
+                <div class="muted" id="blender-gen-result" style="margin-top:8px;font-family:var(--mono);font-size:11px;"></div>
               </div>
               <div class="card">
-                <div class="card-head"><h2>Sculta-Pipe Preview</h2><span class="muted">.glb / .obj</span></div>
-                <pre class="code-out tall" id="sculta-code"></pre>
+                <div class="card-head"><h2>Blender Python (bpy) Preview</h2><span class="muted">.blend / .glb / .obj / .fbx</span></div>
+                <pre class="code-out tall" id="blender-code"></pre>
               </div>
             </div>
           </div>
@@ -730,14 +755,14 @@
               <div class="server-list" id="server-list"></div>
               <div class="divider"></div>
               <div class="server-item" style="margin-bottom:12px;">
-                <div><strong>Sculta 3D Builds MCP</strong><div class="muted">npx -y -p sculta-3d sculta-mcp · Fast 3D meshes</div></div>
-                <button class="btn primary small" id="btn-conn-add-sculta" type="button">1-Click Add</button>
+                <div><strong>Built-in Blender 3D MCP</strong><div class="muted">blender_mcp.py · Auto-detects Blender + built-in OBJ fallback</div></div>
+                <button class="btn primary small" id="btn-conn-add-blender" type="button">1-Click Enable</button>
               </div>
               <h3 class="h3">Add Addon MCP Server</h3>
               <div class="form-grid">
-                <label>Server ID<input class="input" id="srv-id" placeholder="e.g. sculta" /></label>
-                <label>Command<input class="input" id="srv-cmd" placeholder="e.g. npx" /></label>
-                <label>Arguments<input class="input" id="srv-args" placeholder="e.g. -y -p sculta-3d sculta-mcp" /></label>
+                <label>Server ID<input class="input" id="srv-id" placeholder="e.g. blender" /></label>
+                <label>Command<input class="input" id="srv-cmd" placeholder="e.g. python" /></label>
+                <label>Arguments<input class="input" id="srv-args" placeholder="e.g. blender_mcp.py" /></label>
               </div>
               <button class="btn primary" id="btn-add-server" type="button" style="margin-top:10px;">Add MCP Server</button>
             </div>
@@ -784,7 +809,7 @@
               <label class="toggle-row"><span>Discord Rich Presence</span><input type="checkbox" id="set-discord" checked /></label>
               <label class="toggle-row"><span>Auto-install updates on new release</span><input type="checkbox" id="set-autoupdate" checked /></label>
               <div class="inline-row" style="margin-top:8px;justify-content:space-between;">
-                <span class="muted" id="update-status-txt">v2.0.5 · Up to date</span>
+                <span class="muted" id="update-status-txt">v2.3.0 · Up to date</span>
                 <button class="btn small" id="btn-check-updates" type="button">Check for Updates</button>
               </div>
             </div>

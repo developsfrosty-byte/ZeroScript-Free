@@ -15,20 +15,21 @@ BUILTIN_ORDER = {
     "ui-craftsmanship": 0,
     "ui-reference-accessibility": 1,
     "building-architecture": 2,
-    "maps-biomes-atmosphere": 3,
-    "game-recreation-1to1": 4,
-    "animations-rigging-procedural": 5,
-    "creatures-facial-state-machines": 6,
-    "camera-movement-physics": 7,
-    "cutscenes-cinematics": 8,
-    "combat-vfx-gamefeel": 9,
-    "luau-architecture-networking": 10,
-    "security-datastore-trading": 11,
-    "npc-ai-pathfinding": 12,
-    "pets-quests-lobbies": 13,
-    "lighting-atmosphere-audio": 14,
-    "economy-progression-loops": 15,
-    "performance-optimization": 16,
+    "blender-3d-roblox-builds": 3,
+    "maps-biomes-atmosphere": 4,
+    "game-recreation-1to1": 5,
+    "animations-rigging-procedural": 6,
+    "creatures-facial-state-machines": 7,
+    "camera-movement-physics": 8,
+    "cutscenes-cinematics": 9,
+    "combat-vfx-gamefeel": 10,
+    "luau-architecture-networking": 11,
+    "security-datastore-trading": 12,
+    "npc-ai-pathfinding": 13,
+    "pets-quests-lobbies": 14,
+    "lighting-atmosphere-audio": 15,
+    "economy-progression-loops": 16,
+    "performance-optimization": 17,
 }
 
 VALID_CATEGORIES = (
@@ -45,7 +46,9 @@ VALID_CATEGORIES = (
     "Custom",
 )
 VALID_MODES = ("auto", "always")
-VALID_ACCENTS = ("doomsday", "indigo", "cyan", "emerald", "amber", "crimson", "prism")
+VALID_UI_THEMES = ("obsidian", "midnight", "doomsday", "christmas", "light")
+VALID_REASONING_LEVELS = ("instant", "low", "medium", "high", "max")
+VALID_ACCENTS = ("doomsday", "indigo", "cyan", "emerald", "amber", "crimson", "prism", "rose")
 VALID_GLASS_STYLES = ("liquid", "frosted", "crystal")
 VALID_BACKDROPS = ("sunset", "aurora", "ocean", "midnight")
 
@@ -128,6 +131,7 @@ SKILL_PRESETS = [
         "desc": "Best for showcase maps, lobbies, and story games (3D Architecture, Biomes, Future Lighting & Audio, Cutscenes, Optimization).",
         "skills": [
             "building-architecture",
+            "blender-3d-roblox-builds",
             "maps-biomes-atmosphere",
             "lighting-atmosphere-audio",
             "cutscenes-cinematics",
@@ -555,6 +559,13 @@ def default_settings():
         "autoOpenWindow": True,
         "appPort": int(os.environ.get("ZS_APP_PORT", "17614")),
         "accentTheme": "doomsday",
+        "accent": "indigo",
+        "uiTheme": "obsidian",
+        "reasoningLevel": "medium",
+        "discordRpc": True,
+        "autoUpdate": True,
+        "blenderPath": "",
+        "elevenLabsApiKey": "",
         "liquidGlass": True,
         "liquidBackdrop": "sunset",
         "glassStyle": "liquid",
@@ -621,6 +632,20 @@ def load_settings():
                     cfg["appPort"] = saved["appPort"]
                 if isinstance(saved.get("accentTheme"), str) and saved["accentTheme"].strip().lower() in VALID_ACCENTS:
                     cfg["accentTheme"] = saved["accentTheme"].strip().lower()
+                if isinstance(saved.get("accent"), str) and saved["accent"].strip().lower() in VALID_ACCENTS:
+                    cfg["accent"] = saved["accent"].strip().lower()
+                if isinstance(saved.get("uiTheme"), str) and saved["uiTheme"].strip().lower() in VALID_UI_THEMES:
+                    cfg["uiTheme"] = saved["uiTheme"].strip().lower()
+                if isinstance(saved.get("reasoningLevel"), str) and saved["reasoningLevel"].strip().lower() in VALID_REASONING_LEVELS:
+                    cfg["reasoningLevel"] = saved["reasoningLevel"].strip().lower()
+                if isinstance(saved.get("discordRpc"), bool):
+                    cfg["discordRpc"] = saved["discordRpc"]
+                if isinstance(saved.get("autoUpdate"), bool):
+                    cfg["autoUpdate"] = saved["autoUpdate"]
+                if isinstance(saved.get("blenderPath"), str):
+                    cfg["blenderPath"] = saved["blenderPath"].strip()[:512]
+                if isinstance(saved.get("elevenLabsApiKey"), str):
+                    cfg["elevenLabsApiKey"] = saved["elevenLabsApiKey"].strip()[:256]
                 if isinstance(saved.get("liquidGlass"), bool):
                     cfg["liquidGlass"] = saved["liquidGlass"]
                 if isinstance(saved.get("liquidBackdrop"), str) and saved["liquidBackdrop"].strip().lower() in VALID_BACKDROPS:
@@ -667,6 +692,26 @@ def save_settings(patch):
             th = patch["accentTheme"].strip().lower()
             if th in VALID_ACCENTS:
                 cfg["accentTheme"] = th
+        if "accent" in patch and isinstance(patch["accent"], str):
+            ac = patch["accent"].strip().lower()
+            if ac in VALID_ACCENTS:
+                cfg["accent"] = ac
+        if "uiTheme" in patch and isinstance(patch["uiTheme"], str):
+            ut = patch["uiTheme"].strip().lower()
+            if ut in VALID_UI_THEMES:
+                cfg["uiTheme"] = ut
+        if "reasoningLevel" in patch and isinstance(patch["reasoningLevel"], str):
+            rl = patch["reasoningLevel"].strip().lower()
+            if rl in VALID_REASONING_LEVELS:
+                cfg["reasoningLevel"] = rl
+        if "discordRpc" in patch:
+            cfg["discordRpc"] = _parse_bool(patch["discordRpc"], default=cfg["discordRpc"])
+        if "autoUpdate" in patch:
+            cfg["autoUpdate"] = _parse_bool(patch["autoUpdate"], default=cfg["autoUpdate"])
+        if "blenderPath" in patch and isinstance(patch["blenderPath"], str):
+            cfg["blenderPath"] = patch["blenderPath"].strip()[:512]
+        if "elevenLabsApiKey" in patch and isinstance(patch["elevenLabsApiKey"], str):
+            cfg["elevenLabsApiKey"] = patch["elevenLabsApiKey"].strip()[:256]
         if "liquidGlass" in patch:
             cfg["liquidGlass"] = _parse_bool(patch["liquidGlass"], default=cfg["liquidGlass"])
         if "liquidBackdrop" in patch and isinstance(patch["liquidBackdrop"], str):

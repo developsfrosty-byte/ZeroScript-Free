@@ -30,10 +30,10 @@ jobs:
           $stage = "release_stage"
           if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
           New-Item -ItemType Directory -Path $stage | Out-Null
-          foreach ($f in @("ZeroScript.exe", "config.json", "LICENSE", "README.md", "app.py", "bridge.py", "skills_manager.py", "macos_extras.py")) {
+          foreach ($f in @("ZeroScript.exe", "config.json", "LICENSE", "README.md", "app.py", "bridge.py", "blender_mcp.py", "launch_studio_mcp.py", "skills_manager.py", "macos_extras.py", "Start_ZeroScript_Python.bat")) {
             if (Test-Path $f) { Copy-Item $f $stage -Force }
           }
-          foreach ($d in @("app_ui", "skills", "zeroscript-extension", "luau_modules", "intelligence_data", "ui_icons")) {
+          foreach ($d in @("app_ui", "skills", "zeroscript-extension", "luau_modules", "intelligence_data", "ui_icons", "zeroscript_kit")) {
             if (Test-Path $d) { Copy-Item $d $stage -Recurse -Force }
           }
           Compress-Archive -Path "$stage\*" -DestinationPath "ZeroScript-Windows-Update.zip" -Force

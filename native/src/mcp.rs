@@ -22,14 +22,19 @@ impl Client {
         let is_roblox_builtin = program == "roblox-studio"
             || program.ends_with("launch_studio_mcp.py")
             || args_contain_launcher;
-        let program = if is_roblox_builtin {
-            find_studio()?
+        let is_py_script = !is_roblox_builtin && program.ends_with(".py") && root.join(program).is_file();
+        let mut cmd = if is_roblox_builtin {
+            Command::new(find_studio()?)
+        } else if is_py_script {
+            let py = if cfg!(windows) { "python" } else { "python3" };
+            let mut c = Command::new(py);
+            c.arg(root.join(program));
+            c
         } else if root.join(program).is_file() {
-            root.join(program).to_string_lossy().into_owned()
+            Command::new(root.join(program))
         } else {
-            program.to_owned()
+            Command::new(program)
         };
-        let mut cmd = Command::new(program);
         if !is_roblox_builtin {
             if let Some(args) = config["args"].as_array() {
                 for arg in args {

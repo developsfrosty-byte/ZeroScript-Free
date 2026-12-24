@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
     ffi::OsString,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering},
         Arc, OnceLock,
@@ -1007,6 +1007,7 @@ impl Service {
                     "modules" => self.root.join("luau_modules"),
                     "logs" => self.root.join("logs"),
                     "audiolab" => crate::audiolab::library_dir(&self.root),
+                    "blender" => self.root.join("exports").join("blender"),
                     "icons" => self.root.join("ui_icons"),
                     _ => return Err("Unknown project folder".into()),
                 };
@@ -1029,11 +1030,58 @@ impl Service {
                 let b64 = crate::audiolab::base64_encode(&bytes);
                 Ok(json!({"ok": true, "dataUrl": format!("data:image/png;base64,{b64}")}))
             }
+            "/api/blender/status" => {
+                run_blender_py(
+                    &self.root,
+                    "import json,sys,blender_mcp; d=json.loads(sys.stdin.read() or '{}'); print(json.dumps(blender_mcp.get_status(d.get('path'))))",
+                    &body,
+                )
+            }
+            "/api/blender/set_path" => {
+                let raw = body["path"].as_str().unwrap_or("").trim().trim_matches('"').to_string();
+                if !raw.is_empty() && !Path::new(&raw).is_file() {
+                    return Err(format!("Blender executable not found at: {raw}"));
+                }
+                let _ = Box::pin(self.request("settings", json!({ "blenderPath": raw }))).await?;
+                run_blender_py(
+                    &self.root,
+                    "import json,sys,blender_mcp; d=json.loads(sys.stdin.read() or '{}'); print(json.dumps(blender_mcp.get_status(d.get('path') or None)))",
+                    &json!({ "path": raw }),
+                )
+            }
+            "/api/blender/generate" => {
+                run_blender_py(
+                    &self.root,
+                    "import json,sys,blender_mcp; d=json.loads(sys.stdin.read() or '{}'); print(json.dumps(blender_mcp.create_preset(d.get('preset','crate'), d.get('filename'), d.get('format','glb'))))",
+                    &body,
+                )
+            }
             "/api/diagnostics" => {
                 let online = self.online.load(Ordering::Relaxed);
                 let health = self.health().await;
+                let blender_check = match run_blender_py(
+                    &self.root,
+                    "import json,blender_mcp; print(json.dumps(blender_mcp.get_status()))",
+                    &json!({}),
+                ) {
+                    Ok(info) if info["installed"] == true => json!({
+                        "title": "Built-in Blender 3D MCP",
+                        "status": "ok",
+                        "detail": format!("{} at {}", info["version"].as_str().unwrap_or("Blender"), info["path"].as_str().unwrap_or(""))
+                    }),
+                    Ok(_) => json!({
+                        "title": "Built-in Blender 3D MCP",
+                        "status": "warn",
+                        "detail": "Blender executable not installed yet — pure-Python watertight .obj fallback generator is active."
+                    }),
+                    Err(e) => json!({
+                        "title": "Built-in Blender 3D MCP",
+                        "status": "warn",
+                        "detail": e
+                    }),
+                };
                 Ok(
-                    json!({"ok":true,"checks":[{"title":"Local bridge","status":if online{"ok"}else{"warn"},"detail":if online{"Native Tokio bridge is listening"}else{"Waiting for the bridge port"}},{"title":"MCP servers","status":if health.iter().any(|s|s["alive"]==true){"ok"}else{"warn"},"detail":json!(health).to_string()},{"title":"Local toolkit","status":"ok","detail":"Skill library, Luau modules and style references available"}]}),
+                    json!({"ok":true,"checks":[{"title":"Local bridge","status":if online{"ok"}else{"warn"},"detail":if online{"Native Tokio bridge is listening"}else{"Waiting for the bridge port"}},{"title":"MCP servers","status":if health.iter().any(|s|s["alive"]==true){"ok"}else{"warn"},"detail":json!(health).to_string()},{"title":"Local toolkit","status":"ok","detail":"Skill library, Luau modules and style references available"}, blender_check]}),
                 )
             }
             "/api/chat/profiles" => {
@@ -1204,13 +1252,21 @@ impl Service {
                 let has_images = messages.iter().any(|m| {
                     m["images"].as_array().map(|a| !a.is_empty()).unwrap_or(false)
                 });
-                let use_sculta = body["useSculta"].as_bool().unwrap_or(false) || has_images;
-                let sculta_note = if use_sculta {
-                    "\nSCULTA 3D ASSET MODE ACTIVE: Inspect the user's reference image(s) carefully (shape, silhouette, proportions, materials, colors) and MUST use Sculta 3D MCP tools (sculta_* / mesh / boolean / export) to create the 3D object/asset and place it into Roblox Studio Workspace. If Sculta MCP tools are not connected yet, construct a detailed multi-part 3D model matching the reference in Workspace via execute_luau and mention Studio Tools -> Sculta 3D for direct .glb/.obj export. Always finish with a concise 1-2 sentence completion summary."
+                let mode = body["mode"].as_str().unwrap_or("build").to_lowercase();
+                let plan_note = if mode == "plan" {
+                    "\nPLAN MODE: Outline a concise step-by-step plan first and avoid destructive edits until asked to execute."
+                } else {
+                    ""
+                };
+                let use_blender = body["useBlender"].as_bool().unwrap_or(false)
+                    || body["useSculta"].as_bool().unwrap_or(false)
+                    || has_images;
+                let blender_note = if use_blender {
+                    "\nBLENDER 3D ASSET MODE ACTIVE: Inspect the user's reference image(s) carefully (shape, silhouette, proportions, materials, colors) and prefer the built-in Blender 3D MCP tools (blender_status, blender_create_preset, blender_create_primitive, blender_run_python, blender_export_mesh, blender_inspect_blend) to create meshes in exports/blender/, or build a detailed multi-part 3D model in Workspace via execute_luau when appropriate. Always finish with a concise 1-2 sentence completion summary."
                 } else {
                     "\nAlways finish tool-assisted tasks with a concise 1-2 sentence completion summary."
                 };
-                let full_prompt = format!("{base_prompt}\nReasoning effort: {reasoning}.{sculta_note}");
+                let full_prompt = format!("{base_prompt}\nReasoning effort: {reasoning}.{plan_note}{blender_note}");
                 let sys_skills: Vec<Value> = if use_free { vec![] } else { skills };
                 let sys = crate::chat::build_system_prompt(studio_app, studio_place, mcp_tools.len(), &sys_skills, &full_prompt, use_tools);
                 let tool_specs = if use_tools {
@@ -1221,9 +1277,19 @@ impl Service {
                 crate::chat::send_turn(kind, base_url, api_key, model, &sys, &messages, &tool_specs).await
             }
             "/api/chat/tool" => {
-                let name = body["name"].as_str().unwrap_or("").trim();
+                let name = body["name"].as_str().or_else(|| body["tool"].as_str()).unwrap_or("").trim();
                 let args = if body["arguments"].is_object() { body["arguments"].clone() } else { json!({}) };
                 let res = match name {
+                    n if n.starts_with("blender_") => {
+                        match run_blender_py(
+                            &self.root,
+                            "import json,sys,blender_mcp; d=json.loads(sys.stdin.read() or '{}'); ok,res=blender_mcp._dispatch(d.get('name',''), d.get('arguments') or {}); print(json.dumps({'ok':ok,'text':json.dumps(res),'error':res.get('error')}))",
+                            &json!({ "name": n, "arguments": args }),
+                        ) {
+                            Ok(v) => v,
+                            Err(e) => json!({"ok": false, "error": e}),
+                        }
+                    }
                     "list_commands" | "list_tools" => {
                         let tools = self.tools().await;
                         let list: Vec<_> = tools.iter().map(|t| json!({"name":t["name"],"description":t["description"]})).collect();
@@ -1247,7 +1313,7 @@ impl Service {
             }
             "/api/audiolab/config" => {
                 let mut settings = read_json(self.root.join("app_settings.json"));
-                if body["action"].as_str() == Some("save") {
+                if body["action"].as_str() == Some("save") || body.get("apiKey").is_some() {
                     let next_key = body["apiKey"].as_str().unwrap_or("").trim().to_string();
                     settings = Box::pin(self.request("settings", json!({ "elevenLabsApiKey": next_key }))).await?;
                 }
@@ -1647,4 +1713,33 @@ fn desktop_arguments(source: &str) -> Result<Vec<String>, String> {
         output.push(token)
     }
     Ok(output)
+}
+
+fn run_blender_py(root: &Path, expr: &str, input_json: &Value) -> Result<Value, String> {
+    let py = if cfg!(windows) { "python" } else { "python3" };
+    let mut cmd = std::process::Command::new(py);
+    cmd.current_dir(root)
+        .arg("-c")
+        .arg(expr)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("Python unavailable: {e}"))?;
+    if let Some(mut sin) = child.stdin.take() {
+        use std::io::Write;
+        let payload = serde_json::to_vec(input_json).map_err(|e| e.to_string())?;
+        let _ = sin.write_all(&payload);
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if !out.status.success() {
+        return Err(format!("blender_mcp failed: {}", stderr.trim()));
+    }
+    serde_json::from_str(stdout.trim()).map_err(|e| format!("Invalid blender_mcp JSON: {e}"))
 }

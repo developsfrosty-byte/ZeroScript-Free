@@ -332,6 +332,31 @@ def _http_json_retry(method: str, url: str, headers: dict, body: dict | None = N
     raise RuntimeError("Request failed")
 
 
+def _match_json_brace(text: str, start: int) -> int:
+    depth = 0
+    in_str = False
+    esc = False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+        else:
+            if ch == '"':
+                in_str = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return i
+    return -1
+
+
 def _extract_fallback_commands(text: str) -> tuple[str, list[dict]]:
     s = (text or "").replace("\r\n", "\n")
     calls = []
@@ -353,17 +378,26 @@ def _extract_fallback_commands(text: str) -> tuple[str, list[dict]]:
         calls.append({"id": f"fb_{int(time.time()*1000)}", "name": "execute_luau", "arguments": {"code": code, "datamodel_type": "Edit"}, "fromFallback": True})
         s = (s[:a].rstrip() + "\n" + s[b + 13 :].lstrip()).strip()
     if not calls and '"command"' in s:
-        m = re.search(r"\{[^{}]*\"command\"\s*:\s*\"([^\"]+)\"[\s\S]*\}", s)
-        if m:
-            try:
-                obj = json.loads(m.group(0))
-                cmd = (obj.get("command") or "").strip()
-                if cmd:
-                    args = obj.get("params") if isinstance(obj.get("params"), dict) else (obj.get("arguments") if isinstance(obj.get("arguments"), dict) else {})
-                    calls.append({"id": f"fb_{int(time.time()*1000)}", "name": cmd, "arguments": args, "fromFallback": True})
-                    s = (s[: m.start()].rstrip().removesuffix("```json").removesuffix("```") + "\n" + s[m.end() :].lstrip().removeprefix("```")).strip()
-            except Exception:
-                pass
+        search_from = 0
+        while True:
+            pos = s.find('"command"', search_from)
+            if pos == -1:
+                break
+            start = s.rfind("{", 0, pos)
+            end = _match_json_brace(s, start) if start != -1 else -1
+            if start != -1 and end != -1:
+                candidate = s[start : end + 1]
+                try:
+                    obj = json.loads(candidate)
+                    cmd = str(obj.get("command") or "").strip() if isinstance(obj, dict) else ""
+                    if cmd:
+                        args = obj.get("params") if isinstance(obj.get("params"), dict) else (obj.get("arguments") if isinstance(obj.get("arguments"), dict) else {})
+                        calls.append({"id": f"fb_{int(time.time()*1000)}_{len(calls)}", "name": cmd, "arguments": args, "fromFallback": True})
+                        s = (s[:start].rstrip().removesuffix("```json").removesuffix("```") + "\n" + s[end + 1 :].lstrip().removeprefix("```")).strip()
+                        break
+                except Exception:
+                    pass
+            search_from = pos + 9
     return sanitize_reply_text(s), calls
 
 
@@ -643,7 +677,7 @@ def send_chat_turn(root: str, body: dict, mcp_tools: list, skills: list, global_
             if isinstance(p.get("functionCall"), dict):
                 fc = p["functionCall"]
                 if fc.get("name"):
-                    tcs.append({"id": f"gem_{int(time.time()*1000)}", "name": fc["name"], "arguments": fc.get("args") or {}})
+                    tcs.append({"id": f"gem_{int(time.time()*1000)}_{len(tcs)}", "name": fc["name"], "arguments": fc.get("args") or {}})
         raw = "\n".join(text_parts)
         clean, fb = _extract_fallback_commands(raw) if not tcs else (sanitize_reply_text(raw), [])
         return {"ok": True, "text": clean, "toolCalls": tcs or fb, "usage": data.get("usageMetadata")}
@@ -686,7 +720,7 @@ def send_chat_turn(root: str, body: dict, mcp_tools: list, skills: list, global_
         else:
             imgs = m.get("images") if isinstance(m.get("images"), list) else []
             if imgs:
-                parts = [{"type": "text", "text": m.get("content") or "Build this reference object using Sculta 3D in Roblox Studio."}]
+                parts = [{"type": "text", "text": m.get("content") or "Build this reference object using Blender 3D in Roblox Studio."}]
                 for u in imgs[:4]:
                     if isinstance(u, str) and u.startswith("data:image/"):
                         parts.append({"type": "image_url", "image_url": {"url": u}})
