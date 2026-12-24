@@ -236,16 +236,171 @@ fn build_init_script(root: &Path, spec: &ProviderSpec) -> String {
   const BRAND_DATA = {brand_json};
   const DOOM_DATA = {doom_json};
   const listeners = new Set();
+  const WS_PORTS = [17613, 17614, 17615, 17616, 17617, 17618];
+  let wsConn = null;
+  let wsReady = false;
+  let wsPortIdx = 0;
+  let wsSeq = 1;
+  let wsConnectPromise = null;
+  const wsPending = new Map();
+  let wsStatusCache = null;
+
+  window.__zsBridgeInfo = {{ lastError: '', mode: 'init' }};
+  window.__zsLatestStatus = window.__zsLatestStatus || null;
+  window.__zsLatestStatusAt = window.__zsLatestStatusAt || 0;
+
+  function cacheStatus(msg) {{
+    if (msg && msg.type === 'zs-status' && msg.connected === true) {{
+      window.__zsLatestStatus = msg;
+      window.__zsLatestStatusAt = Date.now();
+    }}
+  }}
+
+  function hasFreshStatus() {{
+    return !!(window.__zsLatestStatus && Date.now() - window.__zsLatestStatusAt < 15000);
+  }}
 
   function tauriInvoke(cmd, args) {{
-    const t = window.__TAURI_INTERNALS__;
+    const t = window.__TAURI_INTERNALS__ || (window.__TAURI__ && window.__TAURI__.core);
     if (t && typeof t.invoke === 'function') {{
-      return t.invoke(cmd, args || {{}});
+      return t.invoke(cmd, args || {{}}).then(res => {{
+        window.__zsBridgeInfo.mode = 'tauri-ipc';
+        window.__zsBridgeInfo.lastError = '';
+        return res;
+      }});
     }}
-    return Promise.resolve({{ ok: false, error: 'In-app bridge unavailable' }});
+    return Promise.reject(new Error('TAURI_INTERNALS unavailable on remote webview'));
+  }}
+
+  function wsStatusFromFrame(frame) {{
+    const toolsCount = Array.isArray(frame.tools) ? frame.tools.length : (frame.tools || 0);
+    const ev = {{
+      ok: true,
+      type: 'zs-status',
+      connected: true,
+      mcpAlive: !!frame.mcp_alive,
+      studio: frame.studio,
+      studioApp: frame.studio_app,
+      studioProc: frame.studio_proc,
+      placeName: typeof frame.placeName === 'string' ? frame.placeName : '',
+      tools: toolsCount,
+      servers: Array.isArray(frame.servers) ? frame.servers : [],
+      skills: Array.isArray(frame.skills) ? frame.skills : [],
+      globalPrompt: typeof frame.globalPrompt === 'string' ? frame.globalPrompt : ''
+    }};
+    wsStatusCache = ev;
+    cacheStatus(ev);
+    return ev;
+  }}
+
+  function wsEnsureConnected() {{
+    if (wsReady && wsConn && wsConn.readyState === 1) return Promise.resolve(true);
+    if (wsConnectPromise) return wsConnectPromise;
+    wsConnectPromise = new Promise(resolve => {{
+      let tried = 0;
+      const tryNext = () => {{
+        if (tried >= WS_PORTS.length) {{
+          wsConnectPromise = null;
+          resolve(false);
+          return;
+        }}
+        const port = WS_PORTS[(wsPortIdx + tried) % WS_PORTS.length];
+        tried++;
+        let sock;
+        let settled = false;
+        let timer = setTimeout(() => {{
+          if (!settled) {{
+            settled = true;
+            try {{ sock && sock.close(); }} catch (e) {{}}
+            tryNext();
+          }}
+        }}, 1200);
+        try {{
+          sock = new WebSocket('ws://127.0.0.1:' + port);
+        }} catch (e) {{
+          clearTimeout(timer);
+          tryNext();
+          return;
+        }}
+        sock.onmessage = ev => {{
+          let data;
+          try {{ data = JSON.parse(ev.data); }} catch (e) {{ return; }}
+          if (data && data.type === 'connected') {{
+            wsConn = sock;
+            wsReady = true;
+            wsPortIdx = WS_PORTS.indexOf(port);
+            window.__zsBridgeInfo.mode = 'ws-loopback';
+            wsStatusFromFrame(data);
+            if (!settled) {{
+              settled = true;
+              clearTimeout(timer);
+              wsConnectPromise = null;
+              resolve(true);
+            }}
+            return;
+          }}
+          if (data && data.id != null && wsPending.has(data.id)) {{
+            const entry = wsPending.get(data.id);
+            wsPending.delete(data.id);
+            clearTimeout(entry.timer);
+            entry.resolve(data);
+          }}
+        }};
+        sock.onerror = () => {{
+          if (!settled) {{
+            settled = true;
+            clearTimeout(timer);
+            try {{ sock.close(); }} catch (e) {{}}
+            tryNext();
+          }}
+        }};
+        sock.onclose = () => {{
+          if (wsConn === sock) {{
+            wsConn = null;
+            wsReady = false;
+            for (const [, entry] of wsPending) {{
+              clearTimeout(entry.timer);
+              entry.resolve({{ ok: false, error: 'bridge closed' }});
+            }}
+            wsPending.clear();
+          }}
+        }};
+      }};
+      tryNext();
+    }});
+    return wsConnectPromise;
+  }}
+
+  function wsSend(msg) {{
+    return wsEnsureConnected().then(ok => {{
+      if (!ok || !wsConn || wsConn.readyState !== 1) return {{ ok: false, error: 'ws unavailable' }};
+      if (msg.type === 'status') {{
+        return wsStatusCache || (hasFreshStatus() ? window.__zsLatestStatus : {{ ok: false, error: 'no status' }});
+      }}
+      if (msg.type === 'reconnect') return {{ ok: true }};
+      return new Promise(resolve => {{
+        const id = wsSeq++;
+        const timeoutMs = (msg.timeout || 120000) + 10000;
+        const timer = setTimeout(() => {{
+          if (wsPending.has(id)) {{
+            wsPending.delete(id);
+            resolve({{ ok: false, error: 'bridge timeout' }});
+          }}
+        }}, timeoutMs);
+        wsPending.set(id, {{ resolve, timer }});
+        try {{
+          wsConn.send(JSON.stringify(Object.assign({{}}, msg, {{ id }})));
+        }} catch (e) {{
+          clearTimeout(timer);
+          wsPending.delete(id);
+          resolve({{ ok: false, error: String(e) }});
+        }}
+      }});
+    }});
   }}
 
   window.__zsDispatchBg = function(msg) {{
+    cacheStatus(msg);
     for (const fn of Array.from(listeners)) {{
       try {{ fn(msg, {{}}, function() {{}}); }} catch (e) {{}}
     }}
@@ -285,7 +440,24 @@ fn build_init_script(root: &Path, spec: &ProviderSpec) -> String {
       return '';
     }},
     sendMessage(msg, cb) {{
-      const p = tauriInvoke('provider_bridge', {{ payload: msg || {{}} }}).catch(err => ({{ ok: false, error: String(err) }}));
+      const payload = msg || {{}};
+      const p = tauriInvoke('provider_bridge', {{ payload }})
+        .catch(err => {{
+          window.__zsBridgeInfo.lastError = String(err);
+          return wsSend(payload);
+        }})
+        .then(res => {{
+          if (payload.type === 'status') {{
+            if (res && res.connected === true) {{
+              cacheStatus(res);
+              return res;
+            }}
+            if (hasFreshStatus()) return window.__zsLatestStatus;
+          }}
+          if (res && res.ok !== false) return res;
+          if (payload.type !== 'status') return res || {{ ok: false, error: 'In-app bridge unavailable' }};
+          return hasFreshStatus() ? window.__zsLatestStatus : {{ ok: false, error: window.__zsBridgeInfo.lastError || 'In-app bridge unavailable' }};
+        }});
       if (typeof cb === 'function') p.then(res => {{ try {{ cb(res); }} catch (e) {{}} }});
       return p;
     }},
@@ -419,6 +591,7 @@ pub fn broadcast_status_to_providers(app: &AppHandle, status: &Value) {
 pub async fn workspace_open(
     app: AppHandle,
     state: tauri::State<'_, WorkspaceState>,
+    service: tauri::State<'_, std::sync::Arc<crate::service::Service>>,
     id: String,
     tab_id: Option<String>,
     url: Option<String>,
@@ -476,6 +649,8 @@ pub async fn workspace_open(
     }
 
     *state.active.lock().expect("active lock poisoned") = Some(slot.clone());
+    let ev = service.provider_status_event().await;
+    broadcast_status_to_providers(&app, &ev);
     let open_list = state.open.lock().expect("open lock poisoned").clone();
     Ok(json!({ "ok": true, "active": slot, "open": open_list }))
 }
@@ -539,6 +714,7 @@ pub async fn workspace_navigate(
 pub async fn workspace_reinject(
     app: AppHandle,
     state: tauri::State<'_, WorkspaceState>,
+    service: tauri::State<'_, std::sync::Arc<crate::service::Service>>,
     id: String,
     provider: Option<String>,
 ) -> Result<Value, String> {
@@ -549,6 +725,8 @@ pub async fn workspace_reinject(
     if let Some(wv) = app.get_webview(&label_for(&id)) {
         let _ = wv.eval("window.__ZS_BOOTED__ = false;");
         inject_into_webview(&wv, &state.root, spec);
+        let ev = service.provider_status_event().await;
+        broadcast_status_to_providers(&app, &ev);
     }
     Ok(json!({ "ok": true }))
 }

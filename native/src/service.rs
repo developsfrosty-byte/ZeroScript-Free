@@ -209,13 +209,26 @@ impl Service {
                                         json!({"type":"skill_content","id":id,"ok":skill.is_some(),"skill":skill,"error":if skill.is_none(){Some("Skill not found")}else{None}})
                                     }
                                     "call_tool" => {
-                                        let mut result = service
-                                            .call(
-                                                request["name"].as_str().unwrap_or(""),
-                                                request["arguments"].clone(),
-                                                request["timeout"].as_u64().unwrap_or(120000),
-                                            )
-                                            .await;
+                                        let tool_name = request["name"].as_str().unwrap_or("");
+                                        let tool_args = request["arguments"].clone();
+                                        let mut result = if tool_name.starts_with("blender_") {
+                                            match run_blender_py(
+                                                &service.root,
+                                                "import json,sys,blender_mcp; d=json.loads(sys.stdin.read() or '{}'); ok,res=blender_mcp._dispatch(d.get('name',''), d.get('arguments') or {}); print(json.dumps({'ok':ok,'text':json.dumps(res),'error':res.get('error')}))",
+                                                &json!({ "name": tool_name, "arguments": tool_args }),
+                                            ) {
+                                                Ok(v) => v,
+                                                Err(e) => json!({"ok": false, "error": e}),
+                                            }
+                                        } else {
+                                            service
+                                                .call(
+                                                    tool_name,
+                                                    tool_args,
+                                                    request["timeout"].as_u64().unwrap_or(120000),
+                                                )
+                                                .await
+                                        };
                                         result["type"] = json!("tool_result");
                                         result["id"] = id;
                                         result
@@ -1584,6 +1597,7 @@ impl Service {
             .unwrap_or("")
             .to_string();
         json!({
+            "ok": true,
             "type": "zs-status",
             "connected": true,
             "mcpAlive": status["mcp_alive"],

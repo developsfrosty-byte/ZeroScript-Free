@@ -324,7 +324,7 @@ fn main() {
             let status_app = app.handle().clone();
             let status_svc = service.clone();
             tauri::async_runtime::spawn(async move {
-                let mut ticker = tokio::time::interval(std::time::Duration::from_secs(5));
+                let mut ticker = tokio::time::interval(std::time::Duration::from_secs(2));
                 loop {
                     ticker.tick().await;
                     let ev = status_svc.provider_status_event().await;
