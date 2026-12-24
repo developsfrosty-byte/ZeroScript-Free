@@ -1610,7 +1610,18 @@ impl Service {
                 let name = msg["name"].as_str().unwrap_or("");
                 let args = msg.get("arguments").cloned().unwrap_or_else(|| json!({}));
                 let timeout_ms = msg["timeout"].as_u64().unwrap_or(120000);
-                self.call(name, args, timeout_ms).await
+                if name.starts_with("blender_") {
+                    match run_blender_py(
+                        &self.root,
+                        "import json,sys,blender_mcp; d=json.loads(sys.stdin.read() or '{}'); ok,res=blender_mcp._dispatch(d.get('name',''), d.get('arguments') or {}); print(json.dumps({'ok':ok,'text':json.dumps(res),'error':res.get('error')}))",
+                        &json!({ "name": name, "arguments": args }),
+                    ) {
+                        Ok(v) => v,
+                        Err(e) => json!({"ok": false, "error": e}),
+                    }
+                } else {
+                    self.call(name, args, timeout_ms).await
+                }
             }
             "restart_mcp" => {
                 let result = self.restart(msg["server"].as_str()).await;

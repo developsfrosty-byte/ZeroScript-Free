@@ -221,6 +221,8 @@ fn read_ext_data_url(root: &Path, rel: &str, mime: &str) -> String {
 fn build_init_script(root: &Path, spec: &ProviderSpec) -> String {
     let brand_png = read_ext_data_url(root, "ui/brand.png", "image/png");
     let brand_json = serde_json::to_string(&brand_png).unwrap_or_else(|_| "\"\"".into());
+    let doom_webp = read_ext_data_url(root, "ui/doomsday-mini.webp", "image/webp");
+    let doom_json = serde_json::to_string(&doom_webp).unwrap_or_else(|_| "\"\"".into());
     let main_world_code = spec
         .main_world
         .map(|rel| read_ext_file(root, rel))
@@ -232,6 +234,7 @@ fn build_init_script(root: &Path, spec: &ProviderSpec) -> String {
   window.__ZS_INAPP_SHIM__ = true;
 
   const BRAND_DATA = {brand_json};
+  const DOOM_DATA = {doom_json};
   const listeners = new Set();
 
   function tauriInvoke(cmd, args) {{
@@ -266,12 +269,19 @@ fn build_init_script(root: &Path, spec: &ProviderSpec) -> String {
     }}
   }};
 
+  const storageOnChanged = {{
+    addListener() {{}},
+    removeListener() {{}},
+    hasListener() {{ return false; }}
+  }};
+
   const runtime = {{
     id: 'zeroscript-inapp',
     lastError: null,
-    getManifest() {{ return {{ version: '2.0.0', name: 'ZeroScript In-App' }}; }},
+    getManifest() {{ return {{ version: '1.9.5', name: 'ZeroScript In-App' }}; }},
     getURL(path) {{
       if (path && path.indexOf('brand.png') !== -1) return BRAND_DATA;
+      if (path && path.indexOf('doomsday-mini.webp') !== -1) return DOOM_DATA;
       return '';
     }},
     sendMessage(msg, cb) {{
@@ -289,7 +299,7 @@ fn build_init_script(root: &Path, spec: &ProviderSpec) -> String {
   try {{
     window.chrome = Object.assign(window.chrome || {{}}, {{
       runtime: Object.assign((window.chrome && window.chrome.runtime) || {{}}, runtime),
-      storage: Object.assign((window.chrome && window.chrome.storage) || {{}}, {{ local: storageLocal }})
+      storage: Object.assign((window.chrome && window.chrome.storage) || {{}}, {{ local: storageLocal, onChanged: storageOnChanged }})
     }});
   }} catch (e) {{}}
 }})();
@@ -313,10 +323,19 @@ fn build_inject_bundle(root: &Path, spec: &ProviderSpec) -> String {
     let provider_js = read_ext_file(root, spec.script);
     let composer_js = read_ext_file(root, "ui/composer.js");
     let main_js = read_ext_file(root, "core/main.js");
+    let missing_assets = config_js.is_empty()
+        || parser_js.is_empty()
+        || provider_js.is_empty()
+        || composer_js.is_empty()
+        || main_js.is_empty();
 
     format!(
         r#"(function() {{
   if (window.__ZS_BOOTED__) return;
+  if ({missing_assets}) {{
+    console.error('[ZS] Missing embedded provider scripts in zeroscript-extension/');
+    return;
+  }}
   window.__ZS_BOOTED__ = true;
 
   try {{
@@ -328,21 +347,23 @@ fn build_inject_bundle(root: &Path, spec: &ProviderSpec) -> String {
     }}
   }} catch (e) {{}}
 
+  // Keep config, parser, provider, composer, and main in ONE shared lexical
+  // scope (matching a Chrome content-script isolated world). Separate try{{}}
+  // blocks would block-scope `const ZS`, `const ZSParse`, and `const ZSProvider`
+  // and cause ReferenceError when main.js boots.
   try {{
-{config_js}
-  }} catch (e) {{ console.error('[ZS] config init failed', e); }}
-  try {{
-{parser_js}
-  }} catch (e) {{ console.error('[ZS] parser init failed', e); }}
-  try {{
-{provider_js}
-  }} catch (e) {{ console.error('[ZS] provider init failed', e); }}
-  try {{
-{composer_js}
-  }} catch (e) {{ console.error('[ZS] composer init failed', e); }}
-  try {{
-{main_js}
-  }} catch (e) {{ console.error('[ZS] main init failed', e); }}
+{config_js};
+{parser_js};
+{provider_js};
+globalThis.ZS = ZS;
+globalThis.ZSParse = ZSParse;
+globalThis.ZSProvider = ZSProvider;
+{composer_js};
+{main_js};
+  }} catch (e) {{
+    window.__ZS_BOOTED__ = false;
+    console.error('[ZS] in-app bootstrap failed', e);
+  }}
 }})();"#
     )
 }
