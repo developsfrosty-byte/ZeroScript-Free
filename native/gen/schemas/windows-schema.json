@@ -123,6 +123,162 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Enables the auth_complete_google command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-auth-complete-google",
+          "markdownDescription": "Enables the auth_complete_google command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the provider_bridge command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-provider-bridge",
+          "markdownDescription": "Enables the provider_bridge command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the provider_storage command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-provider-storage",
+          "markdownDescription": "Enables the provider_storage command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the request command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-request",
+          "markdownDescription": "Enables the request command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the window_control command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-window-control",
+          "markdownDescription": "Enables the window_control command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the workspace_bounds command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-workspace-bounds",
+          "markdownDescription": "Enables the workspace_bounds command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the workspace_close command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-workspace-close",
+          "markdownDescription": "Enables the workspace_close command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the workspace_hide_all command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-workspace-hide-all",
+          "markdownDescription": "Enables the workspace_hide_all command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the workspace_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-workspace-list",
+          "markdownDescription": "Enables the workspace_list command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the workspace_navigate command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-workspace-navigate",
+          "markdownDescription": "Enables the workspace_navigate command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the workspace_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-workspace-open",
+          "markdownDescription": "Enables the workspace_open command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the workspace_reinject command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-workspace-reinject",
+          "markdownDescription": "Enables the workspace_reinject command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the workspace_reload command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-workspace-reload",
+          "markdownDescription": "Enables the workspace_reload command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the auth_complete_google command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-auth-complete-google",
+          "markdownDescription": "Denies the auth_complete_google command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the provider_bridge command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-provider-bridge",
+          "markdownDescription": "Denies the provider_bridge command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the provider_storage command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-provider-storage",
+          "markdownDescription": "Denies the provider_storage command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the request command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-request",
+          "markdownDescription": "Denies the request command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the window_control command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-window-control",
+          "markdownDescription": "Denies the window_control command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the workspace_bounds command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-workspace-bounds",
+          "markdownDescription": "Denies the workspace_bounds command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the workspace_close command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-workspace-close",
+          "markdownDescription": "Denies the workspace_close command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the workspace_hide_all command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-workspace-hide-all",
+          "markdownDescription": "Denies the workspace_hide_all command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the workspace_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-workspace-list",
+          "markdownDescription": "Denies the workspace_list command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the workspace_navigate command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-workspace-navigate",
+          "markdownDescription": "Denies the workspace_navigate command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the workspace_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-workspace-open",
+          "markdownDescription": "Denies the workspace_open command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the workspace_reinject command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-workspace-reinject",
+          "markdownDescription": "Denies the workspace_reinject command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the workspace_reload command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-workspace-reload",
+          "markdownDescription": "Denies the workspace_reload command without any pre-configured scope."
+        },
+        {
           "description": "Default core plugins set.\n#### This default permission set includes:\n\n- `core:path:default`\n- `core:event:default`\n- `core:window:default`\n- `core:webview:default`\n- `core:app:default`\n- `core:image:default`\n- `core:resources:default`\n- `core:menu:default`\n- `core:tray:default`",
           "type": "string",
           "const": "core:default",

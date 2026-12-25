@@ -42,6 +42,10 @@
 
         <button class="tb-icon xmas-toggle-btn" id="btn-xmas-toggle" type="button" title="Toggle Christmas Theme">🎄</button>
 
+        <button class="tb-icon" id="btn-open-tutorial" type="button" title="Open Welcome Tutorial">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        </button>
+
         <button class="tb-icon" id="btn-open-palette" type="button" title="Quick Jump (Ctrl+K)">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
         </button>
@@ -392,6 +396,7 @@
                 <li>Pick any AI under <strong>Providers</strong> and click <strong>▶︎ Start Roblox agent</strong>.</li>
               </ol>
               <div class="quick-links">
+                <button class="btn small primary" id="btn-overview-tutorial" type="button">Tutorial</button>
                 <button class="btn small" data-ext-url="https://github.com/developsfrosty-byte/ZeroScript-Free" type="button">GitHub</button>
                 <button class="btn small" data-ext-url="https://discord.gg/D5G2HAzX8z" type="button">Discord</button>
                 <button class="btn small" data-ext-url="https://youtu.be/kPKiZLZ9_Ps" type="button">Video Guide</button>
@@ -1042,6 +1047,10 @@
                 <span class="muted" id="update-status-txt">v2.3.0 · Up to date</span>
                 <button class="btn small" id="btn-check-updates" type="button">Check for Updates</button>
               </div>
+              <div class="inline-row" style="margin-top:8px;justify-content:space-between;">
+                <span class="muted">Need a quick refresher?</span>
+                <button class="btn small" id="btn-replay-tutorial" type="button">Replay Welcome Tutorial</button>
+              </div>
             </div>
             <div class="card">
               <div class="card-head"><h2>Global System Prompt</h2></div>
@@ -1139,6 +1148,133 @@
       <div class="row-end" style="margin-top:12px;">
         <button class="btn danger hidden" id="btn-delete-skill" type="button">Delete</button>
         <button class="btn primary" id="btn-save-skill" type="button">Save Skill</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Welcome Tutorial Modal ────────────────────────────────────── -->
+  <div class="modal-backdrop hidden" id="tutorial-modal" role="dialog" aria-modal="true" aria-labelledby="tut-title">
+    <div class="modal-card tutorial-card">
+      <div class="tut-head">
+        <div class="tut-brand">
+          <span class="tut-logo-badge">Z</span>
+          <div>
+            <div class="tut-eyebrow">QUICK START GUIDE</div>
+            <div class="tut-step-counter" id="tut-step-counter">Step 1 of 5</div>
+          </div>
+        </div>
+        <button class="btn small" id="btn-tut-skip" type="button">Skip</button>
+      </div>
+
+      <div class="tut-progress"><div class="tut-progress-fill" id="tut-progress-fill"></div></div>
+
+      <div class="tut-body">
+        <!-- Step 1: Welcome -->
+        <div class="tut-step active" data-tut-step="0">
+          <h2 class="tut-title" id="tut-title">Welcome to ZeroScript Studio</h2>
+          <p class="tut-desc">Build, script, animate, and generate 3D assets directly inside Roblox Studio with zero browser extensions required.</p>
+          <div class="tut-hero-grid">
+            <div class="tut-feature">
+              <div class="tut-feat-ico">⚡</div>
+              <div class="tut-feat-title">Studio Chat</div>
+              <div class="tut-feat-sub">Built-in zero-key AI chat with Full Autonomy &amp; auto-run MCP tools.</div>
+            </div>
+            <div class="tut-feature">
+              <div class="tut-feat-ico">🌐</div>
+              <div class="tut-feat-title">17 Web Providers</div>
+              <div class="tut-feat-sub">DeepSeek, Claude, ChatGPT, Gemini, Grok &amp; more — right inside the app.</div>
+            </div>
+            <div class="tut-feature">
+              <div class="tut-feat-ico">🧊</div>
+              <div class="tut-feat-title">3D, Vault &amp; Skills</div>
+              <div class="tut-feat-sub">Built-in Blender 4.2, 505 real .rbxl assets, 983 UI icons &amp; 160+ skills.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Step 2: Connect Roblox Studio -->
+        <div class="tut-step" data-tut-step="1">
+          <h2 class="tut-title">Connect Roblox Studio in 30s</h2>
+          <p class="tut-desc">ZeroScript bridges your AI directly to your open Roblox place over the official local MCP server.</p>
+          <div class="tut-live-row">
+            <div class="tut-live-pill" id="tut-studio-status">
+              <span class="status-dot" id="tut-studio-dot"></span>
+              <span id="tut-studio-txt">Checking Studio connection…</span>
+            </div>
+            <button class="btn small" id="btn-tut-refresh" type="button">Refresh Connection</button>
+          </div>
+          <ol class="tut-checklist">
+            <li><span class="tut-num">1</span><div><strong>Open Roblox Studio</strong> and load any Place (or create a new Baseplate).</div></li>
+            <li><span class="tut-num">2</span><div>Open <strong>Assistant AI → ⋯ → Manage MCP Servers</strong> and turn on <strong>Enable Studio as MCP Server</strong>.</div></li>
+            <li><span class="tut-num">3</span><div>Watch the pill above turn green — every AI chat and Web Provider links automatically.</div></li>
+          </ol>
+        </div>
+
+        <!-- Step 3: Studio Chat -->
+        <div class="tut-step" data-tut-step="2">
+          <h2 class="tut-title">Studio Chat (Instant Zero-Key AI)</h2>
+          <p class="tut-desc">Start building right away without logging into any website or paying for API keys.</p>
+          <ul class="tut-bullets">
+            <li><strong>Build / Plan / Ask</strong> modes let you switch between direct edits, step-by-step planning, or quick Q&amp;A.</li>
+            <li><strong>Think Slider</strong> controls reasoning depth &amp; step budget (Instant → Low → Medium → High → Max).</li>
+            <li><strong>Full Autonomy</strong> executes Roblox Studio &amp; Blender 4.2 commands automatically and summarizes changes.</li>
+            <li><strong>Attach Reference Images</strong> (paperclip, paste, or drag-and-drop) to build matching 3D models.</li>
+          </ul>
+          <div class="tut-cta-row">
+            <button class="btn primary small" id="btn-tut-go-chat" type="button">Try Studio Chat →</button>
+          </div>
+        </div>
+
+        <!-- Step 4: Web Providers & Unlimited Agents -->
+        <div class="tut-step" data-tut-step="3">
+          <h2 class="tut-title">Web Providers &amp; Unlimited Agents</h2>
+          <p class="tut-desc">Prefer your own DeepSeek, Claude, ChatGPT, or Gemini account? Launch them right inside ZeroScript.</p>
+          <ol class="tut-checklist">
+            <li><span class="tut-num">1</span><div>Click <strong>Web Providers</strong> in the sidebar and choose any of the 17 embedded AI sites.</div></li>
+            <li><span class="tut-num">2</span><div>Sign in once — ZeroScript remembers your session and injects the <strong>ZeroScript control bar</strong> automatically.</div></li>
+            <li><span class="tut-num">3</span><div>Click <strong>▶︎ Start agent</strong> in the bar (or press <kbd>Alt</kbd>+<kbd>Z</kbd>) to connect the chat directly to Studio.</div></li>
+          </ol>
+          <p class="tut-note">Tip: Use <strong>Unlimited Agents (Swarm)</strong> to run multiple specialist tabs in parallel (Architect, Scripter, UI, 3D, QA).</p>
+          <div class="tut-cta-row">
+            <button class="btn primary small" id="btn-tut-go-providers" type="button">Open Web Providers →</button>
+          </div>
+        </div>
+
+        <!-- Step 5: 3D, Vault & Shortcuts -->
+        <div class="tut-step" data-tut-step="4">
+          <h2 class="tut-title">3D Models, Asset Vault &amp; Shortcuts</h2>
+          <p class="tut-desc">Everything you need for polished Roblox games is already built in.</p>
+          <div class="tut-hero-grid two">
+            <div class="tut-feature">
+              <div class="tut-feat-ico">🏗️</div>
+              <div class="tut-feat-title">Live 3D Build (Blender 4.2)</div>
+              <div class="tut-feat-sub">Ask for a sword, gun, car, throne, or custom prop — preview it spinning live and auto-push to Studio.</div>
+            </div>
+            <div class="tut-feature">
+              <div class="tut-feat-ico">📦</div>
+              <div class="tut-feat-title">Game Asset Vault</div>
+              <div class="tut-feat-sub">Search and 1-click insert 505 real Models &amp; 7,830 MeshParts from installed .rbxl packs.</div>
+            </div>
+          </div>
+          <div class="tut-kbd-grid">
+            <div class="tut-kbd-item"><kbd>Ctrl</kbd>+<kbd>K</kbd><span>Quick Command Palette</span></div>
+            <div class="tut-kbd-item"><kbd>Ctrl</kbd>+<kbd>N</kbd><span>Open Web Providers</span></div>
+            <div class="tut-kbd-item"><kbd>Alt</kbd>+<kbd>Z</kbd><span>Start / Stop Agent</span></div>
+            <div class="tut-kbd-item"><span class="tut-emoji">🎄</span><span>Toggle Christmas Theme</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="tut-footer">
+        <label class="tut-dont-show">
+          <input type="checkbox" id="tut-dont-show" />
+          <span>Don't show on startup</span>
+        </label>
+        <div class="tut-dots" id="tut-dots" aria-label="Tutorial steps"></div>
+        <div class="tut-nav">
+          <button class="btn small" id="btn-tut-back" type="button">Back</button>
+          <button class="btn primary small" id="btn-tut-next" type="button">Next</button>
+        </div>
       </div>
     </div>
   </div>

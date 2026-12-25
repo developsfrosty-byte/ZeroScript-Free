@@ -1,6 +1,77 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 (() => {
   'use strict';
+  const __zsSetHTML = globalThis.__zsSetHTML || (function () {
+    let policy = null;
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const VOID_TAGS = new Set(['area','base','br','col','embed','hr','img','input','link','meta','param','source','track','wbr']);
+    const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0', rarr: '\u2192', larr: '\u2190', hellip: '\u2026', middot: '\u00b7', copy: '\u00a9', times: '\u00d7' };
+    function decodeEntities(s) {
+      return String(s).replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/g, (m, code) => {
+        if (code[0] === '#') {
+          const n = code[1] === 'x' || code[1] === 'X' ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
+          return Number.isFinite(n) ? String.fromCodePoint(n) : m;
+        }
+        return Object.prototype.hasOwnProperty.call(NAMED, code) ? NAMED[code] : m;
+      });
+    }
+    function setSafeDOM(el, html) {
+      if (!el) return;
+      el.textContent = '';
+      const str = String(html == null ? '' : html);
+      const stack = [{ node: el, svg: el.namespaceURI === SVG_NS }];
+      const tagRe = /<!--[\s\S]*?-->|<\/?([a-zA-Z][a-zA-Z0-9:-]*)((?:\s+[^\s=/>]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*(\/?)>/g;
+      let last = 0, match;
+      while ((match = tagRe.exec(str))) {
+        if (match.index > last) {
+          stack[stack.length - 1].node.appendChild(document.createTextNode(decodeEntities(str.slice(last, match.index))));
+        }
+        last = tagRe.lastIndex;
+        const full = match[0];
+        if (full.startsWith('<!--')) continue;
+        const isClose = full[1] === '/';
+        const rawTag = match[1];
+        const tag = rawTag.toLowerCase();
+        if (isClose) {
+          for (let i = stack.length - 1; i > 0; i--) {
+            if (stack[i].node.localName === tag) { stack.length = i; break; }
+          }
+          continue;
+        }
+        const parent = stack[stack.length - 1];
+        const inSvg = parent.svg || tag === 'svg';
+        const node = inSvg ? document.createElementNS(SVG_NS, tag === 'svg' ? 'svg' : rawTag) : document.createElement(tag);
+        const attrStr = match[2] || '';
+        const attrRe = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+        let am;
+        while ((am = attrRe.exec(attrStr))) {
+          const k = am[1];
+          const v = am[2] !== undefined ? am[2] : am[3] !== undefined ? am[3] : am[4] !== undefined ? am[4] : '';
+          try { node.setAttribute(k, decodeEntities(v)); } catch {}
+        }
+        parent.node.appendChild(node);
+        const selfClose = !!match[3] || (!inSvg && VOID_TAGS.has(tag));
+        if (!selfClose) stack.push({ node, svg: inSvg });
+      }
+      if (last < str.length) {
+        stack[stack.length - 1].node.appendChild(document.createTextNode(decodeEntities(str.slice(last))));
+      }
+    }
+    const fn = function (el, html) {
+      if (!el) return;
+      const str = String(html == null ? '' : html);
+      try { el.innerHTML = str; return; } catch {}
+      try {
+        if (!policy && globalThis.trustedTypes && typeof globalThis.trustedTypes.createPolicy === 'function') {
+          policy = globalThis.trustedTypes.createPolicy('zeroscript', { createHTML: s => s });
+        }
+        if (policy) { el.innerHTML = policy.createHTML(str); return; }
+      } catch {}
+      setSafeDOM(el, str);
+    };
+    globalThis.__zsSetHTML = fn;
+    return fn;
+  })();
   const SOUND_KEY = 'zs-ext-sound-off';
   const MIN_KEY = 'zs-ext-bar-min';
   let _ctx = null;
@@ -140,7 +211,7 @@
         textarea { width:100%; min-height:72px; font:inherit; color:inherit; background:var(--zs-surface); }
       `);
       shadow.adoptedStyleSheets = [style];
-      shadow.innerHTML = `
+      __zsSetHTML(shadow, `
         <header>Find a prompt<button type="button" id="close" aria-label="Close">×</button></header>
         <input type="search" id="filter" placeholder="Search your prompts" aria-label="Search your prompts" spellcheck="false" autocomplete="off" />
         <div id="summary" role="status" aria-live="polite"></div>
@@ -150,7 +221,7 @@
           <label><input id="save" type="checkbox" /> Remember agent prompts</label>
           <button type="button" id="clear" hidden>Clear saved</button>
         </footer>
-        <p></p>`;
+        <p></p>`);
       const find = selector => shadow.querySelector(selector);
       const search = find('#filter'), list = find('#list'), summary = find('#summary');
       const save = find('#save'), clear = find('#clear'), note = find('p'), manual = find('textarea');
@@ -350,7 +421,7 @@
 
       // Keep the IDs consumed by core/main.js. A provider can move this bar
       // outside #zs-root, so controls and listeners must travel with it.
-      bar.innerHTML = `
+      __zsSetHTML(bar, `
         <div class="zs-shell">
           <div class="zs-row">
             <div class="zs-identity" title="ZeroScript ${esc(options.version)}">
@@ -390,7 +461,7 @@
           <a id="zs-discord" href="https://discord.gg/D5G2HAzX8z" target="_blank" rel="noopener noreferrer" aria-label="Join ZeroScript Discord (opens in new tab)"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/></svg>Discord<span class="zs-external"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg></span></a>
           <button id="zs-support" type="button"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"/></svg>Support ZeroScript</button>
           <span class="zs-version">ZeroScript v${esc(options.version)}</span>
-        </div>`;
+        </div>`);
 
       // The bar travels with its provider. Scope the asset URL and visibility
       // flag to this element so the host receives neither styles nor timers.
@@ -428,7 +499,7 @@
 
       function syncSound() {
         sound.setAttribute('aria-pressed', String(!soundOff));
-        sound.querySelector('.zs-audio-icon').innerHTML = soundSvg(soundOff);
+        __zsSetHTML(sound.querySelector('.zs-audio-icon'), soundSvg(soundOff));
         sound.querySelector('.zs-audio-state').textContent = soundOff ? 'Off' : 'On';
       }
       syncSound();
@@ -529,7 +600,7 @@
         collapse.setAttribute('aria-expanded', String(!minimized));
         collapse.title = minimized ? 'Restore ZeroScript bar' : 'Minimize ZeroScript bar';
         collapse.setAttribute('aria-label', collapse.title);
-        collapse.innerHTML = minimized ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>' : minimizeLabel;
+        __zsSetHTML(collapse, minimized ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>' : minimizeLabel);
         if (minimized) find('.zs-controls').append(collapse);
         else sound.after(collapse);
       }

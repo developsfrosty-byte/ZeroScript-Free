@@ -190,7 +190,7 @@
     state.activeTab = tabId;
     if (!state.openTabs.includes(tabId)) state.openTabs.push(tabId);
 
-    switchView("workspace", { keepActiveTab: true });
+    switchView("workspace", { keepActiveTab: true, skipOpen: true });
     $("#ws-launcher").classList.add("hidden");
     $("#ws-browser").classList.remove("hidden");
     $("#ws-active-name").textContent = label;
@@ -202,7 +202,11 @@
     renderSwarmList();
 
     requestAnimationFrame(async () => {
-      const b = getViewportBounds();
+      let b = getViewportBounds();
+      if (b.width < 100 || b.height < 100) {
+        await new Promise((r) => setTimeout(r, 60));
+        b = getViewportBounds();
+      }
       try {
         await tauriInvoke("workspace_open", { id: prov.id, tabId, url: prov.url, ...b });
       } catch (e) {
@@ -348,11 +352,13 @@
     } else if (opts.keepActiveTab !== false && state.activeTab && state.modalDepth === 0) {
       $("#ws-launcher").classList.add("hidden");
       $("#ws-browser").classList.remove("hidden");
-      requestAnimationFrame(() => {
-        const b = getViewportBounds();
-        const meta = state.tabMeta[state.activeTab] || { providerId: state.activeTab, tabId: state.activeTab };
-        tauriInvoke("workspace_open", { id: meta.providerId, tabId: meta.tabId, ...b }).catch(() => {});
-      });
+      if (!opts.skipOpen) {
+        requestAnimationFrame(() => {
+          const b = getViewportBounds();
+          const meta = state.tabMeta[state.activeTab] || { providerId: state.activeTab, tabId: state.activeTab };
+          tauriInvoke("workspace_open", { id: meta.providerId, tabId: meta.tabId, ...b }).catch(() => {});
+        });
+      }
     } else {
       await hideEmbeddedWebviews();
     }
@@ -424,6 +430,7 @@
       $("#nav-activity-badge").textContent = String(totalCalls);
 
       renderOverviewMiniActivity(act.slice(-5).reverse());
+      syncTutorialLiveStatus();
       syncBlenderStatus(servers);
       if (data.blenderLive && $("#nav-live3d-badge")) {
         const blStatus = data.blenderLive.status || "idle";
@@ -1645,7 +1652,7 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
         );
       }
     }
-    const quickWeb = ["gemini", "chatgpt", "claude", "deepseek", "grok", "perplexity"];
+    const quickWeb = ["gemini", "chatgpt", "claude", "deepseek", "grok", "aistudio"];
     parts.push(`<div class="qms-group-lbl">Open Web Provider In-App</div>`);
     for (const wid of quickWeb) {
       const wp = PROVIDERS.find((x) => x.id === wid);
@@ -1674,8 +1681,7 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     pop.querySelectorAll("[data-qms-web]").forEach((btn) => {
       btn.addEventListener("click", () => {
         pop.classList.add("hidden");
-        switchView("workspace");
-        openProviderTab(btn.dataset.qmsWeb);
+        openProviderInApp(btn.dataset.qmsWeb);
       });
     });
   }
@@ -2120,7 +2126,7 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     const busyTimer = setInterval(() => {
       if (!state.chatBusy) { clearInterval(busyTimer); return; }
       const secs = Math.floor((Date.now() - chatStartAt) / 1000);
-      const pendingEl = document.querySelector("#chat-feed .chat-msg.assistant:last-child .chat-body");
+      const pendingEl = document.querySelector("#chat-feed .chat-row.assistant:last-child .chat-msg.assistant");
       if (pendingEl && !aiMsg.content && !aiMsg.tools.length) {
         pendingEl.textContent = useBlender ? `Building in Blender 4.2… ${secs}s` : `Thinking… ${secs}s`;
       }
@@ -2307,6 +2313,7 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
           try {
             const selPid = $("#chat-profile-select")?.value || "zeroscript-free";
             const isFree = selPid === "zeroscript-free";
+            const isAg = selPid === "antigravity";
             apiMessages.push({
               role: "user",
               content: "Summarize what you just built/changed in Roblox Studio in 1-2 short sentences as a final completion confirmation. Do not call any more tools.",
@@ -2315,8 +2322,8 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
               profileId: selPid,
               baseUrl: isFree ? "https://api.kilo.ai/api/gateway" : undefined,
               apiKey: isFree ? "anonymous" : undefined,
-              kind: isFree ? "openai" : undefined,
-              model: $("#chat-model-select")?.value || "kilo-auto/free",
+              kind: isAg ? "antigravity" : isFree ? "openai" : undefined,
+              model: $("#chat-model-select")?.value || (isAg ? "Gemini Helium (High)" : "kilo-auto/free"),
               mode: "ask",
               useTools: false,
               useBlender,
@@ -2370,7 +2377,81 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     } catch {}
   }
 
+  // ── Welcome Tutorial (First Run + Replay) ───────────────────────────
+  const TUTORIAL_TOTAL = 5;
+  let tutorialStep = 0;
+
+  function syncTutorialLiveStatus() {
+    const dot = $("#tut-studio-dot");
+    const txt = $("#tut-studio-txt");
+    if (!dot || !txt) return;
+    const data = state.status;
+    if (!data) {
+      dot.className = "status-dot";
+      txt.textContent = "Checking Studio connection…";
+      return;
+    }
+    const studioObj = data.studio && typeof data.studio === "object" ? data.studio : {};
+    const studioPlace = data.studio === true || studioObj.place === true || data.studioPlace === true;
+    const placeName = data.placeName || studioObj.placeName || "";
+    const toolsCount = Array.isArray(data.tools) ? data.tools.length : Number(data.toolsCount || data.tools || 0);
+    dot.className = "status-dot " + (studioPlace ? "on" : "warn");
+    txt.textContent = studioPlace
+      ? `Connected to ${placeName || "Roblox Studio"} (${toolsCount} tools ready)`
+      : `Waiting for Roblox Studio (${toolsCount} built-in tools ready)`;
+  }
+
+  function renderTutorialStep() {
+    const steps = $$(".tut-step", $("#tutorial-modal"));
+    tutorialStep = Math.max(0, Math.min(TUTORIAL_TOTAL - 1, tutorialStep));
+    steps.forEach((el, idx) => el.classList.toggle("active", idx === tutorialStep));
+    if ($("#tut-step-counter")) $("#tut-step-counter").textContent = `Step ${tutorialStep + 1} of ${TUTORIAL_TOTAL}`;
+    if ($("#tut-progress-fill")) $("#tut-progress-fill").style.width = `${((tutorialStep + 1) / TUTORIAL_TOTAL) * 100}%`;
+    if ($("#btn-tut-back")) $("#btn-tut-back").disabled = tutorialStep === 0;
+    if ($("#btn-tut-next")) $("#btn-tut-next").textContent = tutorialStep === TUTORIAL_TOTAL - 1 ? "Start Building!" : "Next";
+    const dots = $("#tut-dots");
+    if (dots) {
+      dots.innerHTML = Array.from({ length: TUTORIAL_TOTAL }, (_, i) =>
+        `<button type="button" class="tut-dot${i === tutorialStep ? " active" : ""}" data-tut-dot="${i}" aria-label="Go to step ${i + 1}"></button>`
+      ).join("");
+      $$("[data-tut-dot]", dots).forEach((b) =>
+        b.addEventListener("click", () => {
+          tutorialStep = Number(b.dataset.tutDot || 0);
+          renderTutorialStep();
+        })
+      );
+    }
+    if (tutorialStep === 1) syncTutorialLiveStatus();
+  }
+
+  async function openTutorial(step = 0) {
+    const modal = $("#tutorial-modal");
+    if (!modal) return;
+    tutorialStep = step;
+    if ($("#tut-dont-show")) {
+      $("#tut-dont-show").checked = localStorage.getItem("zs_tutorial_seen_v1") === "1" || state.settings.tutorialSeen === true;
+    }
+    renderTutorialStep();
+    syncTutorialLiveStatus();
+    if (modal.classList.contains("hidden")) {
+      await openModal(modal);
+    }
+  }
+
+  async function closeTutorial(markSeen = false) {
+    const modal = $("#tutorial-modal");
+    if (!modal || modal.classList.contains("hidden")) return;
+    const dontShow = !!($("#tut-dont-show") && $("#tut-dont-show").checked);
+    if (markSeen || dontShow) {
+      localStorage.setItem("zs_tutorial_seen_v1", "1");
+      state.settings.tutorialSeen = true;
+      api("/api/settings", { tutorialSeen: true }).catch(() => {});
+    }
+    await closeModal(modal);
+  }
+
   // ── Auto-Updater (GitHub Releases) ──────────────────────────────────
+  let _updating = false;
   async function checkForUpdates(opts = {}) {
     const manual = !!opts.manual;
     const statusEl = $("#update-status-txt");
@@ -2388,7 +2469,7 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
         $("#btn-tb-update").classList.remove("hidden");
         if (statusEl) statusEl.textContent = `Update ${ver} available!`;
         const autoOn = state.settings.autoUpdate !== false;
-        if (!manual && autoOn && IS_TAURI && info.downloadUrl) {
+        if (!manual && autoOn && IS_TAURI && info.downloadUrl && info.canAutoInstall !== false) {
           toast(`New release ${ver} found — updating automatically…`);
           await applyUpdate();
         } else if (manual) {
@@ -2405,20 +2486,34 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
   }
 
   async function applyUpdate() {
+    if (_updating) return;
     const info = state.updateInfo;
-    if (!IS_TAURI) {
-      if (info && info.htmlUrl) api("/api/open_url", { url: info.htmlUrl });
+    if (!IS_TAURI || info?.canAutoInstall === false) {
+      if (info && info.htmlUrl) {
+        toast("Opening GitHub Releases to download the latest update…");
+        api("/api/open_url", { url: info.htmlUrl });
+      } else {
+        toast("Please download the latest update from GitHub Releases.");
+      }
       return;
     }
+    _updating = true;
+    let restarting = false;
     toast("Downloading & installing update… ZeroScript will restart automatically.");
     try {
       const r = await api("/api/updater/apply", {
         downloadUrl: info?.downloadUrl || "",
-        assetName: info?.assetName || "ZeroScript-Windows-Update.zip",
+        assetName: info?.assetName || "",
       });
-      if (!r.ok) toast(r.error || "Update failed");
+      if (r && r.restarting) {
+        restarting = true;
+      } else if (!r || !r.ok) {
+        toast((r && r.error) || "Update failed");
+      }
     } catch (e) {
       toast("Update failed: " + e);
+    } finally {
+      if (!restarting) _updating = false;
     }
   }
 
@@ -3234,6 +3329,25 @@ icon.Parent = btn`;
       toast("Settings saved");
     });
     $("#btn-check-updates").addEventListener("click", () => checkForUpdates({ manual: true }));
+    if ($("#btn-open-tutorial")) $("#btn-open-tutorial").addEventListener("click", () => openTutorial(0));
+    if ($("#btn-overview-tutorial")) $("#btn-overview-tutorial").addEventListener("click", () => openTutorial(0));
+    if ($("#btn-replay-tutorial")) $("#btn-replay-tutorial").addEventListener("click", () => openTutorial(0));
+    if ($("#btn-tut-skip")) $("#btn-tut-skip").addEventListener("click", () => closeTutorial(false));
+    if ($("#btn-tut-back")) $("#btn-tut-back").addEventListener("click", () => { tutorialStep--; renderTutorialStep(); });
+    if ($("#btn-tut-next")) {
+      $("#btn-tut-next").addEventListener("click", () => {
+        if (tutorialStep >= TUTORIAL_TOTAL - 1) {
+          closeTutorial(true);
+        } else {
+          tutorialStep++;
+          renderTutorialStep();
+        }
+      });
+    }
+    if ($("#btn-tut-refresh")) $("#btn-tut-refresh").addEventListener("click", async () => { await refreshStatus(); syncTutorialLiveStatus(); toast("Checked Roblox Studio connection"); });
+    if ($("#btn-tut-go-chat")) $("#btn-tut-go-chat").addEventListener("click", async () => { await closeTutorial(true); switchView("chat"); $("#chat-input")?.focus(); });
+    if ($("#btn-tut-go-providers")) $("#btn-tut-go-providers").addEventListener("click", async () => { await closeTutorial(true); switchView("workspace", { keepActiveTab: false }); showProviderPicker(); });
+    if ($("#tutorial-modal")) $("#tutorial-modal").addEventListener("click", (e) => { if (e.target === $("#tutorial-modal")) closeTutorial(false); });
     $("#btn-tb-update").addEventListener("click", applyUpdate);
     $("#btn-open-root-dir").addEventListener("click", () => api("/api/open_folder", { folder: "root" }));
     $("#btn-open-ext-dir").addEventListener("click", () => api("/api/open_folder", { folder: "extension" }));
@@ -3259,7 +3373,14 @@ icon.Parent = btn`;
         e.preventDefault();
         switchView("workspace", { keepActiveTab: false });
         showProviderPicker();
+      } else if (e.key === "ArrowRight" && $("#tutorial-modal") && !$("#tutorial-modal").classList.contains("hidden")) {
+        e.preventDefault();
+        if (tutorialStep < TUTORIAL_TOTAL - 1) { tutorialStep++; renderTutorialStep(); }
+      } else if (e.key === "ArrowLeft" && $("#tutorial-modal") && !$("#tutorial-modal").classList.contains("hidden")) {
+        e.preventDefault();
+        if (tutorialStep > 0) { tutorialStep--; renderTutorialStep(); }
       } else if (e.key === "Escape") {
+        if ($("#tutorial-modal") && !$("#tutorial-modal").classList.contains("hidden")) closeTutorial(false);
         if (!$("#palette-modal").classList.contains("hidden")) closeModal($("#palette-modal"));
         if (!$("#skill-modal").classList.contains("hidden")) closeModal($("#skill-modal"));
       }
@@ -3272,7 +3393,15 @@ icon.Parent = btn`;
   renderTitlebarTabs();
   renderProviderGrid();
   renderOverviewQuickAI();
-  loadSettings();
+  loadSettings().then(() => {
+    setTimeout(() => {
+      const seenLocal = localStorage.getItem("zs_tutorial_seen_v1") === "1";
+      const seenCfg = state.settings && state.settings.tutorialSeen === true;
+      if (!seenLocal && !seenCfg) {
+        openTutorial(0);
+      }
+    }, 450);
+  });
   loadAuthStatus();
   loadChatProfiles();
   loadTokenUsage();

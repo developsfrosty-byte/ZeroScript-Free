@@ -82,7 +82,7 @@ const PROVIDERS: &[ProviderSpec] = &[
     ProviderSpec {
         id: "grok",
         url: "https://grok.com/",
-        hosts: &["grok.com"],
+        hosts: &["grok.com", "x.com"],
         script: "providers/grok.js",
         main_world: None,
         extra_css: None,
@@ -98,7 +98,7 @@ const PROVIDERS: &[ProviderSpec] = &[
     ProviderSpec {
         id: "kimi",
         url: "https://www.kimi.ai/",
-        hosts: &["www.kimi.ai", "kimi.ai"],
+        hosts: &["www.kimi.ai", "kimi.ai", "www.kimi.com", "kimi.com", "kimi.moonshot.cn"],
         script: "providers/kimi.js",
         main_world: None,
         extra_css: None,
@@ -106,7 +106,7 @@ const PROVIDERS: &[ProviderSpec] = &[
     ProviderSpec {
         id: "glm",
         url: "https://chat.z.ai/",
-        hosts: &["chat.z.ai"],
+        hosts: &["chat.z.ai", "z.ai"],
         script: "providers/glm.js",
         main_world: None,
         extra_css: None,
@@ -114,7 +114,7 @@ const PROVIDERS: &[ProviderSpec] = &[
     ProviderSpec {
         id: "qwen",
         url: "https://chat.qwen.ai/",
-        hosts: &["chat.qwen.ai"],
+        hosts: &["chat.qwen.ai", "qwen.ai"],
         script: "providers/qwen.js",
         main_world: Some("providers/qwen-net.js"),
         extra_css: None,
@@ -146,7 +146,7 @@ const PROVIDERS: &[ProviderSpec] = &[
     ProviderSpec {
         id: "duckai",
         url: "https://duck.ai/",
-        hosts: &["duck.ai"],
+        hosts: &["duck.ai", "duckduckgo.com"],
         script: "providers/duckai.js",
         main_world: None,
         extra_css: None,
@@ -227,11 +227,89 @@ fn build_init_script(root: &Path, spec: &ProviderSpec) -> String {
         .main_world
         .map(|rel| read_ext_file(root, rel))
         .unwrap_or_default();
+    let hosts_json = serde_json::to_string(spec.hosts).unwrap_or_else(|_| "[]".into());
 
     format!(
         r#"(function() {{
+  if (window.top !== window) return;
   if (window.__ZS_INAPP_SHIM__) return;
   window.__ZS_INAPP_SHIM__ = true;
+
+  if (!globalThis.__zsSetHTML) {{
+    let policy = null;
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const VOID_TAGS = new Set(['area','base','br','col','embed','hr','img','input','link','meta','param','source','track','wbr']);
+    const NAMED = {{ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0', rarr: '\u2192', larr: '\u2190', hellip: '\u2026', middot: '\u00b7', copy: '\u00a9', times: '\u00d7' }};
+    function decodeEntities(s) {{
+      return String(s).replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/g, (m, code) => {{
+        if (code[0] === '#') {{
+          const n = code[1] === 'x' || code[1] === 'X' ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
+          return Number.isFinite(n) ? String.fromCodePoint(n) : m;
+        }}
+        return Object.prototype.hasOwnProperty.call(NAMED, code) ? NAMED[code] : m;
+      }});
+    }}
+    function setSafeDOM(el, html) {{
+      if (!el) return;
+      el.textContent = '';
+      const str = String(html == null ? '' : html);
+      const stack = [{{ node: el, svg: el.namespaceURI === SVG_NS }}];
+      const tagRe = /<!--[\s\S]*?-->|<\/?([a-zA-Z][a-zA-Z0-9:-]*)((?:\s+[^\s=/>]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*(\/?)>/g;
+      let last = 0, match;
+      while ((match = tagRe.exec(str))) {{
+        if (match.index > last) {{
+          stack[stack.length - 1].node.appendChild(document.createTextNode(decodeEntities(str.slice(last, match.index))));
+        }}
+        last = tagRe.lastIndex;
+        const full = match[0];
+        if (full.startsWith('<!--')) continue;
+        const isClose = full[1] === '/';
+        const rawTag = match[1];
+        const tag = rawTag.toLowerCase();
+        if (isClose) {{
+          for (let i = stack.length - 1; i > 0; i--) {{
+            if (stack[i].node.localName === tag) {{ stack.length = i; break; }}
+          }}
+          continue;
+        }}
+        const parent = stack[stack.length - 1];
+        const inSvg = parent.svg || tag === 'svg';
+        const node = inSvg ? document.createElementNS(SVG_NS, tag === 'svg' ? 'svg' : rawTag) : document.createElement(tag);
+        const attrStr = match[2] || '';
+        const attrRe = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+        let am;
+        while ((am = attrRe.exec(attrStr))) {{
+          const k = am[1];
+          const v = am[2] !== undefined ? am[2] : am[3] !== undefined ? am[3] : am[4] !== undefined ? am[4] : '';
+          try {{ node.setAttribute(k, decodeEntities(v)); }} catch {{}}
+        }}
+        parent.node.appendChild(node);
+        const selfClose = !!match[3] || (!inSvg && VOID_TAGS.has(tag));
+        if (!selfClose) stack.push({{ node, svg: inSvg }});
+      }}
+      if (last < str.length) {{
+        stack[stack.length - 1].node.appendChild(document.createTextNode(decodeEntities(str.slice(last))));
+      }}
+    }}
+    globalThis.__zsSetHTML = function(el, html) {{
+      if (!el) return;
+      const str = String(html == null ? '' : html);
+      try {{ el.innerHTML = str; return; }} catch {{}}
+      try {{
+        if (!policy && globalThis.trustedTypes && typeof globalThis.trustedTypes.createPolicy === 'function') {{
+          policy = globalThis.trustedTypes.createPolicy('zeroscript', {{ createHTML: s => s }});
+        }}
+        if (policy) {{ el.innerHTML = policy.createHTML(str); return; }}
+      }} catch {{}}
+      setSafeDOM(el, str);
+    }};
+  }}
+
+  const ALLOWED_HOSTS = {hosts_json};
+  function hostAllowed() {{
+    const h = String(location.hostname || '').toLowerCase();
+    return ALLOWED_HOSTS.some(a => h === a || h.endsWith('.' + a));
+  }}
 
   const BRAND_DATA = {brand_json};
   const DOOM_DATA = {doom_json};
@@ -249,6 +327,18 @@ fn build_init_script(root: &Path, spec: &ProviderSpec) -> String {
   window.__zsLatestStatus = window.__zsLatestStatus || null;
   window.__zsLatestStatusAt = window.__zsLatestStatusAt || 0;
   window.__zsLatestTools = window.__zsLatestTools || [];
+  window.__zsDiagBridge = function() {{
+    const t = window.__TAURI_INTERNALS__ || (window.__TAURI__ && window.__TAURI__.core);
+    return {{
+      mode: window.__zsBridgeInfo.mode,
+      lastError: window.__zsBridgeInfo.lastError,
+      hasTauri: !!(t && typeof t.invoke === 'function'),
+      connected: !!(window.__zsLatestStatus && window.__zsLatestStatus.connected),
+      toolsCount: Array.isArray(window.__zsLatestTools) ? window.__zsLatestTools.length : 0,
+      booted: !!window.__ZS_BOOTED__,
+      hasBar: !!document.getElementById('zs-root')
+    }};
+  }};
 
   function cacheStatus(msg) {{
     if (msg && msg.type === 'zs-status' && msg.connected === true) {{
@@ -280,20 +370,21 @@ fn build_init_script(root: &Path, spec: &ProviderSpec) -> String {
     const toolsArr = Array.isArray(frame.tools) ? frame.tools : [];
     const toolsCount = toolsArr.length || (frame.tools || 0);
     if (toolsArr.length) window.__zsLatestTools = toolsArr;
+    const prev = window.__zsLatestStatus || {{}};
     const ev = {{
       ok: true,
       type: 'zs-status',
       connected: true,
-      mcpAlive: !!frame.mcp_alive,
-      studio: frame.studio,
-      studioApp: frame.studio_app,
-      studioProc: frame.studio_proc,
-      placeName: typeof frame.placeName === 'string' ? frame.placeName : '',
-      tools: toolsCount,
+      mcpAlive: typeof frame.mcp_alive === 'boolean' ? frame.mcp_alive : (typeof frame.alive === 'boolean' ? frame.alive : !!prev.mcpAlive),
+      studio: 'studio' in frame ? frame.studio : prev.studio,
+      studioApp: 'studio_app' in frame ? frame.studio_app : prev.studioApp,
+      studioProc: 'studio_proc' in frame ? frame.studio_proc : prev.studioProc,
+      placeName: typeof frame.placeName === 'string' ? frame.placeName : (prev.placeName || ''),
+      tools: toolsCount || prev.tools || 0,
       toolList: toolsArr.length ? toolsArr : window.__zsLatestTools,
-      servers: Array.isArray(frame.servers) ? frame.servers : [],
-      skills: Array.isArray(frame.skills) ? frame.skills : [],
-      globalPrompt: typeof frame.globalPrompt === 'string' ? frame.globalPrompt : ''
+      servers: Array.isArray(frame.servers) ? frame.servers : (prev.servers || []),
+      skills: Array.isArray(frame.skills) ? frame.skills : (prev.skills || []),
+      globalPrompt: typeof frame.globalPrompt === 'string' ? frame.globalPrompt : (prev.globalPrompt || '')
     }};
     wsStatusCache = ev;
     cacheStatus(ev);
@@ -315,13 +406,14 @@ fn build_init_script(root: &Path, spec: &ProviderSpec) -> String {
         tried++;
         let sock;
         let settled = false;
+        const waitMs = port === 17613 ? 4500 : 1500;
         let timer = setTimeout(() => {{
           if (!settled) {{
             settled = true;
             try {{ sock && sock.close(); }} catch (e) {{}}
             tryNext();
           }}
-        }}, 1200);
+        }}, waitMs);
         try {{
           sock = new WebSocket('ws://127.0.0.1:' + port);
         }} catch (e) {{
@@ -337,7 +429,10 @@ fn build_init_script(root: &Path, spec: &ProviderSpec) -> String {
             wsReady = true;
             wsPortIdx = WS_PORTS.indexOf(port);
             window.__zsBridgeInfo.mode = 'ws-loopback';
-            wsStatusFromFrame(data);
+            const st = wsStatusFromFrame(data);
+            for (const fn of Array.from(listeners)) {{
+              try {{ fn(st, {{}}, function() {{}}); }} catch (e) {{}}
+            }}
             if (!settled) {{
               settled = true;
               clearTimeout(timer);
@@ -346,11 +441,27 @@ fn build_init_script(root: &Path, spec: &ProviderSpec) -> String {
             }}
             return;
           }}
+          if (data && (data.type === 'mcp_status' || data.type === 'studio_status' || data.type === 'tools')) {{
+            const st = wsStatusFromFrame(data);
+            for (const fn of Array.from(listeners)) {{
+              try {{ fn(st, {{}}, function() {{}}); }} catch (e) {{}}
+            }}
+          }}
           if (data && data.id != null && wsPending.has(data.id)) {{
             const entry = wsPending.get(data.id);
             wsPending.delete(data.id);
             clearTimeout(entry.timer);
-            entry.resolve(data);
+            let out = data;
+            if (data.type === 'tools') {{
+              out = {{ ok: true, tools: Array.isArray(data.tools) ? data.tools : window.__zsLatestTools }};
+            }} else if (data.type === 'tool_result') {{
+              out = data.ok ? {{ ok: true, text: data.text, images: data.images || [], change: data.change }} : {{ ok: false, kind: data.kind, error: data.error }};
+            }} else if (data.type === 'skill_content') {{
+              out = data.ok ? {{ ok: true, skill: data.skill }} : {{ ok: false, error: data.error }};
+            }} else if (data.type === 'zs_kit_result') {{
+              out = data.ok ? {{ ok: true, text: data.text, data: data.data }} : {{ ok: false, error: data.error }};
+            }}
+            entry.resolve(out);
           }}
         }};
         sock.onerror = () => {{
@@ -413,19 +524,65 @@ fn build_init_script(root: &Path, spec: &ProviderSpec) -> String {
     }}
   }};
 
+  const LS_PREFIX = '__zs_ls_';
+  function lsGet(keys) {{
+    const out = {{}};
+    try {{
+      if (keys == null) {{
+        for (let i = 0; i < localStorage.length; i++) {{
+          const rk = localStorage.key(i);
+          if (rk && rk.startsWith(LS_PREFIX)) {{
+            out[rk.slice(LS_PREFIX.length)] = JSON.parse(localStorage.getItem(rk));
+          }}
+        }}
+      }} else if (typeof keys === 'string') {{
+        const raw = localStorage.getItem(LS_PREFIX + keys);
+        if (raw !== null) out[keys] = JSON.parse(raw);
+      }} else if (Array.isArray(keys)) {{
+        for (const k of keys) {{
+          const raw = localStorage.getItem(LS_PREFIX + k);
+          if (raw !== null) out[k] = JSON.parse(raw);
+        }}
+      }} else if (typeof keys === 'object') {{
+        for (const k of Object.keys(keys)) {{
+          const raw = localStorage.getItem(LS_PREFIX + k);
+          out[k] = raw !== null ? JSON.parse(raw) : keys[k];
+        }}
+      }}
+    }} catch (e) {{}}
+    return out;
+  }}
+  function lsSet(items) {{
+    try {{
+      if (items && typeof items === 'object') {{
+        for (const k of Object.keys(items)) {{
+          localStorage.setItem(LS_PREFIX + k, JSON.stringify(items[k]));
+        }}
+      }}
+    }} catch (e) {{}}
+  }}
+  function lsRemove(keys) {{
+    try {{
+      if (typeof keys === 'string') localStorage.removeItem(LS_PREFIX + keys);
+      else if (Array.isArray(keys)) for (const k of keys) localStorage.removeItem(LS_PREFIX + k);
+    }} catch (e) {{}}
+  }}
+
   const storageLocal = {{
     get(keys, cb) {{
-      const p = tauriInvoke('provider_storage', {{ op: 'get', keys: keys == null ? null : keys }}).catch(() => ({{}}));
+      const p = tauriInvoke('provider_storage', {{ op: 'get', keys: keys == null ? null : keys }}).catch(() => lsGet(keys));
       if (typeof cb === 'function') p.then(res => {{ try {{ cb(res || {{}}); }} catch (e) {{}} }});
       return p;
     }},
     set(items, cb) {{
-      const p = tauriInvoke('provider_storage', {{ op: 'set', items: items || {{}} }}).catch(() => ({{}}));
+      lsSet(items);
+      const p = tauriInvoke('provider_storage', {{ op: 'set', items: items || {{}} }}).catch(() => ({{ ok: true }}));
       if (typeof cb === 'function') p.then(() => {{ try {{ cb(); }} catch (e) {{}} }});
       return p;
     }},
     remove(keys, cb) {{
-      const p = tauriInvoke('provider_storage', {{ op: 'remove', keys: keys }}).catch(() => ({{}}));
+      lsRemove(keys);
+      const p = tauriInvoke('provider_storage', {{ op: 'remove', keys: keys }}).catch(() => ({{ ok: true }}));
       if (typeof cb === 'function') p.then(() => {{ try {{ cb(); }} catch (e) {{}} }});
       return p;
     }}
@@ -490,8 +647,13 @@ fn build_init_script(root: &Path, spec: &ProviderSpec) -> String {
       storage: Object.assign((window.chrome && window.chrome.storage) || {{}}, {{ local: storageLocal, onChanged: storageOnChanged }})
     }});
   }} catch (e) {{}}
-}})();
+
+  if (hostAllowed()) {{
+    try {{
 {main_world_code}
+    }} catch (e) {{}}
+  }}
+}})();
 "#
     )
 }
@@ -509,6 +671,7 @@ fn build_inject_bundle(root: &Path, spec: &ProviderSpec) -> String {
     let config_js = read_ext_file(root, "core/config.js");
     let parser_js = read_ext_file(root, "core/parser.js");
     let provider_js = read_ext_file(root, spec.script);
+    let theme_js = read_ext_file(root, "ui/theme.js");
     let composer_js = read_ext_file(root, "ui/composer.js");
     let main_js = read_ext_file(root, "core/main.js");
     let missing_assets = config_js.is_empty()
@@ -519,7 +682,7 @@ fn build_inject_bundle(root: &Path, spec: &ProviderSpec) -> String {
 
     format!(
         r#"(function() {{
-  if (window.__ZS_BOOTED__) return;
+  if (window.__ZS_BOOTED__ && document.getElementById('zs-root')) return;
   if ({missing_assets}) {{
     console.error('[ZS] Missing embedded provider scripts in zeroscript-extension/');
     return;
@@ -535,19 +698,26 @@ fn build_inject_bundle(root: &Path, spec: &ProviderSpec) -> String {
     }}
   }} catch (e) {{}}
 
-  // Keep config, parser, provider, composer, and main in ONE shared lexical
+  // Keep config, parser, provider, theme, composer, and main in ONE shared lexical
   // scope (matching a Chrome content-script isolated world). Separate try{{}}
   // blocks would block-scope `const ZS`, `const ZSParse`, and `const ZSProvider`
   // and cause ReferenceError when main.js boots.
   try {{
-{config_js};
-{parser_js};
-{provider_js};
+{config_js}
+;
+{parser_js}
+;
+{provider_js}
+;
 globalThis.ZS = ZS;
 globalThis.ZSParse = ZSParse;
 globalThis.ZSProvider = ZSProvider;
-{composer_js};
-{main_js};
+{theme_js}
+;
+{composer_js}
+;
+{main_js}
+;
   }} catch (e) {{
     window.__ZS_BOOTED__ = false;
     console.error('[ZS] in-app bootstrap failed', e);
@@ -634,6 +804,7 @@ pub async fn workspace_open(
         let _ = existing.set_size(size);
         let _ = existing.show();
         let _ = existing.set_focus();
+        inject_into_webview(&existing, &state.root, spec);
     } else {
         let target_url_str = url.as_deref().unwrap_or(spec.url);
         let parsed = url::Url::parse(target_url_str).map_err(|e| e.to_string())?;
@@ -681,14 +852,25 @@ pub async fn workspace_open(
                 }
             });
 
-        let wv = main_win
-            .add_child(builder, pos, size)
-            .map_err(|e| e.to_string())?;
-        let _ = wv.set_focus();
-
-        let mut open = state.open.lock().expect("open lock poisoned");
-        if !open.iter().any(|item| item == &slot) {
-            open.push(slot.clone());
+        match main_win.add_child(builder, pos, size) {
+            Ok(wv) => {
+                let _ = wv.set_focus();
+                let mut open = state.open.lock().expect("open lock poisoned");
+                if !open.iter().any(|item| item == &slot) {
+                    open.push(slot.clone());
+                }
+            }
+            Err(e) => {
+                if let Some(existing) = app.get_webview(&label) {
+                    let _ = existing.set_position(pos);
+                    let _ = existing.set_size(size);
+                    let _ = existing.show();
+                    let _ = existing.set_focus();
+                    inject_into_webview(&existing, &state.root, spec);
+                } else {
+                    return Err(e.to_string());
+                }
+            }
         }
     }
 
@@ -887,6 +1069,108 @@ pub async fn provider_storage(
             Ok(json!({ "ok": true }))
         }
         _ => Ok(json!({})),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repo_root() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("native parent dir")
+            .to_path_buf()
+    }
+
+    #[test]
+    fn all_17_providers_build_valid_init_and_inject_bundles() {
+        let root = repo_root();
+        assert_eq!(PROVIDERS.len(), 17);
+        for spec in PROVIDERS {
+            let script_path = root.join("zeroscript-extension").join(spec.script);
+            assert!(script_path.is_file(), "Missing script for {}: {:?}", spec.id, script_path);
+
+            let init_js = build_init_script(&root, spec);
+            assert!(init_js.contains("if (window.top !== window) return;"), "Missing top-frame guard for {}", spec.id);
+            assert!(init_js.contains("globalThis.__zsSetHTML"), "Missing __zsSetHTML for {}", spec.id);
+            assert!(init_js.contains("__zsDiagBridge"), "Missing __zsDiagBridge for {}", spec.id);
+            assert!(init_js.contains("LS_PREFIX"), "Missing localStorage fallback for {}", spec.id);
+
+            let bundle = build_inject_bundle(&root, spec);
+            assert!(!bundle.is_empty(), "Empty inject bundle for {}", spec.id);
+            assert!(bundle.contains("zs-theme"), "Missing ui/theme.js in bundle for {}", spec.id);
+            assert!(bundle.contains("document.getElementById('zs-root')"), "Missing #zs-root re-boot guard for {}", spec.id);
+            assert!(bundle.contains("__zsSetHTML"), "Missing __zsSetHTML in bundle for {}", spec.id);
+        }
+    }
+
+    #[test]
+    fn host_matches_includes_provider_redirects() {
+        let check = |id: &str, host: &str| {
+            let spec = find_spec(id).expect("provider exists");
+            assert!(host_matches(spec, host), "{id} should match {host}");
+        };
+        check("duckai", "duck.ai");
+        check("duckai", "duckduckgo.com");
+        check("kimi", "kimi.ai");
+        check("kimi", "kimi.com");
+        check("kimi", "kimi.moonshot.cn");
+        check("qwen", "qwen.ai");
+        check("glm", "z.ai");
+        check("grok", "x.com");
+        check("deepseek", "chat.deepseek.com");
+        check("gemini", "gemini.google.com");
+        check("aistudio", "aistudio.google.com");
+        check("chatgpt", "chat.openai.com");
+        check("claude", "claude.ai");
+        assert!(!host_matches(find_spec("deepseek").unwrap(), "evil-deepseek.com"));
+    }
+
+    #[test]
+    fn capabilities_json_valid_and_matches_build_rs_commands() {
+        let native_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let expected_cmds = [
+            "allow-request",
+            "allow-window-control",
+            "allow-auth-complete-google",
+            "allow-provider-bridge",
+            "allow-workspace-open",
+            "allow-workspace-bounds",
+            "allow-workspace-hide-all",
+            "allow-workspace-reload",
+            "allow-workspace-navigate",
+            "allow-workspace-reinject",
+            "allow-workspace-close",
+            "allow-workspace-list",
+            "allow-provider-storage",
+        ];
+
+        for file in ["default.json", "providers.json", "auth.json"] {
+            let p = native_dir.join("capabilities").join(file);
+            let raw = std::fs::read_to_string(&p).expect("read capability file");
+            let val: Value = serde_json::from_str(&raw).expect("valid capability json");
+            let perms = val["permissions"].as_array().expect("permissions array");
+            assert!(perms.iter().any(|x| x == "core:default"), "{file} missing core:default");
+            for perm in perms {
+                let s = perm.as_str().unwrap_or("");
+                if s != "core:default" {
+                    assert!(expected_cmds.contains(&s), "{file} has unexpected permission {s}");
+                }
+            }
+        }
+
+        let def: Value = serde_json::from_str(&std::fs::read_to_string(native_dir.join("capabilities/default.json")).unwrap()).unwrap();
+        assert_eq!(def["local"], true);
+        assert!(def.get("remote").is_none(), "default.json must stay local-only");
+        assert_eq!(def["webviews"], json!(["ui"]));
+
+        let prov: Value = serde_json::from_str(&std::fs::read_to_string(native_dir.join("capabilities/providers.json")).unwrap()).unwrap();
+        assert_eq!(prov["local"], false);
+        assert_eq!(prov["webviews"], json!(["ai-*"]));
+        let p_perms = prov["permissions"].as_array().unwrap();
+        assert!(p_perms.iter().any(|x| x == "allow-provider-bridge"));
+        assert!(p_perms.iter().any(|x| x == "allow-provider-storage"));
     }
 }
 

@@ -76,19 +76,26 @@ async fn request(
         }
         if path == "/api/updater/apply" {
             let body = p.and_then(|v| v.get("body")).cloned().unwrap_or_else(|| serde_json::json!({}));
+            #[cfg(target_os = "macos")]
+            let default_asset = "ZeroScript-macOS-Update.zip";
+            #[cfg(not(target_os = "macos"))]
+            let default_asset = "ZeroScript-Windows-Update.zip";
             let mut url = body["downloadUrl"].as_str().unwrap_or("").to_string();
-            let mut asset = body["assetName"].as_str().unwrap_or("ZeroScript-Windows-Update.zip").to_string();
+            let mut asset = body["assetName"].as_str().filter(|s| !s.is_empty()).unwrap_or(default_asset).to_string();
             if url.is_empty() {
                 let info = updater::check_latest().await;
                 if info["updateAvailable"] != true {
                     return Ok(serde_json::json!({"ok": false, "error": "Already up to date"}));
                 }
+                if info["canAutoInstall"] == false {
+                    return Ok(serde_json::json!({"ok": false, "error": "Please download this update from GitHub Releases."}));
+                }
                 url = info["downloadUrl"].as_str().unwrap_or("").to_string();
-                asset = info["assetName"].as_str().unwrap_or("ZeroScript-Windows-Update.zip").to_string();
+                asset = info["assetName"].as_str().filter(|s| !s.is_empty()).unwrap_or(default_asset).to_string();
             }
             let root = project_root();
             let staged = updater::download_and_stage(&root, &url, &asset).await?;
-            updater::launch_windows_swap(&root, &staged)?;
+            updater::launch_update_swap(&root, &staged)?;
             let _ = tokio::time::timeout(std::time::Duration::from_secs(2), state.shutdown()).await;
             app.exit(0);
             return Ok(serde_json::json!({"ok": true, "restarting": true}));
@@ -245,6 +252,8 @@ fn install_bundle_data(resources: &std::path::Path) -> Option<PathBuf> {
     copy_file_if_missing(&resources.join("config.json"), &root.join("config.json"));
     for name in [
         "assets",
+        "game_assets",
+        "ui_icons",
         "skills",
         "luau_modules",
         "zeroscript_kit",

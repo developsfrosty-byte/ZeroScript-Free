@@ -1,47 +1,22 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability for ZeroScript UI and embedded AI provider webviews",
-  "windows": ["main", "auth-google"],
-  "webviews": ["ui", "ai-*", "auth-google"],
-  "remote": {
-    "urls": [
-      "https://chat.deepseek.com/*",
-      "https://*.deepseek.com/*",
-      "https://claude.ai/*",
-      "https://chatgpt.com/*",
-      "https://www.chatgpt.com/*",
-      "https://chat.openai.com/*",
-      "https://gemini.google.com/*",
-      "https://aistudio.google.com/*",
-      "https://grok.com/*",
-      "https://chat.mistral.ai/*",
-      "https://www.kimi.ai/*",
-      "https://kimi.ai/*",
-      "https://chat.z.ai/*",
-      "https://chat.qwen.ai/*",
-      "https://arena.ai/*",
-      "https://www.arena.ai/*",
-      "https://lmarena.ai/*",
-      "https://www.lmarena.ai/*",
-      "https://beta.lmarena.ai/*",
-      "https://chat.lmsys.org/*",
-      "https://www.meta.ai/*",
-      "https://meta.ai/*",
-      "https://aistudio.tencent.ai/*",
-      "https://yuanbao.tencent.com/*",
-      "https://duck.ai/*",
-      "https://deepai.org/*",
-      "https://freebuff.com/*",
-      "https://aistudio.xiaomimimo.com/*",
-      "https://myaccount.google.com/*",
-      "https://accounts.google.com/*",
-      "https://*/*",
-      "http://*/*"
-    ]
-  },
+  "description": "Local-only capability for the ZeroScript main UI webview",
+  "local": true,
+  "webviews": ["ui"],
   "permissions": [
-    "core:default"
+    "core:default",
+    "allow-request",
+    "allow-window-control",
+    "allow-workspace-open",
+    "allow-workspace-bounds",
+    "allow-workspace-hide-all",
+    "allow-workspace-reload",
+    "allow-workspace-navigate",
+    "allow-workspace-reinject",
+    "allow-workspace-close",
+    "allow-workspace-list",
+    "allow-provider-bridge",
+    "allow-provider-storage"
   ]
 }
-

@@ -2369,13 +2369,14 @@ fn builtin_blender_tools() -> Vec<Value> {
         json!({
             "name": "blender_create_preset",
             "server": "blender",
-            "description": "Generate a Roblox-scaled 3D asset preset (crate, wall, sword, pillar, turret) via headless Blender or built-in watertight .obj fallback.",
+            "description": "FAST AAA high-poly Blender 4.2 blueprint builder (15-35+ beveled PBR parts in ~2s, auto-pushed to Studio!). Presets: gun/rifle/ar/ak47, pistol/handgun, sniper, leaderboard, car/supercar, chest, portal, throne, trophy, sword/katana, crate, wall, pillar, turret.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "preset": { "type": "string", "enum": ["crate", "wall", "sword", "pillar", "turret"] },
-                    "filename": { "type": "string" },
-                    "format": { "type": "string", "enum": ["glb", "obj", "fbx"] }
+                    "preset": { "type": "string", "enum": ["gun", "pistol", "sniper", "leaderboard", "car", "chest", "portal", "throne", "trophy", "crate", "wall", "sword", "pillar", "turret"], "description": "AAA blueprint preset to build" },
+                    "detail": { "type": "string", "enum": ["low", "medium", "high", "max"], "description": "Bevel & smoothness detail level (default high)" },
+                    "filename": { "type": "string", "description": "Base output filename without extension" },
+                    "format": { "type": "string", "enum": ["glb", "obj", "fbx"], "description": "Export format (default glb)" }
                 },
                 "required": ["preset"]
             }

@@ -1125,6 +1125,12 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/settings":
             return self._send_json(200, {"ok": True, "settings": skills_manager.load_settings()})
 
+        if path == "/api/chat/profiles":
+            try:
+                return self._send_json(200, macos_extras.handle_chat_profiles(HERE, {"action": "get"}))
+            except Exception as e:
+                return self._send_json(400, {"ok": False, "error": str(e)})
+
         if path == "/api/activity":
             return self._send_json(200, {"ok": True, **bridge.get_activity()})
 

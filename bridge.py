@@ -1333,9 +1333,31 @@ class MCPManager:
                     bt_copy = dict(bt)
                     bt_copy["server"] = "blender"
                     out.append(bt_copy)
+                    existing_names.add(bt.get("name"))
+        except Exception:
+            pass
+        try:
+            import asset_vault as _av
+            existing_names = {t.get("name") for t in out}
+            for vt in _av.TOOLS:
+                if vt.get("name") not in existing_names:
+                    vt_copy = dict(vt)
+                    vt_copy["server"] = "vault"
+                    out.append(vt_copy)
+                    existing_names.add(vt.get("name"))
         except Exception:
             pass
         return out
+
+    def call_tool(self, name, arguments=None, timeout=120):
+        """Convenience wrapper returning (ok, text_or_error) for app.py callers."""
+        try:
+            res = self.call(name, arguments if isinstance(arguments, dict) else {}, timeout)
+            if isinstance(res, dict):
+                return True, res.get("text", "")
+            return True, str(res or "")
+        except Exception as e:
+            return False, str(e)
 
     def call(self, name, arguments, timeout):
         with self.index_lock:
@@ -1346,6 +1368,28 @@ class MCPManager:
             with self.index_lock:
                 entry = self.index.get(name)
         if entry is None:
+            if str(name or "").startswith("vault_"):
+                import asset_vault as _av
+                args = arguments if isinstance(arguments, dict) else {}
+                ok, payload = _av._dispatch(name, args)
+                if not ok:
+                    raise RuntimeError(str((payload or {}).get("error") or f"Vault tool '{name}' failed"))
+                if name == "vault_insert_asset" and isinstance(payload, dict) and payload.get("luau"):
+                    exec_args = {"code": payload["luau"]}
+                    try:
+                        s_res = self.call("list_roblox_studios", {}, 10)
+                        s_obj = json.loads(s_res.get("text", "{}")) if isinstance(s_res, dict) else {}
+                        studios = (s_obj or {}).get("studios") or []
+                        if studios and studios[0].get("id"):
+                            exec_args = {"studio_id": str(studios[0]["id"]), "datamodel_type": "Edit", "code": payload["luau"]}
+                    except Exception:
+                        pass
+                    exec_res = self.call("execute_luau", exec_args, min(timeout, 60))
+                    slim = {k: v for k, v in payload.items() if k != "luau"}
+                    slim["insertedInStudio"] = True
+                    slim["studioResult"] = (exec_res or {}).get("text", "")
+                    return {"text": json.dumps(slim, indent=2)}
+                return {"text": json.dumps(payload, indent=2)}
             if str(name or "").startswith("blender_"):
                 import blender_mcp as _bm
                 ok, payload = _bm._dispatch(name, arguments if isinstance(arguments, dict) else {})
