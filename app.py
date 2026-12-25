@@ -656,6 +656,10 @@ def _find_agy_binary():
     local = os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local")
     appdata = os.environ.get("APPDATA") or os.path.join(home, "AppData", "Roaming")
     candidates = [
+        os.path.join(local, "agy", "bin", "agy.exe"),
+        os.path.join(local, "agy", "bin", "agy.cmd"),
+        os.path.join(home, ".agy", "bin", "agy.exe"),
+        os.path.join(home, ".agy", "bin", "agy"),
         os.path.join(local, "Programs", "Antigravity", "agy.exe"),
         os.path.join(local, "Programs", "Antigravity", "resources", "bin", "agy.exe"),
         os.path.join(home, ".local", "bin", "agy.exe"),
@@ -672,6 +676,61 @@ def _find_agy_binary():
         if os.path.isfile(c):
             return c
     return None
+
+
+def _map_antigravity_cli_flags(model_name):
+    trimmed = str(model_name or "").strip()
+    if not trimmed:
+        return None, None
+    low = trimmed.lower()
+    mapping = {
+        "gemini helium (high)": ("gemini-helium", "high"),
+        "gemini helium (medium)": ("gemini-helium", "medium"),
+        "gemini helium (low)": ("gemini-helium", "low"),
+        "gemini neon (high)": ("gemini-4-neon", "high"),
+        "gemini carbon (high)": ("gemini-4-carbon", "high"),
+        "gemini hydrogen (high)": ("gemini-4-hydrogen", "high"),
+    }
+    if low in mapping:
+        return mapping[low]
+    if "orchestrator" in low:
+        return None, None
+    if " " not in trimmed and "(" not in trimmed and ")" not in trimmed:
+        return trimmed, None
+    return None, None
+
+
+def _agy_install_command():
+    return (
+        "irm https://antigravity.google/cli/install.ps1 | iex"
+        if os.name == "nt"
+        else "curl -fsSL https://antigravity.google/cli/install.sh | bash"
+    )
+
+
+def _resolve_gemini_fallback_key(explicit_key=""):
+    ek = str(explicit_key or "").strip()
+    if ek:
+        return ek
+    cfg_path = os.path.join(HERE, "chat_config.json")
+    if os.path.isfile(cfg_path):
+        try:
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                cfg = json.load(f) or {}
+            for p in (cfg.get("profiles") or []):
+                if not isinstance(p, dict):
+                    continue
+                if str(p.get("kind") or "").strip().lower() in ("gemini", "google"):
+                    ak = str(p.get("apiKey") or "").strip()
+                    if ak:
+                        return ak
+        except Exception:
+            pass
+    for env_name in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        val = str(os.environ.get(env_name) or "").strip()
+        if val:
+            return val
+    return ""
 
 
 def _antigravity_mcp_config_path():
@@ -696,6 +755,8 @@ def _get_antigravity_status():
         "binaryPath": bin_path or "",
         "mcpConfigured": configured,
         "mcpConfigPath": cfg_path,
+        "hasGeminiKey": bool(_resolve_gemini_fallback_key("")),
+        "installCommand": _agy_install_command(),
         "models": list(_ANTIGRAVITY_MODELS),
     }
 
@@ -735,26 +796,52 @@ def _install_antigravity_mcp():
     return _get_antigravity_status()
 
 
+def _parse_agy_json_error(rc, out, err):
+    try:
+        parsed = json.loads(out)
+        if isinstance(parsed, dict):
+            if str(parsed.get("status") or "").lower() == "error" or str(parsed.get("error") or "").strip():
+                return str(parsed.get("error") or err or "unknown error").strip()
+    except Exception:
+        pass
+    if rc != 0 and not out:
+        return err or f"exit code {rc}"
+    return None
+
+
 def _run_antigravity_turn(prompt_text, model_name, gemini_api_key="", max_tokens=2048):
     agy_bin = _find_agy_binary()
     if agy_bin:
-        cmd = [agy_bin, "-p", prompt_text, "--output-format", "json"]
-        if model_name and model_name.strip():
-            cmd.extend(["--model", model_name.strip()])
-        kw = {
-            "capture_output": True,
-            "text": True,
-            "timeout": 120,
-            "encoding": "utf-8",
-            "errors": "replace",
-        }
-        if os.name == "nt":
-            kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        proc = subprocess.run(cmd, **kw)
+        cli_model, cli_effort = _map_antigravity_cli_flags(model_name)
+        def _exec(m, ef):
+            cmd = [agy_bin, "-p", prompt_text, "--output-format", "json"]
+            if m:
+                cmd.extend(["--model", m])
+            if ef:
+                cmd.extend(["--effort", ef])
+            kw = {
+                "capture_output": True,
+                "text": True,
+                "timeout": 120,
+                "encoding": "utf-8",
+                "errors": "replace",
+            }
+            if os.name == "nt":
+                kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            return subprocess.run(cmd, **kw)
+        proc = _exec(cli_model, cli_effort)
         out = (proc.stdout or "").strip()
         err = (proc.stderr or "").strip()
-        if proc.returncode != 0 and not out:
-            return {"ok": False, "error": f"Antigravity CLI error: {err or f'exit code {proc.returncode}'}"}
+        err_msg = _parse_agy_json_error(proc.returncode, out, err)
+        if err_msg and cli_model and any(k in err_msg.lower() for k in ("model", "invalid", "unknown", "unavailable", "plan")):
+            proc = _exec(None, None)
+            out = (proc.stdout or "").strip()
+            err = (proc.stderr or "").strip()
+            err_msg = _parse_agy_json_error(proc.returncode, out, err)
+        if err_msg:
+            if any(k in err_msg.lower() for k in ("auth", "sign in", "login", "credential")):
+                return {"ok": False, "error": "Antigravity CLI needs sign-in. Open a terminal, run `agy`, sign in with Google once, then retry."}
+            return {"ok": False, "error": f"Antigravity CLI error: {err_msg}"}
         text_out = out
         usage = {}
         try:
@@ -787,7 +874,8 @@ def _run_antigravity_turn(prompt_text, model_name, gemini_api_key="", max_tokens
             "model": model_name or "Gemini Helium (High)",
             "usage": usage,
         }
-    if gemini_api_key:
+    resolved_key = _resolve_gemini_fallback_key(gemini_api_key)
+    if resolved_key:
         gem_model = "gemini-2.5-pro" if any(k in (model_name or "").lower() for k in ("neon", "carbon", "orchestrator")) else "gemini-2.5-flash"
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{gem_model}:generateContent"
         payload = {
@@ -797,7 +885,7 @@ def _run_antigravity_turn(prompt_text, model_name, gemini_api_key="", max_tokens
         req = urllib.request.Request(
             url,
             data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json", "x-goog-api-key": gemini_api_key.strip()},
+            headers={"Content-Type": "application/json", "x-goog-api-key": resolved_key},
         )
         with urllib.request.urlopen(req, timeout=90) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
@@ -814,11 +902,16 @@ def _run_antigravity_turn(prompt_text, model_name, gemini_api_key="", max_tokens
             "model": gem_model,
             "usage": {"prompt_tokens": pt, "completion_tokens": ct, "total_tokens": int(meta.get("totalTokenCount") or (pt + ct))},
         }
+    install_cmd = _agy_install_command()
+    shell_name = "PowerShell" if os.name == "nt" else "your terminal"
     return {
         "ok": False,
         "error": (
-            "Antigravity CLI (agy) was not found on this PC. Install and sign in via https://antigravity.google, "
-            "or add a Google Gemini API key to your Antigravity profile in Studio Chat (✎)."
+            f"Antigravity CLI (agy) isn't installed yet (the Antigravity Desktop App does not include the standalone agy CLI).\n\n"
+            f"3 quick ways to fix:\n"
+            f"1. Instant (zero setup): Click the model pill below and switch to ZeroScript · Free Auto — works with Roblox Studio & Blender immediately.\n"
+            f"2. Use Antigravity CLI: Run `{install_cmd}` in {shell_name}, run `agy` once to sign in with Google, then retry.\n"
+            f"3. Use a free Gemini API key: Click ✎ below, pick Google Gemini, paste your key from aistudio.google.com, and Save."
         ),
     }
 
@@ -1637,7 +1730,8 @@ class AppHandler(BaseHTTPRequestHandler):
                         r_lbl = str(m.get("role") or "user").upper()
                         prompt_lines.append(f"[{r_lbl}]: {str(m.get('content') or '')}")
                     full_p = "\n\n".join(prompt_lines)
-                    ag_res = _run_antigravity_turn(full_p, req_model, str(body.get("apiKey") or ""), 2048 if token_saver else 4096)
+                    ag_key = _resolve_gemini_fallback_key(str(body.get("apiKey") or ""))
+                    ag_res = _run_antigravity_turn(full_p, req_model, ag_key, 2048 if token_saver else 4096)
                     if ag_res.get("ok"):
                         u = ag_res.get("usage") or {}
                         ag_res["tokenSummary"] = _record_token_usage(

@@ -1272,7 +1272,7 @@ impl Service {
                     "error": if ok_call { String::new() } else if detail.is_empty() { "Open a place in Roblox Studio first.".to_string() } else { detail }
                 }))
             }
-            "/api/antigravity/status" => Ok(get_antigravity_status()),
+            "/api/antigravity/status" => Ok(get_antigravity_status(&self.root)),
             "/api/antigravity/install-mcp" => install_antigravity_mcp(&self.root),
             "/api/tokens/usage" => Ok(get_token_summary(&self.root)),
             "/api/tokens/config" => {
@@ -1486,12 +1486,17 @@ impl Service {
                         .as_str()
                         .filter(|s| !s.trim().is_empty())
                         .unwrap_or("Gemini Helium (High)");
-                    let ag_key = body["apiKey"]
-                        .as_str()
-                        .or_else(|| saved.and_then(|p| p["apiKey"].as_str()))
-                        .unwrap_or("");
+                    let ag_key = resolve_gemini_fallback_key(
+                        &self.root,
+                        body["apiKey"].as_str().unwrap_or(""),
+                        saved,
+                        &cfg,
+                    );
+                    let use_tools = body["useTools"].as_bool().unwrap_or(true);
                     let studio = self.studio.read().await.clone();
+                    let studio_app = studio["app"].as_bool().unwrap_or(false);
                     let studio_place = studio["place"].as_bool().unwrap_or(false);
+                    let mcp_tools = self.tools().await;
                     let settings = read_json(self.root.join("app_settings.json"));
                     let base_prompt = settings["globalPrompt"].as_str().unwrap_or("");
                     let has_images = messages.iter().any(|m| {
@@ -1516,8 +1521,31 @@ impl Service {
                         prompt_lines.push(format!("[{r_lbl}]: {txt}"));
                     }
                     let full_p = prompt_lines.join("\n\n");
+                    let ag_sys_extra = format!("{base_prompt}{concise_note}{b_note}");
+                    let sys = crate::chat::build_system_prompt(
+                        studio_app,
+                        studio_place,
+                        mcp_tools.len(),
+                        &[],
+                        &ag_sys_extra,
+                        use_tools,
+                    );
+                    let tool_specs = if use_tools {
+                        crate::chat::build_tool_specs(&mcp_tools)
+                    } else {
+                        vec![]
+                    };
                     let max_out = if token_saver { 2048u64 } else { 4096u64 };
-                    let mut ag_res = run_antigravity_turn(&full_p, ag_model, ag_key, max_out).await;
+                    let mut ag_res = run_antigravity_turn(
+                        &full_p,
+                        &sys,
+                        &messages,
+                        &tool_specs,
+                        ag_model,
+                        &ag_key,
+                        max_out,
+                    )
+                    .await;
                     if ag_res["ok"] == true {
                         let pt = ag_res["usage"]["prompt_tokens"].as_u64().unwrap_or_else(|| estimate_tokens(&full_p));
                         let ct = ag_res["usage"]["completion_tokens"].as_u64().unwrap_or_else(|| estimate_tokens(ag_res["text"].as_str().unwrap_or("")));
@@ -2772,6 +2800,43 @@ fn trim_messages_for_token_saver(raw: &[Value], enabled: bool) -> (Vec<Value>, u
 
 // ── Google Antigravity (`agy` CLI & MCP config) ─────────────────────────────
 
+fn agy_candidate_paths(home: &Path, local: &Path, appdata: &Path) -> Vec<PathBuf> {
+    #[cfg(windows)]
+    {
+        let _ = (home, local, appdata);
+        vec![
+            local.join("agy").join("bin").join("agy.exe"),
+            local.join("agy").join("bin").join("agy.cmd"),
+            home.join(".agy").join("bin").join("agy.exe"),
+            home.join(".local").join("bin").join("agy.exe"),
+            home.join(".local").join("bin").join("agy"),
+            local.join("Programs").join("Antigravity").join("agy.exe"),
+            local
+                .join("Programs")
+                .join("Antigravity")
+                .join("resources")
+                .join("bin")
+                .join("agy.exe"),
+            appdata.join("npm").join("agy.cmd"),
+            home.join(".gemini").join("antigravity").join("bin").join("agy.exe"),
+            home.join(".gemini").join("antigravity").join("bin").join("agy"),
+        ]
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (local, appdata);
+        vec![
+            home.join(".local").join("bin").join("agy"),
+            home.join(".agy").join("bin").join("agy"),
+            home.join(".gemini").join("antigravity").join("bin").join("agy"),
+            PathBuf::from("/opt/homebrew/bin/agy"),
+            PathBuf::from("/usr/local/bin/agy"),
+            PathBuf::from("/Applications/Antigravity.app/Contents/MacOS/agy"),
+            PathBuf::from("/Applications/Antigravity.app/Contents/Resources/bin/agy"),
+        ]
+    }
+}
+
 fn find_agy_binary() -> Option<PathBuf> {
     if let Ok(path_var) = std::env::var("PATH") {
         let sep = if cfg!(windows) { ';' } else { ':' };
@@ -2789,34 +2854,17 @@ fn find_agy_binary() -> Option<PathBuf> {
             }
         }
     }
-    let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_default();
+    let home = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .unwrap_or_default();
     let home_pb = PathBuf::from(&home);
-    let mut candidates: Vec<PathBuf> = vec![
-        home_pb.join(".local").join("bin").join("agy"),
-        home_pb.join(".gemini").join("antigravity").join("bin").join("agy"),
-    ];
-    #[cfg(windows)]
-    {
-        let local = std::env::var("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| home_pb.join("AppData").join("Local"));
-        let appdata = std::env::var("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| home_pb.join("AppData").join("Roaming"));
-        candidates.push(local.join("Programs").join("Antigravity").join("agy.exe"));
-        candidates.push(local.join("Programs").join("Antigravity").join("resources").join("bin").join("agy.exe"));
-        candidates.push(home_pb.join(".local").join("bin").join("agy.exe"));
-        candidates.push(appdata.join("npm").join("agy.cmd"));
-        candidates.push(home_pb.join(".gemini").join("antigravity").join("bin").join("agy.exe"));
-    }
-    #[cfg(not(windows))]
-    {
-        candidates.push(PathBuf::from("/opt/homebrew/bin/agy"));
-        candidates.push(PathBuf::from("/usr/local/bin/agy"));
-        candidates.push(PathBuf::from("/Applications/Antigravity.app/Contents/MacOS/agy"));
-        candidates.push(PathBuf::from("/Applications/Antigravity.app/Contents/Resources/bin/agy"));
-    }
-    for p in candidates {
+    let local = std::env::var("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| home_pb.join("AppData").join("Local"));
+    let appdata = std::env::var("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| home_pb.join("AppData").join("Roaming"));
+    for p in agy_candidate_paths(&home_pb, &local, &appdata) {
         if p.is_file() {
             return Some(p);
         }
@@ -2824,23 +2872,94 @@ fn find_agy_binary() -> Option<PathBuf> {
     None
 }
 
+fn map_antigravity_cli_flags(model_name: &str) -> (Option<String>, Option<String>) {
+    let trimmed = model_name.trim();
+    if trimmed.is_empty() {
+        return (None, None);
+    }
+    let low = trimmed.to_ascii_lowercase();
+    match low.as_str() {
+        "gemini helium (high)" => (Some("gemini-helium".into()), Some("high".into())),
+        "gemini helium (medium)" => (Some("gemini-helium".into()), Some("medium".into())),
+        "gemini helium (low)" => (Some("gemini-helium".into()), Some("low".into())),
+        "gemini neon (high)" => (Some("gemini-4-neon".into()), Some("high".into())),
+        "gemini carbon (high)" => (Some("gemini-4-carbon".into()), Some("high".into())),
+        "gemini hydrogen (high)" => (Some("gemini-4-hydrogen".into()), Some("high".into())),
+        _ if low.contains("orchestrator") => (None, None),
+        _ if !trimmed.contains(' ') && !trimmed.contains('(') && !trimmed.contains(')') => {
+            (Some(trimmed.to_string()), None)
+        }
+        _ => (None, None),
+    }
+}
+
+fn resolve_gemini_fallback_key(
+    _root: &Path,
+    explicit_key: &str,
+    saved_profile: Option<&Value>,
+    cfg: &Value,
+) -> String {
+    let ek = explicit_key.trim();
+    if !ek.is_empty() {
+        return ek.to_string();
+    }
+    if let Some(sk) = saved_profile
+        .and_then(|p| p["apiKey"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return sk.to_string();
+    }
+    if let Some(arr) = cfg["profiles"].as_array() {
+        for p in arr {
+            let k = p["kind"].as_str().unwrap_or("").trim().to_ascii_lowercase();
+            if matches!(k.as_str(), "gemini" | "google") {
+                if let Some(ak) = p["apiKey"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    return ak.to_string();
+                }
+            }
+        }
+    }
+    for env_name in ["GEMINI_API_KEY", "GOOGLE_API_KEY"] {
+        if let Ok(v) = std::env::var(env_name) {
+            let vt = v.trim();
+            if !vt.is_empty() {
+                return vt.to_string();
+            }
+        }
+    }
+    String::new()
+}
+
 fn antigravity_mcp_config_path() -> PathBuf {
     let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| ".".into());
     PathBuf::from(home).join(".gemini").join("antigravity").join("mcp_config.json")
 }
 
-fn get_antigravity_status() -> Value {
+fn agy_install_command() -> &'static str {
+    if cfg!(windows) {
+        "irm https://antigravity.google/cli/install.ps1 | iex"
+    } else {
+        "curl -fsSL https://antigravity.google/cli/install.sh | bash"
+    }
+}
+
+fn get_antigravity_status(root: &Path) -> Value {
     let bin = find_agy_binary();
     let cfg_path = antigravity_mcp_config_path();
     let data = read_json(cfg_path.clone());
     let configured = data["mcpServers"]["zeroscript-blender"].is_object()
         || data["mcpServers"]["zeroscript-roblox"].is_object();
+    let chat_cfg = read_json(root.join("chat_config.json"));
+    let has_gemini_key = !resolve_gemini_fallback_key(root, "", None, &chat_cfg).is_empty();
     json!({
         "ok": true,
         "installed": bin.is_some(),
         "binaryPath": bin.map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
         "mcpConfigured": configured,
         "mcpConfigPath": cfg_path.to_string_lossy().to_string(),
+        "hasGeminiKey": has_gemini_key,
+        "installCommand": agy_install_command(),
         "models": ANTIGRAVITY_MODELS
     })
 }
@@ -2873,37 +2992,138 @@ fn install_antigravity_mcp(root: &Path) -> Result<Value, String> {
         }
     }
     atomic_json(cfg_path, &data)?;
-    Ok(get_antigravity_status())
+    Ok(get_antigravity_status(root))
 }
 
-async fn run_antigravity_turn(prompt_text: &str, model_name: &str, gemini_api_key: &str, max_tokens: u64) -> Value {
+async fn invoke_agy_cli(
+    agy_bin: &Path,
+    prompt_text: &str,
+    cli_model: Option<&str>,
+    cli_effort: Option<&str>,
+) -> Result<(bool, String, String), String> {
+    let bin = agy_bin.to_path_buf();
+    let prompt = prompt_text.to_string();
+    let model = cli_model.map(str::to_string);
+    let effort = cli_effort.map(str::to_string);
+    let res = tokio::time::timeout(
+        std::time::Duration::from_secs(120),
+        tokio::task::spawn_blocking(move || {
+            let mut cmd = std::process::Command::new(&bin);
+            cmd.arg("-p").arg(&prompt).arg("--output-format").arg("json");
+            if let Some(m) = model.as_deref().filter(|s| !s.is_empty()) {
+                cmd.arg("--model").arg(m);
+            }
+            if let Some(e) = effort.as_deref().filter(|s| !s.is_empty()) {
+                cmd.arg("--effort").arg(e);
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+            cmd.output()
+        }),
+    )
+    .await;
+    match res {
+        Err(_) => Err("Antigravity CLI timed out after 120s.".to_string()),
+        Ok(Err(e)) => Err(format!("Antigravity task error: {e}")),
+        Ok(Ok(Err(e))) => Err(format!("Failed to launch agy CLI: {e}")),
+        Ok(Ok(Ok(out))) => {
+            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            Ok((out.status.success(), stdout, stderr))
+        }
+    }
+}
+
+fn parse_agy_json_error(ok: bool, stdout: &str, stderr: &str) -> Option<String> {
+    if let Ok(parsed) = serde_json::from_str::<Value>(stdout) {
+        if parsed.is_object() {
+            let status_err = parsed["status"]
+                .as_str()
+                .map(|s| s.eq_ignore_ascii_case("error"))
+                .unwrap_or(false);
+            let err_field = parsed["error"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            if status_err || err_field.is_some() {
+                return Some(err_field.unwrap_or_else(|| {
+                    if !stderr.is_empty() {
+                        stderr.to_string()
+                    } else {
+                        "unknown error".to_string()
+                    }
+                }));
+            }
+        }
+    }
+    if !ok && stdout.is_empty() {
+        return Some(if stderr.is_empty() {
+            "non-zero exit code".to_string()
+        } else {
+            stderr.to_string()
+        });
+    }
+    None
+}
+
+async fn run_antigravity_turn(
+    prompt_text: &str,
+    system_prompt: &str,
+    messages: &[Value],
+    tool_specs: &[Value],
+    model_name: &str,
+    gemini_api_key: &str,
+    max_tokens: u64,
+) -> Value {
     if let Some(agy_bin) = find_agy_binary() {
-        let mut cmd = std::process::Command::new(&agy_bin);
-        cmd.arg("-p").arg(prompt_text).arg("--output-format").arg("json");
-        if !model_name.trim().is_empty() {
-            cmd.arg("--model").arg(model_name.trim());
+        let (cli_model, cli_effort) = map_antigravity_cli_flags(model_name);
+        let mut attempt = invoke_agy_cli(
+            &agy_bin,
+            prompt_text,
+            cli_model.as_deref(),
+            cli_effort.as_deref(),
+        )
+        .await;
+        if let Ok((ok, ref stdout, ref stderr)) = attempt {
+            if let Some(err_msg) = parse_agy_json_error(ok, stdout, stderr) {
+                let low_err = err_msg.to_ascii_lowercase();
+                let model_err = low_err.contains("model")
+                    || low_err.contains("invalid")
+                    || low_err.contains("unknown")
+                    || low_err.contains("unavailable")
+                    || low_err.contains("plan");
+                if cli_model.is_some() && model_err {
+                    attempt = invoke_agy_cli(&agy_bin, prompt_text, None, None).await;
+                }
+            }
         }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000);
-        }
-        let out_res = tokio::task::spawn_blocking(move || cmd.output()).await;
-        match out_res {
-            Ok(Ok(out)) => {
-                let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                if !out.status.success() && stdout.is_empty() {
-                    return json!({
-                        "ok": false,
-                        "error": format!("Antigravity CLI error: {}", if stderr.is_empty() { format!("exit {:?}", out.status.code()) } else { stderr })
-                    });
+        match attempt {
+            Err(e) => return json!({ "ok": false, "error": e }),
+            Ok((ok, stdout, stderr)) => {
+                if let Some(err_msg) = parse_agy_json_error(ok, &stdout, &stderr) {
+                    let low_err = err_msg.to_ascii_lowercase();
+                    if low_err.contains("auth")
+                        || low_err.contains("sign in")
+                        || low_err.contains("login")
+                        || low_err.contains("credential")
+                    {
+                        return json!({
+                            "ok": false,
+                            "error": "Antigravity CLI needs sign-in. Open a terminal, run `agy`, sign in with Google once, then retry."
+                        });
+                    }
+                    return json!({ "ok": false, "error": format!("Antigravity CLI error: {err_msg}") });
                 }
                 let mut text_out = stdout.clone();
                 let mut usage = json!({});
                 if let Ok(parsed) = serde_json::from_str::<Value>(&stdout) {
                     if parsed.is_object() {
-                        if let Some(t) = parsed["result"].as_str()
+                        if let Some(t) = parsed["result"]
+                            .as_str()
                             .or_else(|| parsed["response"].as_str())
                             .or_else(|| parsed["text"].as_str())
                             .or_else(|| parsed["content"].as_str())
@@ -2912,10 +3132,12 @@ async fn run_antigravity_turn(prompt_text: &str, model_name: &str, gemini_api_ke
                             text_out = t.to_string();
                         }
                         if parsed["usage"].is_object() {
-                            let pt = parsed["usage"]["prompt_tokens"].as_u64()
+                            let pt = parsed["usage"]["prompt_tokens"]
+                                .as_u64()
                                 .or_else(|| parsed["usage"]["input_tokens"].as_u64())
                                 .unwrap_or(0);
-                            let ct = parsed["usage"]["completion_tokens"].as_u64()
+                            let ct = parsed["usage"]["completion_tokens"]
+                                .as_u64()
                                 .or_else(|| parsed["usage"]["output_tokens"].as_u64())
                                 .unwrap_or(0);
                             let tt = parsed["usage"]["total_tokens"].as_u64().unwrap_or(pt + ct);
@@ -2937,8 +3159,6 @@ async fn run_antigravity_turn(prompt_text: &str, model_name: &str, gemini_api_ke
                     "usage": usage
                 });
             }
-            Ok(Err(e)) => return json!({ "ok": false, "error": format!("Failed to launch agy CLI: {e}") }),
-            Err(e) => return json!({ "ok": false, "error": format!("Antigravity task error: {e}") }),
         }
     }
 
@@ -2949,20 +3169,21 @@ async fn run_antigravity_turn(prompt_text: &str, model_name: &str, gemini_api_ke
         } else {
             "gemini-2.5-flash"
         };
-        let msgs = vec![json!({ "role": "user", "content": prompt_text })];
         match crate::chat::send_turn(
             "gemini",
             "https://generativelanguage.googleapis.com/v1beta",
             gemini_api_key,
             gem_model,
-            "You are ZeroScript powered by Google Antigravity.",
-            &msgs,
-            &[],
+            system_prompt,
+            messages,
+            tool_specs,
             Some(max_tokens),
             false,
             None,
             None,
-        ).await {
+        )
+        .await
+        {
             Ok(mut res) => {
                 res["model"] = json!(gem_model);
                 return res;
@@ -2971,8 +3192,89 @@ async fn run_antigravity_turn(prompt_text: &str, model_name: &str, gemini_api_ke
         }
     }
 
+    let install_cmd = agy_install_command();
+    let shell_name = if cfg!(windows) { "PowerShell" } else { "your terminal" };
     json!({
         "ok": false,
-        "error": "Antigravity CLI (agy) was not found on this PC. Install and sign in via https://antigravity.google, or add a Google Gemini API key to your Antigravity profile in Studio Chat (✎)."
+        "error": format!(
+            "Antigravity CLI (agy) isn't installed yet (the Antigravity Desktop App does not include the standalone agy CLI).\n\n3 quick ways to fix:\n1. Instant (zero setup): Click the model pill below and switch to ZeroScript · Free Auto — works with Roblox Studio & Blender immediately.\n2. Use Antigravity CLI: Run `{install_cmd}` in {shell_name}, run `agy` once to sign in with Google, then retry.\n3. Use a free Gemini API key: Click ✎ below, pick Google Gemini, paste your key from aistudio.google.com, and Save."
+        )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_antigravity_ui_models_to_cli_flags() {
+        assert_eq!(
+            map_antigravity_cli_flags("Gemini Helium (High)"),
+            (Some("gemini-helium".into()), Some("high".into()))
+        );
+        assert_eq!(
+            map_antigravity_cli_flags("Gemini Helium (Medium)"),
+            (Some("gemini-helium".into()), Some("medium".into()))
+        );
+        assert_eq!(
+            map_antigravity_cli_flags("Gemini Helium (Low)"),
+            (Some("gemini-helium".into()), Some("low".into()))
+        );
+        assert_eq!(
+            map_antigravity_cli_flags("Gemini Neon (High)"),
+            (Some("gemini-4-neon".into()), Some("high".into()))
+        );
+        assert_eq!(
+            map_antigravity_cli_flags("Gemini Carbon (High)"),
+            (Some("gemini-4-carbon".into()), Some("high".into()))
+        );
+        assert_eq!(
+            map_antigravity_cli_flags("Gemini Hydrogen (High)"),
+            (Some("gemini-4-hydrogen".into()), Some("high".into()))
+        );
+        assert_eq!(map_antigravity_cli_flags("Orchestrator (Neon)"), (None, None));
+        assert_eq!(
+            map_antigravity_cli_flags("gemini-helium-xhigh"),
+            (Some("gemini-helium-xhigh".into()), None)
+        );
+        assert_eq!(map_antigravity_cli_flags(""), (None, None));
+    }
+
+    #[test]
+    fn agy_candidates_include_official_install_path() {
+        let home = PathBuf::from(r"C:\Users\Test");
+        let local = PathBuf::from(r"C:\Users\Test\AppData\Local");
+        let appdata = PathBuf::from(r"C:\Users\Test\AppData\Roaming");
+        let cands = agy_candidate_paths(&home, &local, &appdata);
+        #[cfg(windows)]
+        assert!(cands.contains(&local.join("agy").join("bin").join("agy.exe")));
+        #[cfg(not(windows))]
+        assert!(cands.contains(&home.join(".local").join("bin").join("agy")));
+    }
+
+    #[test]
+    fn resolves_gemini_fallback_from_saved_gemini_profile() {
+        let cfg = json!({
+            "profiles": [
+                { "id": "openai-1", "kind": "openai", "apiKey": "sk-openai" },
+                { "id": "gem-1", "kind": "gemini", "apiKey": "AIza-test-key" }
+            ]
+        });
+        let found = resolve_gemini_fallback_key(Path::new("."), "", None, &cfg);
+        assert_eq!(found, "AIza-test-key");
+    }
+
+    #[test]
+    fn parses_agy_json_error_envelope() {
+        let err = parse_agy_json_error(
+            true,
+            r#"{"status":"ERROR","error":"Unknown model gemini-4-neon"}"#,
+            "",
+        );
+        assert_eq!(err.as_deref(), Some("Unknown model gemini-4-neon"));
+        assert_eq!(
+            parse_agy_json_error(true, r#"{"status":"SUCCESS","response":"ok"}"#, ""),
+            None
+        );
+    }
 }

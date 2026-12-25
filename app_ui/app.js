@@ -1638,7 +1638,9 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     const parts = [];
     for (const p of state.chatProfiles) {
       const badge = p.id === "antigravity"
-        ? (state.antigravityStatus && state.antigravityStatus.installed ? "CLI Ready" : "API / Setup")
+        ? (state.antigravityStatus && state.antigravityStatus.installed
+            ? "CLI Ready"
+            : (state.antigravityStatus && state.antigravityStatus.hasGeminiKey ? "Gemini Key" : "Needs agy CLI"))
         : p.id === "zeroscript-free" ? "Free" : "API";
       parts.push(`<div class="qms-group-lbl">${esc(p.name)} · ${esc(badge)}</div>`);
       const ms = (p.models && p.models.length) ? p.models : ["default"];
@@ -1698,9 +1700,16 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
             ? "agy CLI detected · MCP connected to ZeroScript"
             : "agy CLI detected · Click to connect Roblox & Blender MCP";
         } else {
-          el.textContent = st && st.mcpConfigured
-            ? "MCP configured · Install agy CLI or add Gemini API key for chat"
-            : "agy CLI not found yet · Click Connect to register MCP config";
+          const ic = st && st.installCommand ? st.installCommand : "irm https://antigravity.google/cli/install.ps1 | iex";
+          if (st && st.hasGeminiKey) {
+            el.textContent = st.mcpConfigured
+              ? "MCP configured · Gemini API key ready for Studio Chat"
+              : "Gemini API key ready · Click Connect to register MCP config";
+          } else {
+            el.textContent = st && st.mcpConfigured
+              ? `MCP configured · Install agy CLI (${ic}) or add Gemini key`
+              : `agy CLI not installed (run: ${ic})`;
+          }
         }
       }
       if (btn) btn.textContent = st && st.mcpConfigured ? "Reconnect MCP" : "Connect Antigravity";
@@ -3278,6 +3287,24 @@ icon.Parent = btn`;
         sendNativeChatTurn();
       }
     });
+    // Auto-fill endpoint defaults when switching protocol in custom profile panel
+    if ($("#cfg-chat-kind")) {
+      $("#cfg-chat-kind").addEventListener("change", () => {
+        const k = $("#cfg-chat-kind").value;
+        const urlEl = $("#cfg-chat-url");
+        const nameEl = $("#cfg-chat-name");
+        const mdlEl = $("#cfg-chat-models");
+        if (k === "gemini") {
+          if (urlEl) urlEl.value = "https://generativelanguage.googleapis.com/v1beta";
+          if (nameEl && !nameEl.value.trim()) nameEl.value = "Google Gemini";
+          if (mdlEl && !mdlEl.value.trim()) mdlEl.value = "gemini-2.5-flash, gemini-2.5-pro";
+        } else if (k === "anthropic") {
+          if (urlEl && (!urlEl.value.trim() || urlEl.value.includes("googleapis.com"))) {
+            urlEl.value = "https://api.anthropic.com/v1";
+          }
+        }
+      });
+    }
     // Save/Fetch custom chat profile
     $("#btn-chat-save-profile").addEventListener("click", async () => {
       const name = $("#cfg-chat-name").value.trim();
@@ -3290,6 +3317,7 @@ icon.Parent = btn`;
       if (r.ok) {
         $("#chat-config-panel").classList.add("hidden");
         loadChatProfiles();
+        loadAntigravityStatus();
       }
     });
     $("#btn-chat-fetch-models").addEventListener("click", async () => {
