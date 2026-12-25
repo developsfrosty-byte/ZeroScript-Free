@@ -540,6 +540,12 @@ impl Service {
                 tools.push(bt);
             }
         }
+        for vt in builtin_vault_tools() {
+            let vname = vt["name"].as_str().unwrap_or("").to_string();
+            if seen.insert(vname) {
+                tools.push(vt);
+            }
+        }
         tools
     }
     async fn health(&self) -> Vec<Value> {
@@ -1116,6 +1122,51 @@ impl Service {
                     &body,
                 )
             }
+            "/api/vault/status" => {
+                run_blender_py(
+                    &self.root,
+                    "import json,asset_vault; print(json.dumps(asset_vault.list_packs()))",
+                    &json!({}),
+                )
+            }
+            "/api/vault/search" => {
+                run_blender_py(
+                    &self.root,
+                    "import json,sys,asset_vault; d=json.loads(sys.stdin.read() or '{}'); print(json.dumps(asset_vault.search_assets(d.get('query',''), d.get('pack'), d.get('limit',12))))",
+                    &body,
+                )
+            }
+            "/api/vault/insert" => {
+                let info = run_blender_py(
+                    &self.root,
+                    "import json,sys,asset_vault; d=json.loads(sys.stdin.read() or '{}'); print(json.dumps(asset_vault.build_insert_luau(d.get('asset_id',''), d.get('name'))))",
+                    &body,
+                )?;
+                if info["ok"] != true {
+                    return Ok(info);
+                }
+                let luau = info["luau"].as_str().unwrap_or("");
+                let mut exec_args = json!({ "code": luau });
+                let studios_res = self.call("list_roblox_studios", json!({}), 10000).await;
+                if studios_res["ok"] == true {
+                    if let Ok(sval) = serde_json::from_str::<Value>(studios_res["text"].as_str().unwrap_or("{}")) {
+                        if let Some(sid) = sval["studios"].as_array().and_then(|a| a.first()).and_then(|s| s["id"].as_str()) {
+                            exec_args = json!({ "studio_id": sid, "datamodel_type": "Edit", "code": luau });
+                        }
+                    }
+                }
+                let call_res = self.call("execute_luau", exec_args, 60000).await;
+                let ok_call = call_res["ok"] == true;
+                Ok(json!({
+                    "ok": ok_call,
+                    "assetId": info["assetId"],
+                    "name": info["name"],
+                    "pack": info["pack"],
+                    "partCount": info["partCount"],
+                    "meshCount": info["meshCount"],
+                    "result": call_res["text"].as_str().or_else(|| call_res["error"].as_str()).unwrap_or("")
+                }))
+            }
             "/api/blender/live" => {
                 run_blender_py(
                     &self.root,
@@ -1517,7 +1568,7 @@ impl Service {
                 };
                 let blender_note = if use_blender {
                     let det = if matches!(reasoning, "low" | "medium" | "high" | "max") { reasoning } else { "high" };
-                    format!("\nMANDATORY BUILT-IN BLENDER 4.2 LTS MODE: Real headless Blender 4.2 LTS is installed inside ZeroScript (`runtime/blender/blender.exe`). REASONING QUALITY TARGET ({}): {r_bl_goal} FASTEST AAA PATH: If the user wants a gun/rifle/ak/m4/blaster, pistol/handgun, sniper, leaderboard, car/supercar, chest, portal, throne, trophy, sword/katana, crate, wall, pillar, or turret, call `blender_create_preset(preset='<name>', detail='{det}', format='glb')` FIRST — it builds a 20-35+ part beveled PBR model in ~2 seconds! For any OTHER custom object, call `blender_run_python` using the pre-imported Blender 4.2 helpers (`make_mat`, `add_box`, `add_cyl`, `add_sphere`, `add_cone`, `add_torus`) and `export_filename=\"<slug>.glb\"`. NEVER use deprecated `mesh.use_auto_smooth`, `inputs['Specular']`, or `inputs['Emission']`. Finished models auto-stream to Live 3D Build AND auto-push into Roblox Studio!", reasoning.to_ascii_uppercase())
+                    format!("\nGAME ASSET VAULT FIRST: ZeroScript has 505 real high-poly Models & 7,830 real MeshParts installed from the user's game files (+1_stone_skipping.rbxl, Please_Donate_Fully_Scripted.rbxl). BEFORE building any booth, stand, pet, tree, rock, sign, billboard, pillar, portal, lamp, or prop, ALWAYS call `vault_search_assets(query=...)` first and `vault_insert_asset(asset_id=...)` if a real match exists! Only use `blender_create_preset` / `blender_run_python` for custom assets NOT in the vault. MANDATORY BUILT-IN BLENDER 4.2 LTS MODE: Real headless Blender 4.2 LTS is installed inside ZeroScript (`runtime/blender/blender.exe`). REASONING QUALITY TARGET ({}): {r_bl_goal} FASTEST AAA PATH: If the user wants a gun/rifle/ak/m4/blaster, pistol/handgun, sniper, leaderboard, car/supercar, chest, portal, throne, trophy, sword/katana, crate, wall, pillar, or turret, call `blender_create_preset(preset='<name>', detail='{det}', format='glb')` FIRST — it builds a 20-35+ part beveled PBR model in ~2 seconds! For any OTHER custom object, call `blender_run_python` using the pre-imported Blender 4.2 helpers (`make_mat`, `add_box`, `add_cyl`, `add_sphere`, `add_cone`, `add_torus`) and `export_filename=\"<slug>.glb\"`. NEVER use deprecated `mesh.use_auto_smooth`, `inputs['Specular']`, or `inputs['Emission']`. Finished models auto-stream to Live 3D Build AND auto-push into Roblox Studio!", reasoning.to_ascii_uppercase())
                 } else {
                     "\nExecute tasks using MCP tools directly (never fabricate completion without calling a tool), then summarize concisely in 1-3 lines.".to_string()
                 };
@@ -1536,8 +1587,10 @@ impl Service {
                 // Prioritize blender_run_python & blender_* tools first
                 tool_specs.sort_by_key(|t| {
                     let nm = t["name"].as_str().unwrap_or("");
-                    if nm == "blender_create_preset" { -3 }
+                    if matches!(nm, "vault_search_assets" | "vault_insert_asset") { -4 }
+                    else if nm == "blender_create_preset" { -3 }
                     else if nm == "blender_run_python" { -2 }
+                    else if nm == "vault_list_packs" { -1 }
                     else if nm.starts_with("blender_") { -1 }
                     else if matches!(nm, "execute_luau" | "multi_edit" | "search_game_tree" | "inspect_instance" | "script_read" | "script_search" | "script_grep" | "get_console_output" | "screen_capture" | "start_stop_play" | "list_place") { 0 }
                     else { 1 }
@@ -1577,6 +1630,42 @@ impl Service {
                 let name = body["name"].as_str().or_else(|| body["tool"].as_str()).unwrap_or("").trim();
                 let args = if body["arguments"].is_object() { body["arguments"].clone() } else { json!({}) };
                 let res = match name {
+                    n if n.starts_with("vault_") => {
+                        match run_blender_py(
+                            &self.root,
+                            "import json,sys,asset_vault; d=json.loads(sys.stdin.read() or '{}'); ok,res=asset_vault._dispatch(d.get('name',''), d.get('arguments') or {}); print(json.dumps({'ok':ok,'raw':res,'text':json.dumps({k:v for k,v in res.items() if k!='luau'} if isinstance(res,dict) else res),'error':res.get('error') if isinstance(res,dict) else None}))",
+                            &json!({ "name": n, "arguments": args }),
+                        ) {
+                            Ok(mut v) => {
+                                if v["ok"] == true && n == "vault_insert_asset" {
+                                    if let Some(luau) = v["raw"]["luau"].as_str() {
+                                        let mut exec_args = json!({ "code": luau });
+                                        let studios_res = self.call("list_roblox_studios", json!({}), 10000).await;
+                                        if studios_res["ok"] == true {
+                                            if let Ok(sval) = serde_json::from_str::<Value>(studios_res["text"].as_str().unwrap_or("{}")) {
+                                                if let Some(sid) = sval["studios"].as_array().and_then(|a| a.first()).and_then(|s| s["id"].as_str()) {
+                                                    exec_args = json!({ "studio_id": sid, "datamodel_type": "Edit", "code": luau });
+                                                }
+                                            }
+                                        }
+                                        let exec_res = self.call("execute_luau", exec_args, 60000).await;
+                                        let ok_e = exec_res["ok"] == true;
+                                        v["ok"] = json!(ok_e);
+                                        if !ok_e {
+                                            v["error"] = json!(exec_res["error"].as_str().or_else(|| exec_res["text"].as_str()).unwrap_or("Open Roblox Studio first."));
+                                        } else {
+                                            v["text"] = json!(format!("Inserted real vault asset {} into Workspace! {}", v["raw"]["name"].as_str().unwrap_or(""), exec_res["text"].as_str().unwrap_or("")));
+                                        }
+                                    }
+                                }
+                                if let Some(obj) = v.as_object_mut() {
+                                    obj.remove("raw");
+                                }
+                                v
+                            }
+                            Err(e) => json!({"ok": false, "error": e}),
+                        }
+                    }
                     n if n.starts_with("blender_") => {
                         match run_blender_py(
                             &self.root,
@@ -2097,7 +2186,9 @@ fn select_relevant_skills(user_text: &str, skills: &[Value], use_blender: bool, 
         let sid_low = sid.to_ascii_lowercase();
         let name_low = name.to_ascii_lowercase();
         let mut score = 0i32;
-        if sid == "blender-3d-roblox-builds" {
+        if sid == "game-asset-vault" && (use_blender || low_u.contains("asset") || low_u.contains("model") || low_u.contains("booth") || low_u.contains("stand") || low_u.contains("pet") || low_u.contains("tree") || low_u.contains("rock") || low_u.contains("sign") || low_u.contains("billboard") || low_u.contains("portal") || low_u.contains("pillar") || low_u.contains("lamp") || low_u.contains("prop") || low_u.contains("vault")) {
+            score += 130;
+        } else if sid == "blender-3d-roblox-builds" {
             if use_blender {
                 score += 120;
             } else {
@@ -2150,6 +2241,44 @@ fn select_relevant_skills(user_text: &str, skills: &[Value], use_blender: bool, 
         ids.push(sid.to_string());
     }
     (blocks.join("\n\n"), ids)
+}
+
+fn builtin_vault_tools() -> Vec<Value> {
+    vec![
+        json!({
+            "name": "vault_list_packs",
+            "server": "vault",
+            "description": "List installed real Roblox game asset packs (.rbxl files in ZeroScript Game Asset Vault) with model and MeshPart counts.",
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
+        json!({
+            "name": "vault_search_assets",
+            "server": "vault",
+            "description": "Search 505 real high-poly Models and 7,830 real MeshParts inside the user's installed .rbxl game files (+1_stone_skipping, Please_Donate_Fully_Scripted). Call this FIRST before building any prop, booth, stand, pet, tree, rock, sign, billboard, pillar, or portal!",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "Asset keywords (e.g. 'booth', 'pet', 'tree', 'rock', 'sign', 'billboard', 'portal')" },
+                    "pack": { "type": "string", "description": "Optional pack filter" },
+                    "limit": { "type": "integer", "description": "Max results (default 12)" }
+                },
+                "required": ["query"]
+            }
+        }),
+        json!({
+            "name": "vault_insert_asset",
+            "server": "vault",
+            "description": "Insert a REAL high-poly Model/MeshPart (genuine rbxassetid MeshIds & TextureIDs + exact CFrames) from the Game Asset Vault directly into Roblox Studio Workspace.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "asset_id": { "type": "string", "description": "Asset id returned by vault_search_assets" },
+                    "name": { "type": "string", "description": "Optional custom model name in Workspace" }
+                },
+                "required": ["asset_id"]
+            }
+        }),
+    ]
 }
 
 fn builtin_blender_tools() -> Vec<Value> {

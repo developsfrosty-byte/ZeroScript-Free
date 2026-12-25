@@ -34,6 +34,7 @@ if sys.stderr is None:
 
 import bridge  # noqa: E402
 import blender_mcp  # noqa: E402
+import asset_vault  # noqa: E402
 import macos_extras  # noqa: E402
 import skills_manager  # noqa: E402
 import zeroscript_kit  # noqa: E402
@@ -370,7 +371,10 @@ def _select_relevant_skills(user_text, skills_list, use_blender=False, max_skill
         content = str(s.get("content") or "")
         hay = f"{sid} {name} {tagline} {cat}".lower()
         score = 0
-        if sid == "blender-3d-roblox-builds":
+        if sid == "game-asset-vault":
+            if use_blender or any(k in low_u for k in ("asset", "model", "booth", "stand", "pet", "tree", "rock", "sign", "billboard", "portal", "pillar", "lamp", "prop", "map", "vault", "rbxl", "donate", "stone")):
+                score += 130
+        elif sid == "blender-3d-roblox-builds":
             if use_blender:
                 score += 120
             else:
@@ -1104,6 +1108,9 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/blender/live":
             return self._send_json(200, blender_mcp.get_live_state())
 
+        if path == "/api/vault/status":
+            return self._send_json(200, asset_vault.list_packs())
+
         if path == "/api/blender/install/status":
             return self._send_json(200, blender_mcp.get_install_state())
 
@@ -1379,6 +1386,9 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/blender/live":
             return self._send_json(200, blender_mcp.get_live_state())
 
+        if path == "/api/vault/status":
+            return self._send_json(200, asset_vault.list_packs())
+
         if path == "/api/blender/install/status":
             return self._send_json(200, blender_mcp.get_install_state())
 
@@ -1602,12 +1612,21 @@ class AppHandler(BaseHTTPRequestHandler):
                             bc = dict(bt)
                             bc["server"] = "blender"
                             tools_list.append(bc)
+                    for vt in asset_vault.TOOLS:
+                        if vt.get("name") not in existing_names:
+                            vc = dict(vt)
+                            vc["server"] = "vault"
+                            tools_list.append(vc)
                     def _tool_rank(t):
                         nm = str(t.get("name", "")).lower()
+                        if nm in ("vault_search_assets", "vault_insert_asset"):
+                            return -4
                         if nm == "blender_create_preset":
                             return -3
                         if nm == "blender_run_python":
                             return -2
+                        if nm == "vault_list_packs":
+                            return -1
                         if nm in ("blender_create_preset", "blender_create_primitive", "blender_export_mesh", "blender_inspect_blend", "blender_status"):
                             return -1
                         if nm.startswith("blender_"):
@@ -1642,7 +1661,10 @@ class AppHandler(BaseHTTPRequestHandler):
                         if wants_anim else ""
                     )
                     blender_note = (
-                        f" MANDATORY BUILT-IN BLENDER 4.2 LTS MODE: Real headless Blender 4.2 LTS is installed inside ZeroScript (`runtime/blender/blender.exe`). "
+                        f"GAME ASSET VAULT FIRST: ZeroScript has 505 real high-poly Models & 7,830 real MeshParts installed from the user's game files (+1_stone_skipping.rbxl, Please_Donate_Fully_Scripted.rbxl). "
+                        f"BEFORE building any booth, stand, pet, tree, rock, sign, billboard, pillar, portal, lamp, or prop, ALWAYS call `vault_search_assets(query=...)` first and `vault_insert_asset(asset_id=...)` if a real match exists! "
+                        f"Only use `blender_create_preset` / `blender_run_python` for custom assets NOT in the vault (e.g., gun, sniper, car, sword, custom leaderboard). "
+                        f"MANDATORY BUILT-IN BLENDER 4.2 LTS MODE: Real headless Blender 4.2 LTS is installed inside ZeroScript (`runtime/blender/blender.exe`). "
                         f"REASONING QUALITY TARGET ({r_lvl.upper()}): {rp['blender_goal']} "
                         f"FASTEST AAA PATH: If the user wants a gun/rifle/ak/m4/blaster, pistol/handgun, sniper, leaderboard, car/supercar, chest, portal, throne, trophy, sword/katana, crate, wall, pillar, or turret, "
                         f"call `blender_create_preset(preset='<name>', detail='{r_lvl if r_lvl in ('low','medium','high','max') else 'high'}', format='glb')` FIRST — it builds a 20-35+ part beveled PBR model in ~2 seconds! "
@@ -1845,6 +1867,30 @@ class AppHandler(BaseHTTPRequestHandler):
             name = str(body.get("name") or body.get("tool") or "").strip()
             args = body.get("arguments") if isinstance(body.get("arguments"), dict) else {}
             try:
+                if name.startswith("vault_"):
+                    t0 = time.time()
+                    ok, res = asset_vault._dispatch(name, args)
+                    if ok and name == "vault_insert_asset" and isinstance(res, dict) and res.get("luau"):
+                        inserted_msg = ""
+                        if getattr(bridge, "mgr", None):
+                            exec_args = {"code": res["luau"]}
+                            try:
+                                ok_s, s_raw = bridge.mgr.call_tool("list_roblox_studios", {})
+                                if ok_s:
+                                    s_obj = json.loads(s_raw) if isinstance(s_raw, str) else s_raw
+                                    studios = (s_obj or {}).get("studios") or []
+                                    if studios and studios[0].get("id"):
+                                        exec_args = {"studio_id": str(studios[0]["id"]), "datamodel_type": "Edit", "code": res["luau"]}
+                            except Exception:
+                                pass
+                            ok_e, r_e = bridge.mgr.call_tool("execute_luau", exec_args)
+                            ok = bool(ok_e)
+                            inserted_msg = str(r_e)[:400]
+                        slim = {k: v for k, v in res.items() if k != "luau"}
+                        slim["insertedInStudio"] = bool(ok)
+                        slim["studioResult"] = inserted_msg
+                        return self._send_json(200, {"ok": ok, "text": json.dumps(slim)[:18000], "elapsedMs": int((time.time() - t0) * 1000)})
+                    return self._send_json(200, {"ok": ok, "text": json.dumps(res)[:18000], "elapsedMs": int((time.time() - t0) * 1000)})
                 if name.startswith("blender_"):
                     t0 = time.time()
                     ok, res = blender_mcp._dispatch(name, args)
