@@ -678,6 +678,11 @@ def build_insert_luau(asset_id: str, name_override: str | None = None) -> dict:
         "-- Inserted from ZeroScript Game Asset Vault (" + str(target.get("pack") or "") + ")",
         "local AssetService = game:GetService('AssetService')",
         "local Selection = game:GetService('Selection')",
+        f"for _, ch in ipairs(workspace:GetChildren()) do",
+        f"    if ch:IsA('Model') and ch:GetAttribute('ZeroScriptVaultAsset') == {_luau_str(asset_id)} then",
+        f"        ch:Destroy()",
+        f"    end",
+        f"end",
         f"local model = Instance.new('Model')",
         f"model.Name = {_luau_str(model_name)}",
         f"model:SetAttribute('ZeroScriptVaultAsset', {_luau_str(asset_id)})",
@@ -846,3 +851,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

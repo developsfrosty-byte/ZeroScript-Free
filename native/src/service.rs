@@ -1547,7 +1547,8 @@ impl Service {
                     || has_images
                     || wants_3d;
                 let has_blender_result = messages.iter().any(|m| {
-                    m["role"] == "tool" && m["name"].as_str().unwrap_or("").starts_with("blender_")
+                    let nm = m["name"].as_str().unwrap_or("");
+                    m["role"] == "tool" && (nm.starts_with("blender_") || nm == "vault_insert_asset" || nm == "vault_search_assets")
                 });
                 let last_user_text = messages
                     .iter()

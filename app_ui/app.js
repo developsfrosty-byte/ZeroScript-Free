@@ -2143,6 +2143,7 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     let nudgedEmpty = false;
     let nudgedBlender = false;
     let nudgedIncomplete = false;
+    const insertedVaultIds = new Set();
     try {
       for (let step = 0; step < maxSteps; step++) {
         const selPid = $("#chat-profile-select")?.value || "zeroscript-free";
@@ -2218,10 +2219,29 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
         });
 
         for (const tc of calls) {
+          const tName = String(tc.name || "");
+          if (tName === "vault_insert_asset") {
+            const vid = String((tc.arguments && (tc.arguments.asset_id || tc.arguments.id)) || "");
+            if (vid && insertedVaultIds.has(vid)) {
+              aiMsg.tools.push({ name: "vault_insert_asset (skipped duplicate)", ok: true });
+              renderChatFeed();
+              apiMessages.push({
+                role: "tool",
+                toolCallId: tc.id || `call_${step + 1}`,
+                name: tc.name,
+                fromFallback: !!tc.fromFallback,
+                content: "ALREADY_INSERTED: This exact asset is already in Roblox Studio Workspace. Stop calling vault_insert_asset and summarize your result to the user in 1-2 short sentences.",
+              });
+              continue;
+            }
+          }
           const toolRes = await api("/api/chat/tool", { name: tc.name, arguments: tc.arguments || {} });
           aiMsg.tools.push({ name: tc.name, ok: !!(toolRes && toolRes.ok) });
           renderChatFeed();
-          const tName = String(tc.name || "");
+          if (tName === "vault_insert_asset" && toolRes && toolRes.ok) {
+            const vid = String((tc.arguments && (tc.arguments.asset_id || tc.arguments.id)) || "");
+            if (vid) insertedVaultIds.add(vid);
+          }
           let toolText = (toolRes && (toolRes.text || toolRes.error)) || "";
           if (tName.startsWith("blender_")) {
             loadLive3dState();

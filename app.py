@@ -1683,7 +1683,10 @@ class AppHandler(BaseHTTPRequestHandler):
                     has_images = any(bool(m.get("images")) for m in raw_msgs)
                     use_blender = bool(body.get("useBlender") or body.get("useSculta")) or has_images or _prompt_wants_3d_model(raw_msgs)
                     has_blender_result = any(
-                        m.get("role") == "tool" and str(m.get("name") or "").startswith("blender_")
+                        m.get("role") == "tool" and (
+                            str(m.get("name") or "").startswith("blender_")
+                            or str(m.get("name") or "") in ("vault_insert_asset", "vault_search_assets")
+                        )
                         for m in raw_msgs
                     )
                     last_user_text = next(
