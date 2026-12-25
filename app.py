@@ -279,9 +279,81 @@ def _build_diagnostics_payload():
 
 
 _MODEL_3D_RE = re.compile(
-    r"\b(3d|model|mesh|prop|weapon|sword|crate|pillar|turret|statue|vehicle|car|gun|armor|helmet|shield|house|castle|tree|character|rig|blender|glb|obj|fbx|sculpt|asset)\b",
+    r"\b(3d|model|mesh|prop|weapon|sword|crate|pillar|turret|statue|vehicle|car|gun|armor|helmet|shield|house|castle|tree|character|rig|blender|glb|obj|fbx|sculpt|asset|leaderboard|trophy|high[\s-]?poly|low[\s-]?poly|board|sign|booth|portal|pedestal|chest|furniture|chair|table|lamp|dragon|monster|boss|pet|npc|map|arena|lobby|island|shop|stand|kiosk|throne|arcade|machine)\b",
     re.I,
 )
+
+
+_SKILL_STOPWORDS = {
+    "the", "and", "for", "with", "that", "this", "from", "into", "your", "have",
+    "make", "create", "build", "use", "using", "need", "want", "please", "help",
+    "roblox", "studio", "game", "new", "can", "will", "like", "just", "all",
+    "high", "low", "very", "best", "good", "very", "give", "show", "some",
+}
+
+
+def _select_relevant_skills(user_text, skills_list, use_blender=False, max_skills=4, max_chars=4500):
+    """Route the top relevant enabled skill playbooks into the AI prompt."""
+    enabled = [s for s in (skills_list or []) if isinstance(s, dict) and s.get("enabled", True)]
+    if not enabled:
+        return "", []
+    tokens = {
+        tok for tok in re.findall(r"[a-z0-9]{3,}", str(user_text or "").lower())
+        if tok not in _SKILL_STOPWORDS
+    }
+    scored = []
+    for s in enabled:
+        sid = str(s.get("id") or "")
+        name = str(s.get("name") or "")
+        tagline = str(s.get("tagline") or "")
+        cat = str(s.get("category") or "")
+        content = str(s.get("content") or "")
+        hay = f"{sid} {name} {tagline} {cat}".lower()
+        score = 0
+        if sid == "blender-3d-roblox-builds":
+            if use_blender:
+                score += 100
+            else:
+                continue
+        elif s.get("mode") == "always":
+            score += 6
+        for tok in tokens:
+            if tok in hay:
+                score += 14 if tok in sid.lower() or tok in name.lower() else 6
+            elif tok in content[:1200].lower():
+                score += 2
+        if use_blender and any(k in hay for k in ("blender", "3d", "mesh", "asset-pipeline", "world", "building")):
+            score += 8
+        if any(k in tokens for k in ("leaderboard", "gui", "hud", "menu", "ui")) and "ui" in hay:
+            score += 10
+        if score > 0 and content.strip():
+            scored.append((score, s))
+    scored.sort(key=lambda x: (-x[0], str(x[1].get("id") or "")))
+    chosen = []
+    seen_base = set()
+    for _, s in scored:
+        base = re.sub(r"^rsk-", "", str(s.get("id") or "").lower())
+        if base in seen_base:
+            continue
+        seen_base.add(base)
+        chosen.append(s)
+        if len(chosen) >= max_skills:
+            break
+    if not chosen and use_blender:
+        bl = [s for s in enabled if s.get("id") == "blender-3d-roblox-builds" and s.get("content")]
+        chosen = bl[:1]
+    blocks = []
+    used_ids = []
+    budget = max_chars
+    for s in chosen:
+        if budget < 300:
+            break
+        per_cap = min(budget, 1800 if s.get("id") == "blender-3d-roblox-builds" else 1100)
+        body = str(s.get("content") or "").strip()[:per_cap]
+        blocks.append(f"[Skill Playbook: {s.get('name') or s.get('id')}]\n{body}")
+        used_ids.append(str(s.get("id") or ""))
+        budget -= len(body)
+    return "\n\n".join(blocks), used_ids
 
 
 def _prompt_wants_3d_model(messages):
@@ -1430,6 +1502,10 @@ class AppHandler(BaseHTTPRequestHandler):
                             tools_list.append(bc)
                     def _tool_rank(t):
                         nm = str(t.get("name", "")).lower()
+                        if nm == "blender_run_python":
+                            return -2
+                        if nm in ("blender_create_preset", "blender_create_primitive", "blender_export_mesh", "blender_inspect_blend", "blender_status"):
+                            return -1
                         if nm.startswith("blender_"):
                             return 0
                         if nm in ("execute_luau", "multi_edit", "search_game_tree", "inspect_instance", "script_read", "script_search", "script_grep", "get_console_output", "screen_capture", "start_stop_play", "list_place"):
@@ -1441,26 +1517,36 @@ class AppHandler(BaseHTTPRequestHandler):
                     raw_msgs = trimmed_msgs
                     has_images = any(bool(m.get("images")) for m in raw_msgs)
                     use_blender = bool(body.get("useBlender") or body.get("useSculta")) or has_images or _prompt_wants_3d_model(raw_msgs)
+                    has_blender_result = any(
+                        m.get("role") == "tool" and str(m.get("name") or "").startswith("blender_")
+                        for m in raw_msgs
+                    )
+                    last_user_text = next(
+                        (str(m.get("content") or "") for m in reversed(raw_msgs) if m.get("role") == "user"),
+                        "",
+                    )
+                    all_skills_full = skills_manager.list_skills(include_content=True)
+                    routed_text, routed_ids = _select_relevant_skills(last_user_text, all_skills_full, use_blender=use_blender, max_skills=4, max_chars=4500 if token_saver else 9000)
                     mode = str(body.get("mode") or "agent").strip().lower()
-                    enabled_skills = [s.get("name") or s.get("id") for s in skills_manager.list_summary() if s.get("enabled")]
-                    skill_note = f" Active playbooks: {', '.join(enabled_skills[:8])}." if enabled_skills else ""
+                    skill_note = f" Routed active playbooks: {', '.join(routed_ids)}." if routed_ids else ""
                     plan_note = " PLAN MODE: Outline a concise, step-by-step plan first and avoid destructive edits until asked to execute." if mode == "plan" else ""
                     blender_note = (
-                        " MANDATORY BUILT-IN BLENDER 3D MODE: The user requested a 3D model/asset or attached a reference image. "
-                        "You MUST use ZeroScript's built-in Blender 3D MCP tools (blender_create_preset, blender_create_primitive, blender_run_python, blender_export_mesh) "
-                        "to build and export the mesh into exports/blender/ (it streams straight to the user's Live 3D Build tab). "
-                        "Do NOT substitute crude Instance.new('Part') geometry via execute_luau unless the user explicitly asks for raw Roblox BasePart primitives. "
-                        "If calling blender_create_preset, pick the closest preset (crate, wall, sword, pillar, turret) or use blender_create_primitive / blender_run_python."
+                        " MANDATORY BUILT-IN BLENDER 4.2 LTS MODE: Real headless Blender 4.2 LTS is installed inside ZeroScript (`runtime/blender/blender.exe`). "
+                        "You MUST call `blender_run_python` RIGHT NOW with a complete, bespoke multi-part high-poly `bpy` script "
+                        "(8-20+ named parts, Bevel + Subdivision Surface modifiers, smooth shading, rich Principled BSDF PBR materials, "
+                        "and `export_filename=\"<slug>.glb\"`). It streams live to the user's Live 3D Build tab. "
+                        "NEVER reply with text only, NEVER claim you are done without calling a Blender tool, and NEVER substitute crude Instance.new('Part') blocks."
                         if use_blender else ""
                     )
                     sys_msg = (
-                        f"You are ZeroScript, an autonomous Roblox Studio AI coding & Blender 3D asset agent. "
+                        f"You are ZeroScript Studio AI (senior Roblox engineer & Blender 4.2 3D artist). "
                         f"Studio connected: {bool(st.get('place'))}. MCP tools available: {len(tools_list)}. "
                         f"Reasoning effort: {body.get('reasoningLevel') or settings_obj.get('reasoningLevel') or 'medium'}."
                         f"{skill_note}{plan_note}{concise_note} "
-                        f"When building or editing in Roblox Studio, invoke the Roblox Studio or Blender 3D MCP tools directly, then finish with a clear 1-2 sentence completion summary."
-                        f"{blender_note} "
-                        f"{settings_obj.get('globalPrompt') or ''}"
+                        f"Execute tasks using MCP tools directly (never fabricate completion without calling a tool), then summarize concisely in 1-3 lines."
+                        f"{blender_note}"
+                        + (f"\n\n{routed_text}" if routed_text else "")
+                        + (f"\n\n{settings_obj.get('globalPrompt')}" if settings_obj.get("globalPrompt") else "")
                     )
                     msgs = [{"role": "system", "content": sys_msg}]
                     for m in raw_msgs:
@@ -1507,10 +1593,12 @@ class AppHandler(BaseHTTPRequestHandler):
                         req_model = "kilo-auto/free"
                     if has_images and req_model == "kilo-auto/free":
                         req_model = "nvidia/nemotron-3.5-super-vl:free"
-                    payload = {"model": req_model, "messages": msgs, "max_tokens": 2048 if token_saver else 4096}
+                    r_lvl = str(body.get("reasoningLevel") or settings_obj.get("reasoningLevel") or "medium").lower()
+                    max_tok = 6144 if r_lvl in ("high", "max") else 4096
+                    payload = {"model": req_model, "messages": msgs, "max_tokens": max_tok}
                     if body.get("useTools") is not False and tools_list:
                         tool_cap = 24 if token_saver else 48
-                        desc_cap = 120 if token_saver else 240
+                        desc_cap = 160 if token_saver else 280
                         payload["tools"] = [
                             {
                                 "type": "function",
@@ -1523,6 +1611,7 @@ class AppHandler(BaseHTTPRequestHandler):
                             for t in tools_list[:tool_cap]
                             if t.get("name")
                         ]
+                        payload["tool_choice"] = "required" if (use_blender and not has_blender_result) else "auto"
                     kilo_headers = {
                         "Content-Type": "application/json",
                         "Authorization": "Bearer anonymous",
@@ -1539,8 +1628,12 @@ class AppHandler(BaseHTTPRequestHandler):
                     try:
                         data = _kilo_post(payload)
                     except urllib.error.HTTPError as he:
-                        if he.code == 413 and "tools" in payload:
+                        if he.code == 400 and payload.get("tool_choice") == "required":
+                            payload["tool_choice"] = "auto"
+                            data = _kilo_post(payload)
+                        elif he.code == 413 and "tools" in payload:
                             payload.pop("tools", None)
+                            payload.pop("tool_choice", None)
                             data = _kilo_post(payload)
                         elif has_images and he.code in (400, 404, 502, 503):
                             # Try secondary vision model, then gracefully fall back to text+palette on kilo-auto/free
@@ -1578,6 +1671,14 @@ class AppHandler(BaseHTTPRequestHandler):
                             parsed_args = {}
                         tool_calls.append({"id": tc.get("id") or "call_1", "name": fn.get("name") or "", "arguments": parsed_args})
                     raw_content = choice.get("content") or ""
+                    if not raw_content and not tool_calls:
+                        raw_reasoning = choice.get("reasoning_content") or choice.get("reasoning") or ""
+                        if isinstance(raw_reasoning, str) and raw_reasoning.strip():
+                            _, r_fb = macos_extras._extract_fallback_commands(raw_reasoning)
+                            if body.get("useTools") is not False and r_fb:
+                                tool_calls = r_fb
+                            else:
+                                raw_content = raw_reasoning
                     if not tool_calls:
                         clean_content, fb_calls = macos_extras._extract_fallback_commands(raw_content)
                         if body.get("useTools") is not False:

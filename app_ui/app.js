@@ -2011,7 +2011,7 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     const imageMeta = state.chatRefImages.map((x) => x.summary).filter(Boolean).join(" | ");
     state.chatRefImages = [];
     renderRefStrip();
-    const wants3d = /\b(3d|model|mesh|prop|weapon|sword|crate|pillar|turret|statue|vehicle|car|gun|armor|helmet|shield|house|castle|tree|character|rig|blender|glb|obj|fbx|sculpt|asset)\b/i.test(text);
+    const wants3d = /\b(3d|model|mesh|prop|weapon|sword|crate|pillar|turret|statue|vehicle|car|gun|armor|helmet|shield|house|castle|tree|character|rig|blender|glb|obj|fbx|sculpt|asset|leaderboard|trophy|high[\s-]?poly|low[\s-]?poly|board|sign|booth|portal|pedestal|chest|furniture|chair|table|lamp|dragon|monster|boss|pet|npc|map|arena|lobby|island|shop|stand|kiosk|throne|arcade|machine)\b/i.test(text);
     const useBlender = state.blenderMode || attached.length > 0 || wants3d;
     if (wants3d && !state.blenderMode) {
       setBlenderMode(true);
@@ -2036,17 +2036,20 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     });
 
     let finishedCleanly = false;
+    let nudgedEmpty = false;
+    let nudgedBlender = false;
     try {
       for (let step = 0; step < 8; step++) {
         const selPid = $("#chat-profile-select")?.value || "zeroscript-free";
         const isFree = selPid === "zeroscript-free";
         const isAg = selPid === "antigravity";
+        const useModel = (nudgedEmpty && isFree) ? "scaledown/toolcall-fast:free" : ($("#chat-model-select")?.value || (isAg ? "Gemini Helium (High)" : "kilo-auto/free"));
         const r = await api("/api/chat/turn", {
           profileId: selPid,
           baseUrl: isFree ? "https://api.kilo.ai/api/gateway" : undefined,
           apiKey: isFree ? "anonymous" : undefined,
           kind: isAg ? "antigravity" : isFree ? "openai" : undefined,
-          model: $("#chat-model-select")?.value || (isAg ? "Gemini Helium (High)" : "kilo-auto/free"),
+          model: useModel,
           mode,
           useTools: state.fullAutonomy && mode !== "ask",
           useBlender,
@@ -2072,11 +2075,32 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
         }
         aiMsg.model = r.model || aiMsg.model;
         if (r.usage && r.usage.total_tokens) aiMsg.tokens = r.usage.total_tokens;
-        const replyText = r.content || r.text || r.reply || "";
+        const replyText = (r.content || r.text || r.reply || "").trim();
         const calls = Array.isArray(r.toolCalls) ? r.toolCalls : [];
 
+        if (!calls.length && state.fullAutonomy && mode !== "ask") {
+          if (useBlender && !aiMsg.tools.length && !nudgedBlender) {
+            nudgedBlender = true;
+            apiMessages.push({
+              role: "user",
+              content: "STOP: You did not call a Blender tool yet. Real Blender 4.2 LTS is installed inside ZeroScript. Call `blender_run_python` NOW with a complete multi-part high-poly bpy script (Bevel + Subdivision Surface, Principled BSDF PBR materials, and export_filename ending in .glb).",
+            });
+            continue;
+          }
+          if (!replyText && !aiMsg.tools.length && !nudgedEmpty) {
+            nudgedEmpty = true;
+            continue;
+          }
+        }
+
         if (!calls.length || !state.fullAutonomy) {
-          aiMsg.content = replyText || "Done! All requested changes have been applied in Roblox Studio.";
+          if (replyText) {
+            aiMsg.content = replyText;
+          } else if (aiMsg.tools.length > 0) {
+            aiMsg.content = "Completed requested tool actions. Check Live 3D Build / Roblox Studio for the result.";
+          } else {
+            aiMsg.content = "⚠️ The model returned an empty response without calling any tools. Try switching to another model in the pill below (e.g. `toolcall-fast`, `Nemotron`, or `Antigravity`).";
+          }
           finishedCleanly = true;
           break;
         }

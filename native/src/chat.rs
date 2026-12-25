@@ -597,6 +597,7 @@ pub async fn send_turn(
     messages: &[Value],
     tools: &[Value],
     max_output_tokens: Option<u64>,
+    force_tools: bool,
 ) -> Result<Value, String> {
     let proto = normalize_protocol(kind);
     let model = model.trim();
@@ -999,9 +1000,15 @@ pub async fn send_turn(
                     .map(|t| json!({ "type": "function", "function": t }))
                     .collect();
                 body["tools"] = json!(oa_tools);
-                body["tool_choice"] = json!("auto");
+                body["tool_choice"] = json!(if force_tools { "required" } else { "auto" });
             }
             let (mut status, mut data) = http_json_with_retry("POST", &chat_url, &headers, Some(&body), 120).await?;
+            if status == 400 && force_tools && body.get("tool_choice").is_some() {
+                body["tool_choice"] = json!("auto");
+                let retry = http_json_with_retry("POST", &chat_url, &headers, Some(&body), 120).await?;
+                status = retry.0;
+                data = retry.1;
+            }
             if status == 413 && body.get("tools").is_some() {
                 if let Some(obj) = body.as_object_mut() {
                     obj.remove("tools");
@@ -1059,7 +1066,7 @@ pub async fn send_turn(
             }
             let choice = &data["choices"][0];
             let msg = &choice["message"];
-            let raw_text = msg["content"].as_str().unwrap_or("").to_string();
+            let mut raw_text = msg["content"].as_str().unwrap_or("").to_string();
             let mut tool_calls = Vec::new();
             if let Some(tcs) = msg["tool_calls"].as_array() {
                 for tc in tcs {
@@ -1080,6 +1087,19 @@ pub async fn send_turn(
                         "name": name,
                         "arguments": args
                     }));
+                }
+            }
+            if raw_text.trim().is_empty() && tool_calls.is_empty() {
+                if let Some(rc) = msg["reasoning_content"]
+                    .as_str()
+                    .or_else(|| msg["reasoning"].as_str())
+                {
+                    let (_, r_fb) = extract_fallback_commands(rc);
+                    if !r_fb.is_empty() {
+                        tool_calls = r_fb;
+                    } else if !rc.trim().is_empty() {
+                        raw_text = rc.to_string();
+                    }
                 }
             }
             let (clean_text, fallback_calls) = if tool_calls.is_empty() {

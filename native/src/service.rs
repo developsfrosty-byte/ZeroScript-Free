@@ -1451,19 +1451,50 @@ impl Service {
                     || body["useSculta"].as_bool().unwrap_or(false)
                     || has_images
                     || wants_3d;
-                let blender_note = if use_blender {
-                    "\nMANDATORY BUILT-IN BLENDER 3D MODE: The user requested a 3D model/asset or attached a reference image. You MUST use ZeroScript's built-in Blender 3D MCP tools (blender_create_preset, blender_create_primitive, blender_run_python, blender_export_mesh) to build and export the mesh into exports/blender/ (it streams live into the user's Live 3D Build tab). Do NOT substitute crude Instance.new('Part') block geometry via execute_luau unless the user explicitly asks for raw Roblox BasePart primitives. Always finish with a concise 1-2 sentence completion summary."
+                let has_blender_result = messages.iter().any(|m| {
+                    m["role"] == "tool" && m["name"].as_str().unwrap_or("").starts_with("blender_")
+                });
+                let last_user_text = messages
+                    .iter()
+                    .rev()
+                    .find(|m| m["role"] == "user")
+                    .and_then(|m| m["content"].as_str())
+                    .unwrap_or("");
+                let (routed_text, routed_ids) = select_relevant_skills(
+                    last_user_text,
+                    &skills,
+                    use_blender,
+                    4,
+                    if token_saver { 4500 } else { 9000 },
+                );
+                let routed_note = if routed_ids.is_empty() {
+                    String::new()
                 } else {
-                    "\nAlways finish tool-assisted tasks with a concise 1-2 sentence completion summary."
+                    format!("\nRouted active playbooks: {}.", routed_ids.join(", "))
                 };
-                let full_prompt = format!("{base_prompt}\nReasoning effort: {reasoning}.{plan_note}{concise_note}{blender_note}");
-                let sys_skills: Vec<Value> = if use_free { vec![] } else { skills };
-                let sys = crate::chat::build_system_prompt(studio_app, studio_place, mcp_tools.len(), &sys_skills, &full_prompt, use_tools);
+                let blender_note = if use_blender {
+                    "\nMANDATORY BUILT-IN BLENDER 4.2 LTS MODE: Real headless Blender 4.2 LTS is installed inside ZeroScript (`runtime/blender/blender.exe`). You MUST call `blender_run_python` RIGHT NOW with a complete bespoke multi-part high-poly `bpy` script (8-20+ named parts, Bevel + Subdivision Surface modifiers, smooth shading, rich Principled BSDF PBR materials, and `export_filename=\"<slug>.glb\"`). It streams live into the user's Live 3D Build tab. NEVER reply with text only, NEVER claim completion without calling a Blender tool, and NEVER substitute crude Instance.new('Part') block geometry."
+                } else {
+                    "\nExecute tasks using MCP tools directly (never fabricate completion without calling a tool), then summarize concisely in 1-3 lines."
+                };
+                let full_prompt = format!(
+                    "{base_prompt}\nReasoning effort: {reasoning}.{plan_note}{concise_note}{routed_note}{blender_note}{}",
+                    if routed_text.is_empty() { String::new() } else { format!("\n\n{routed_text}") }
+                );
+                let sys = crate::chat::build_system_prompt(studio_app, studio_place, mcp_tools.len(), &[], &full_prompt, use_tools);
                 let mut tool_specs = if use_tools {
                     crate::chat::build_tool_specs(&mcp_tools)
                 } else {
                     vec![]
                 };
+                // Prioritize blender_run_python & blender_* tools first
+                tool_specs.sort_by_key(|t| {
+                    let nm = t["name"].as_str().unwrap_or("");
+                    if nm == "blender_run_python" { -2 }
+                    else if nm.starts_with("blender_") { -1 }
+                    else if matches!(nm, "execute_luau" | "multi_edit" | "search_game_tree" | "inspect_instance" | "script_read" | "script_search" | "script_grep" | "get_console_output" | "screen_capture" | "start_stop_play" | "list_place") { 0 }
+                    else { 1 }
+                });
                 if token_saver && tool_specs.len() > 24 {
                     saved_est += ((tool_specs.len() - 24) as u64) * 55;
                     tool_specs.truncate(24);
@@ -1471,15 +1502,16 @@ impl Service {
                 if token_saver {
                     for ts in &mut tool_specs {
                         if let Some(d) = ts["description"].as_str() {
-                            if d.len() > 120 {
-                                let clipped: String = d.chars().take(120).collect();
+                            if d.len() > 160 {
+                                let clipped: String = d.chars().take(160).collect();
                                 ts["description"] = json!(clipped);
                             }
                         }
                     }
                 }
-                let max_out = if token_saver { Some(2048u64) } else { Some(4096u64) };
-                let mut res = crate::chat::send_turn(kind, base_url, api_key, model, &sys, &messages, &tool_specs, max_out).await?;
+                let max_out = if matches!(reasoning, "high" | "max") { Some(6144u64) } else { Some(4096u64) };
+                let force_tools = use_tools && use_blender && !has_blender_result;
+                let mut res = crate::chat::send_turn(kind, base_url, api_key, model, &sys, &messages, &tool_specs, max_out, force_tools).await?;
                 if res["ok"] == true {
                     let pt = res["usage"]["prompt_tokens"]
                         .as_u64()
@@ -1952,10 +1984,98 @@ fn prompt_wants_3d_model(text: &str) -> bool {
         "3d", "model", "mesh", "prop", "weapon", "sword", "crate", "pillar",
         "turret", "statue", "vehicle", "car", "gun", "armor", "helmet",
         "shield", "house", "castle", "tree", "character", "rig", "blender",
-        "glb", "obj", "fbx", "sculpt", "asset",
+        "glb", "obj", "fbx", "sculpt", "asset", "leaderboard", "trophy",
+        "board", "sign", "booth", "portal", "pedestal", "chest", "furniture",
+        "chair", "table", "lamp", "dragon", "monster", "boss", "pet", "npc",
+        "map", "arena", "lobby", "island", "shop", "stand", "kiosk", "throne",
+        "arcade", "machine",
     ];
-    low.split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|tok| KEYWORDS.contains(&tok))
+    low.contains("high poly")
+        || low.contains("high-poly")
+        || low.contains("low poly")
+        || low.contains("low-poly")
+        || low.split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|tok| KEYWORDS.contains(&tok))
+}
+
+fn select_relevant_skills(user_text: &str, skills: &[Value], use_blender: bool, max_skills: usize, max_chars: usize) -> (String, Vec<String>) {
+    const STOP: &[&str] = &[
+        "the", "and", "for", "with", "that", "this", "from", "into", "your", "have",
+        "make", "create", "build", "use", "using", "need", "want", "please", "help",
+        "roblox", "studio", "game", "new", "can", "will", "like", "just", "all",
+    ];
+    let low_u = user_text.to_ascii_lowercase();
+    let tokens: Vec<String> = low_u
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| t.len() >= 3 && !STOP.contains(t))
+        .map(str::to_string)
+        .collect();
+    let mut scored: Vec<(i32, &Value)> = Vec::new();
+    for s in skills {
+        if s["enabled"] == false {
+            continue;
+        }
+        let sid = s["id"].as_str().unwrap_or("");
+        let name = s["name"].as_str().unwrap_or("");
+        let tagline = s["tagline"].as_str().unwrap_or("");
+        let cat = s["category"].as_str().unwrap_or("");
+        let content = s["content"].as_str().unwrap_or("");
+        if content.trim().is_empty() {
+            continue;
+        }
+        let hay = format!("{sid} {name} {tagline} {cat}").to_ascii_lowercase();
+        let sid_low = sid.to_ascii_lowercase();
+        let name_low = name.to_ascii_lowercase();
+        let mut score = 0i32;
+        if sid == "blender-3d-roblox-builds" {
+            if use_blender {
+                score += 100;
+            } else {
+                continue;
+            }
+        } else if s["mode"] == "always" {
+            score += 6;
+        }
+        let preview: String = content.chars().take(1200).collect::<String>().to_ascii_lowercase();
+        for tok in &tokens {
+            if hay.contains(tok.as_str()) {
+                score += if sid_low.contains(tok.as_str()) || name_low.contains(tok.as_str()) { 14 } else { 6 };
+            } else if preview.contains(tok.as_str()) {
+                score += 2;
+            }
+        }
+        if use_blender && (hay.contains("blender") || hay.contains("3d") || hay.contains("mesh") || hay.contains("asset-pipeline") || hay.contains("world")) {
+            score += 8;
+        }
+        if (tokens.iter().any(|t| matches!(t.as_str(), "leaderboard" | "gui" | "hud" | "menu"))) && hay.contains("ui") {
+            score += 10;
+        }
+        if score > 0 {
+            scored.push((score, s));
+        }
+    }
+    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut blocks = Vec::new();
+    let mut ids = Vec::new();
+    let mut seen_base = std::collections::BTreeSet::new();
+    let mut budget = max_chars;
+    for (_, s) in scored {
+        if ids.len() >= max_skills || budget < 300 {
+            break;
+        }
+        let sid = s["id"].as_str().unwrap_or("");
+        let base = sid.strip_prefix("rsk-").unwrap_or(sid).to_ascii_lowercase();
+        if !seen_base.insert(base) {
+            continue;
+        }
+        let name = s["name"].as_str().unwrap_or(sid);
+        let per_cap = budget.min(if sid == "blender-3d-roblox-builds" { 1800 } else { 1100 });
+        let body: String = s["content"].as_str().unwrap_or("").trim().chars().take(per_cap).collect();
+        budget = budget.saturating_sub(body.len());
+        blocks.push(format!("[Skill Playbook: {name}]\n{body}"));
+        ids.push(sid.to_string());
+    }
+    (blocks.join("\n\n"), ids)
 }
 
 fn builtin_blender_tools() -> Vec<Value> {
@@ -2544,6 +2664,7 @@ async fn run_antigravity_turn(prompt_text: &str, model_name: &str, gemini_api_ke
             &msgs,
             &[],
             Some(max_tokens),
+            false,
         ).await {
             Ok(mut res) => {
                 res["model"] = json!(gem_model);
