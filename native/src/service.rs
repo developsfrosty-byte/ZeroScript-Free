@@ -1154,14 +1154,30 @@ impl Service {
                     return Ok(info);
                 }
                 let luau = info["luau"].as_str().unwrap_or("");
-                let call_res = self.call("execute_luau", json!({ "code": luau }), 60000).await;
+                let mut exec_args = json!({ "code": luau });
+                let studios_res = self.call("list_roblox_studios", json!({}), 10000).await;
+                if studios_res["ok"] == true {
+                    if let Ok(sval) = serde_json::from_str::<Value>(studios_res["text"].as_str().unwrap_or("{}")) {
+                        if let Some(sid) = sval["studios"].as_array().and_then(|a| a.first()).and_then(|s| s["id"].as_str()) {
+                            exec_args = json!({
+                                "studio_id": sid,
+                                "datamodel_type": "Edit",
+                                "code": luau
+                            });
+                        }
+                    }
+                }
+                let call_res = self.call("execute_luau", exec_args, 60000).await;
+                let ok_call = call_res["ok"] == true;
+                let detail = call_res["text"].as_str().or_else(|| call_res["error"].as_str()).unwrap_or("").to_string();
                 Ok(json!({
-                    "ok": call_res["ok"] == true,
+                    "ok": ok_call,
                     "modelName": info["modelName"],
                     "partCount": info["partCount"],
                     "triangles": info["triangles"],
                     "exportPath": info["exportPath"],
-                    "result": call_res["text"].as_str().or_else(|| call_res["error"].as_str()).unwrap_or("")
+                    "result": detail,
+                    "error": if ok_call { String::new() } else if detail.is_empty() { "Open a place in Roblox Studio first.".to_string() } else { detail }
                 }))
             }
             "/api/antigravity/status" => Ok(get_antigravity_status()),
@@ -1500,13 +1516,15 @@ impl Service {
                     ""
                 };
                 let blender_note = if use_blender {
-                    format!("\nMANDATORY BUILT-IN BLENDER 4.2 LTS MODE: Real headless Blender 4.2 LTS is installed inside ZeroScript (`runtime/blender/blender.exe`). REASONING QUALITY TARGET ({}): {r_bl_goal} You MUST call `blender_run_python` RIGHT NOW with a complete bespoke Blender 4.2-compatible `bpy` script (NEVER use deprecated `mesh.use_auto_smooth`, `inputs['Specular']`, or `inputs['Emission']` — use `foreach_set('use_smooth', ...)`, `'Specular IOR Level'`, and `'Emission Color'` + `'Emission Strength'`). Export with `export_filename=\"<slug>.glb\"`. Finished models automatically stream to Live 3D Build AND auto-push into Roblox Studio Workspace! NEVER reply with text only, NEVER leave a model half-built, and NEVER claim completion without calling a Blender tool.", reasoning.to_ascii_uppercase())
+                    let det = if matches!(reasoning, "low" | "medium" | "high" | "max") { reasoning } else { "high" };
+                    format!("\nMANDATORY BUILT-IN BLENDER 4.2 LTS MODE: Real headless Blender 4.2 LTS is installed inside ZeroScript (`runtime/blender/blender.exe`). REASONING QUALITY TARGET ({}): {r_bl_goal} FASTEST AAA PATH: If the user wants a gun/rifle/ak/m4/blaster, pistol/handgun, sniper, leaderboard, car/supercar, chest, portal, throne, trophy, sword/katana, crate, wall, pillar, or turret, call `blender_create_preset(preset='<name>', detail='{det}', format='glb')` FIRST — it builds a 20-35+ part beveled PBR model in ~2 seconds! For any OTHER custom object, call `blender_run_python` using the pre-imported Blender 4.2 helpers (`make_mat`, `add_box`, `add_cyl`, `add_sphere`, `add_cone`, `add_torus`) and `export_filename=\"<slug>.glb\"`. NEVER use deprecated `mesh.use_auto_smooth`, `inputs['Specular']`, or `inputs['Emission']`. Finished models auto-stream to Live 3D Build AND auto-push into Roblox Studio!", reasoning.to_ascii_uppercase())
                 } else {
                     "\nExecute tasks using MCP tools directly (never fabricate completion without calling a tool), then summarize concisely in 1-3 lines.".to_string()
                 };
                 let full_prompt = format!(
-                    "{base_prompt}\nReasoning level: {} (effort={r_effort}, temp={r_temp}).{plan_note}{concise_note}{routed_note}{anim_note}{blender_note}{}",
+                    "{base_prompt}\nReasoning level: {} (effort={}, temp={r_temp}).{plan_note}{concise_note}{routed_note}{anim_note}{blender_note}{}",
                     reasoning.to_ascii_uppercase(),
+                    r_effort.unwrap_or("fast"),
                     if routed_text.is_empty() { String::new() } else { format!("\n\n{routed_text}") }
                 );
                 let sys = crate::chat::build_system_prompt(studio_app, studio_place, mcp_tools.len(), &[], &full_prompt, use_tools);
@@ -1518,7 +1536,8 @@ impl Service {
                 // Prioritize blender_run_python & blender_* tools first
                 tool_specs.sort_by_key(|t| {
                     let nm = t["name"].as_str().unwrap_or("");
-                    if nm == "blender_run_python" { -2 }
+                    if nm == "blender_create_preset" { -3 }
+                    else if nm == "blender_run_python" { -2 }
                     else if nm.starts_with("blender_") { -1 }
                     else if matches!(nm, "execute_luau" | "multi_edit" | "search_game_tree" | "inspect_instance" | "script_read" | "script_search" | "script_grep" | "get_console_output" | "screen_capture" | "start_stop_play" | "list_place") { 0 }
                     else { 1 }
@@ -1538,7 +1557,7 @@ impl Service {
                     }
                 }
                 let force_tools = use_tools && use_blender && !has_blender_result;
-                let mut res = crate::chat::send_turn(kind, base_url, api_key, model, &sys, &messages, &tool_specs, Some(r_max_tok), force_tools, Some(r_temp), Some(r_effort)).await?;
+                let mut res = crate::chat::send_turn(kind, base_url, api_key, model, &sys, &messages, &tool_specs, Some(r_max_tok), force_tools, Some(r_temp), r_effort).await?;
                 if res["ok"] == true {
                     let pt = res["usage"]["prompt_tokens"]
                         .as_u64()
@@ -2037,13 +2056,13 @@ fn prompt_wants_animation(text: &str) -> bool {
         .any(|tok| ANIM_KW.contains(&tok))
 }
 
-fn reasoning_profile(level: &str) -> (u64, f64, &'static str, usize, usize, &'static str) {
+fn reasoning_profile(level: &str) -> (u64, f64, Option<&'static str>, usize, usize, &'static str) {
     match level.to_ascii_lowercase().as_str() {
-        "instant" => (2048, 0.45, "minimal", 2, 2400, "Quick clean build (6+ named parts, solid silhouette, PBR colors)."),
-        "low" => (3072, 0.35, "low", 3, 3600, "Clean multi-part build (8+ named parts, beveled edges, PBR materials)."),
-        "high" => (6144, 0.22, "high", 5, 7200, "HIGH-POLY AAA BUILD (16+ named parts, Bevel + Subdivision Surface, recessed panels/displays, metallic trim, emissive accents, verify zero errors)."),
-        "max" => (8192, 0.18, "high", 6, 9500, "MASTER-TIER AAA SHOWCASE BUILD (20+ layered named parts, architectural/mechanical sub-details, Bevel + Subdivision Surface, rich PBR + emissive trim, complete top-to-bottom silhouette)."),
-        _ => (4096, 0.30, "medium", 4, 5000, "Detailed hero build (12+ named parts, Bevel modifiers, smooth shading, PBR materials, clean trims)."),
+        "instant" => (2048, 0.40, None, 2, 2400, "FAST crisp build (prefer blender_create_preset if matching any AAA blueprint)."),
+        "low" => (3072, 0.32, None, 3, 3400, "Clean beveled multi-part build with PBR colors (use blender_create_preset when matching)."),
+        "high" => (6144, 0.22, Some("medium"), 5, 6800, "HIGH-POLY AAA BUILD (16-30+ named parts, Bevel + smooth shading, recessed panels, metallic & emissive trims — use blender_create_preset(detail='high') when matching!)."),
+        "max" => (8192, 0.18, Some("high"), 6, 8800, "MASTER-TIER AAA SHOWCASE BUILD (20-35+ layered named parts, Bevel + smooth shading, rich PBR + glowing accents — use blender_create_preset(detail='max') when matching!)."),
+        _ => (4096, 0.28, Some("low"), 4, 4800, "Detailed hero build (12+ beveled parts, PBR materials, emissive trims — prefer blender_create_preset for instant AAA quality)."),
     }
 }
 

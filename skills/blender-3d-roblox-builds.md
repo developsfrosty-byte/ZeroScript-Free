@@ -14,9 +14,9 @@ enabled: true
 
 Every built-in Blender build automatically streams live geometry to ZeroScript's **Live 3D Build** tab so the user can watch the model assemble in real time.
 
-## Tool Selection Rule
-- **Custom / High-Poly / Specific asset** (e.g., *high-poly leaderboard, trophy, arcade machine, sword, throne, chest, dragon, shop stand, sign*): **ALWAYS call `blender_run_python`** with a bespoke multi-part `bpy` script and `export_filename="<name>.glb"`.
-- **Quick generic preset only** (`crate`, `wall`, `sword`, `pillar`, `turret`): `blender_create_preset`.
+## Tool Selection Rule (FASTEST AAA PATH)
+- **Matching AAA High-Poly Blueprint** (*gun, rifle, assault_rifle, ak47, m4, pistol, handgun, sniper, leaderboard, car, supercar, chest, portal, throne, trophy, sword, crate, wall, pillar, turret*): **ALWAYS call `blender_create_preset(preset="<name>", detail="high", format="glb")`** first! It generates a complete 15–35+ part beveled PBR model in ~2 seconds and auto-pushes it into Roblox Studio Workspace!
+- **Any OTHER custom asset** not covered above: call **`blender_run_python`** using the pre-imported Blender 4.2-safe helpers (`make_mat`, `add_box`, `add_cyl`, `add_sphere`, `add_cone`, `add_torus`) and `export_filename="<name>.glb"`.
 - **Single primitive only**: `blender_create_primitive`.
 - **Check installation**: `blender_status`.
 

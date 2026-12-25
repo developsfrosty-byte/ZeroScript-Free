@@ -2023,6 +2023,15 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     renderChatFeed();
 
     state.chatBusy = true;
+    const chatStartAt = Date.now();
+    const busyTimer = setInterval(() => {
+      if (!state.chatBusy) { clearInterval(busyTimer); return; }
+      const secs = Math.floor((Date.now() - chatStartAt) / 1000);
+      const pendingEl = document.querySelector("#chat-feed .chat-msg.assistant:last-child .chat-body");
+      if (pendingEl && !aiMsg.content && !aiMsg.tools.length) {
+        pendingEl.textContent = useBlender ? `Building in Blender 4.2… ${secs}s` : `Thinking… ${secs}s`;
+      }
+    }, 1000);
     const mode = $("#chat-mode-select")?.value || "build";
     const nonPending = state.chatMessages.filter((m) => !m.pending);
     const apiMessages = nonPending.map((m, i) => {
@@ -2140,22 +2149,21 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
                 });
                 continue;
               }
-              // Auto-push finished model straight into the active Roblox Studio place
-              const pushCode = parsedBl && parsedBl.robloxPushLuau;
+              // Auto-push finished model straight into the active Roblox Studio place (via backend studio_id lookup!)
               let pushedOk = false;
+              let pushErr = "";
               try {
-                const pushRes = pushCode
-                  ? await api("/api/chat/tool", { name: "execute_luau", arguments: { code: pushCode } })
-                  : await api("/api/blender/push_studio", {});
+                const pushRes = await api("/api/blender/push_studio", {});
                 pushedOk = !!(pushRes && pushRes.ok);
+                pushErr = (pushRes && pushRes.error) || "";
                 aiMsg.tools.push({ name: "auto_push_roblox_studio", ok: pushedOk });
                 renderChatFeed();
                 if (pushedOk) {
-                  toast("Finished Blender model pushed into Roblox Studio Workspace!");
+                  toast(`Pushed ${pushRes.modelName || "model"} (${pushRes.partCount || 0} parts) into Roblox Studio!`);
                 } else {
-                  toast("Blender model ready in Live 3D Build (open Studio to auto-push).");
+                  toast(pushErr || "Blender model ready in Live 3D Build (open Studio to auto-push).");
                 }
-              } catch {
+              } catch (pe) {
                 aiMsg.tools.push({ name: "auto_push_roblox_studio", ok: false });
               }
               // Keep Roblox push Luau out of the LLM context to save tokens!
@@ -2214,6 +2222,7 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     } catch (e) {
       aiMsg.content = "Chat error: " + String(e);
     } finally {
+      clearInterval(busyTimer);
       aiMsg.pending = false;
       state.chatBusy = false;
       renderChatFeed();

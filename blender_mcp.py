@@ -31,7 +31,37 @@ LIVE_MESH_TMP_PATH = os.path.join(EXPORTS_DIR, "live_mesh_tmp.json")
 INSTALL_STATE_PATH = os.path.join(EXPORTS_DIR, "blender_install_state.json")
 SETTINGS_PATH = os.path.join(HERE, "app_settings.json")
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
-_MAX_LIVE_TRIS = 6000
+_MAX_LIVE_TRIS = 24000
+
+_PRESET_ALIASES = {
+    "rifle": "gun",
+    "assault_rifle": "gun",
+    "ar": "gun",
+    "weapon": "gun",
+    "ak": "gun",
+    "ak47": "gun",
+    "m4": "gun",
+    "blaster": "gun",
+    "handgun": "pistol",
+    "sidearm": "pistol",
+    "glock": "pistol",
+    "revolver": "pistol",
+    "sniper_rifle": "sniper",
+    "awp": "sniper",
+    "leader_board": "leaderboard",
+    "board": "leaderboard",
+    "lb": "leaderboard",
+    "vehicle": "car",
+    "supercar": "car",
+    "sports_car": "car",
+    "treasure": "chest",
+    "treasure_chest": "chest",
+    "gate": "portal",
+    "chair": "throne",
+    "cup": "trophy",
+    "katana": "sword",
+    "blade": "sword",
+}
 _install_lock = threading.Lock()
 _install_thread: threading.Thread | None = None
 _FALLBACK_BLENDER_URL = "https://download.blender.org/release/Blender4.2/blender-4.2.8-windows-x64.zip"
@@ -186,33 +216,64 @@ def _bpy_live_dump_snippet() -> str:
 try:
     import json as _zs_json, bpy as _zs_bpy
     _zs_deps = _zs_bpy.context.evaluated_depsgraph_get()
+    _zs_meshes = [o for o in _zs_bpy.context.scene.objects if o.type == 'MESH']
+    _zs_count = max(1, len(_zs_meshes))
+    _zs_per = max(140, {_MAX_LIVE_TRIS} // _zs_count)
     _zs_parts = []
-    _zs_rem = {_MAX_LIVE_TRIS}
-    for _zs_obj in _zs_bpy.context.scene.objects:
-        if _zs_obj.type != 'MESH' or _zs_rem <= 0:
-            continue
+    for _zs_obj in _zs_meshes:
         _zs_eval = _zs_obj.evaluated_get(_zs_deps)
         _zs_me = _zs_eval.to_mesh()
         _zs_me.calc_loop_triangles()
         _zs_mw = _zs_obj.matrix_world
         # Convert Blender Z-up -> Roblox/canvas Y-up: (x, z, -y)
-        _zs_verts = []
+        _zs_all_v = []
+        _mnx = _mny = _mnz = 1e9
+        _mxx = _mxy = _mxz = -1e9
         for _v in _zs_me.vertices:
             _wv = _zs_mw @ _v.co
-            _zs_verts.append([round(float(_wv.x), 4), round(float(_wv.z), 4), round(float(-_wv.y), 4)])
+            _vx, _vy, _vz = float(_wv.x), float(_wv.z), float(-_wv.y)
+            if _vx < _mnx: _mnx = _vx
+            if _vy < _mny: _mny = _vy
+            if _vz < _mnz: _mnz = _vz
+            if _vx > _mxx: _mxx = _vx
+            if _vy > _mxy: _mxy = _vy
+            if _vz > _mxz: _mxz = _vz
+            _zs_all_v.append([round(_vx, 4), round(_vy, 4), round(_vz, 4)])
+        if not _zs_all_v or not _zs_me.loop_triangles:
+            _zs_eval.to_mesh_clear()
+            continue
+        _zs_total_t = len(_zs_me.loop_triangles)
+        _zs_step = max(1, _zs_total_t // _zs_per) if _zs_total_t > _zs_per else 1
         _zs_faces = []
-        for _tri in _zs_me.loop_triangles:
-            if len(_zs_faces) >= _zs_rem:
+        _zs_used = {{}}
+        _zs_verts = []
+        for _ti in range(0, _zs_total_t, _zs_step):
+            if len(_zs_faces) >= _zs_per:
                 break
-            _zs_faces.append([int(_tri.vertices[0]), int(_tri.vertices[1]), int(_tri.vertices[2])])
-        _zs_rem -= len(_zs_faces)
+            _tri = _zs_me.loop_triangles[_ti]
+            _nf = []
+            for _vi in _tri.vertices:
+                _nv = _zs_used.get(_vi)
+                if _nv is None:
+                    _nv = len(_zs_verts)
+                    _zs_used[_vi] = _nv
+                    _zs_verts.append(_zs_all_v[_vi])
+                _nf.append(_nv)
+            _zs_faces.append(_nf)
         _zs_col = "#94a3b8"
         if _zs_obj.data.materials and _zs_obj.data.materials[0] and _zs_obj.data.materials[0].use_nodes:
             _bsdf = _zs_obj.data.materials[0].node_tree.nodes.get("Principled BSDF")
             if _bsdf:
                 _rgba = _bsdf.inputs["Base Color"].default_value
                 _zs_col = "#%02x%02x%02x" % (min(255, int(_rgba[0]*255)), min(255, int(_rgba[1]*255)), min(255, int(_rgba[2]*255)))
-        _zs_parts.append({{"name": _zs_obj.name, "color": _zs_col, "verts": _zs_verts, "faces": _zs_faces}})
+        _zs_parts.append({{
+            "name": _zs_obj.name,
+            "color": _zs_col,
+            "verts": _zs_verts,
+            "faces": _zs_faces,
+            "tris_full": _zs_total_t,
+            "bbox": [round(_mnx, 4), round(_mny, 4), round(_mnz, 4), round(_mxx, 4), round(_mxy, 4), round(_mxz, 4)],
+        }})
         _zs_eval.to_mesh_clear()
     with open({tmp_path!r}, "w", encoding="utf-8") as _zs_f:
         _zs_json.dump(_zs_parts, _zs_f)
@@ -611,12 +672,348 @@ def _resolve_blend_path(path: str) -> str:
 # ── Headless Blender Preset bpy Scripts ─────────────────────────────────────
 
 PRESET_META = {
-    "crate": {"label": "Low-Poly Sci-Fi Supply Crate", "filename": "scifi_crate", "dims": (4.0, 4.0, 4.0)},
-    "wall": {"label": "Modular Castle Battlement Wall", "filename": "castle_wall", "dims": (12.0, 10.0, 2.0)},
-    "sword": {"label": "Stylized Fantasy Greatsword", "filename": "greatsword", "dims": (2.6, 8.2, 0.55)},
-    "pillar": {"label": "Architectural Temple Pillar", "filename": "temple_pillar", "dims": (3.6, 14.0, 3.6)},
-    "turret": {"label": "Heavy Mech Defense Turret", "filename": "mech_turret", "dims": (3.4, 3.2, 5.2)},
+    "gun": {"label": "Tactical High-Poly Assault Rifle", "filename": "high_poly_assault_rifle", "dims": (6.2, 2.2, 0.7)},
+    "pistol": {"label": "Tactical High-Poly Pistol", "filename": "high_poly_pistol", "dims": (2.2, 1.5, 0.4)},
+    "sniper": {"label": "Long-Range High-Poly Sniper Rifle", "filename": "high_poly_sniper", "dims": (9.2, 2.4, 0.7)},
+    "leaderboard": {"label": "AAA High-Poly 3D Leaderboard", "filename": "high_poly_leaderboard", "dims": (11.0, 11.2, 3.0)},
+    "car": {"label": "Stylized High-Poly Supercar", "filename": "high_poly_supercar", "dims": (14.5, 4.2, 6.8)},
+    "chest": {"label": "Fantasy High-Poly Treasure Chest", "filename": "treasure_chest", "dims": (4.6, 3.4, 3.2)},
+    "portal": {"label": "Arcane Sci-Fi Ring Portal", "filename": "arcane_portal", "dims": (11.0, 12.0, 3.0)},
+    "throne": {"label": "Royal High-Poly Throne", "filename": "royal_throne", "dims": (5.0, 9.0, 4.8)},
+    "trophy": {"label": "Champion Gold Trophy Cup", "filename": "champion_trophy", "dims": (3.2, 5.8, 3.2)},
+    "crate": {"label": "Sci-Fi Armored Supply Crate", "filename": "scifi_crate", "dims": (4.2, 4.2, 4.2)},
+    "wall": {"label": "Modular Castle Battlement Wall", "filename": "castle_wall", "dims": (12.0, 10.0, 2.4)},
+    "sword": {"label": "Stylized Fantasy Greatsword", "filename": "greatsword", "dims": (2.6, 8.6, 0.6)},
+    "pillar": {"label": "Architectural Temple Pillar", "filename": "temple_pillar", "dims": (3.8, 14.0, 3.8)},
+    "turret": {"label": "Heavy Mech Defense Turret", "filename": "mech_turret", "dims": (3.6, 3.4, 5.6)},
 }
+
+_ZS_BPY_HELPERS = """
+import math, bpy
+
+def make_mat(name, color, metallic=0.0, roughness=0.4, emission=None, em_str=0.0):
+    m = bpy.data.materials.new(name=name)
+    m.use_nodes = True
+    bsdf = m.node_tree.nodes.get("Principled BSDF")
+    if bsdf:
+        rgba = tuple(color) + (1.0,) if len(color) == 3 else tuple(color)
+        bsdf.inputs["Base Color"].default_value = rgba
+        bsdf.inputs["Metallic"].default_value = metallic
+        bsdf.inputs["Roughness"].default_value = roughness
+        if emission is not None:
+            ergba = tuple(emission) + (1.0,) if len(emission) == 3 else tuple(emission)
+            if "Emission Color" in bsdf.inputs:
+                bsdf.inputs["Emission Color"].default_value = ergba
+            if "Emission Strength" in bsdf.inputs:
+                bsdf.inputs["Emission Strength"].default_value = em_str
+    return m
+
+def _smooth(o):
+    if o and o.type == 'MESH' and len(o.data.polygons) > 0:
+        o.data.polygons.foreach_set("use_smooth", [True] * len(o.data.polygons))
+
+def add_bevel(obj, width=0.04, segments=3):
+    if width <= 0:
+        return obj
+    mod = obj.modifiers.new("Bevel", "BEVEL")
+    mod.width = width
+    mod.segments = segments
+    mod.limit_method = "ANGLE"
+    return obj
+
+def add_box(name, loc, scale, mat, rot=(0, 0, 0), bevel=0.03, segs=3):
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=loc, rotation=rot)
+    o = bpy.context.active_object
+    o.name = name
+    o.scale = scale
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    if bevel > 0:
+        add_bevel(o, bevel, segs)
+    if mat:
+        o.data.materials.append(mat)
+    _smooth(o)
+    return o
+
+def add_cyl(name, loc, radius, depth, mat, rot=(0, 0, 0), verts=24):
+    bpy.ops.mesh.primitive_cylinder_add(vertices=verts, radius=radius, depth=depth, location=loc, rotation=rot)
+    o = bpy.context.active_object
+    o.name = name
+    if mat:
+        o.data.materials.append(mat)
+    _smooth(o)
+    return o
+
+def add_sphere(name, loc, radius, mat, scale=(1, 1, 1), segs=24, rings=14):
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=segs, ring_count=rings, radius=radius, location=loc)
+    o = bpy.context.active_object
+    o.name = name
+    if scale != (1, 1, 1):
+        o.scale = scale
+        bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    if mat:
+        o.data.materials.append(mat)
+    _smooth(o)
+    return o
+
+def add_cone(name, loc, r1, r2, depth, mat, rot=(0, 0, 0), verts=20):
+    bpy.ops.mesh.primitive_cone_add(vertices=verts, radius1=r1, radius2=r2, depth=depth, location=loc, rotation=rot)
+    o = bpy.context.active_object
+    o.name = name
+    if mat:
+        o.data.materials.append(mat)
+    _smooth(o)
+    return o
+
+def add_torus(name, loc, major_r, minor_r, mat, rot=(0, 0, 0), maj_seg=32, min_seg=12):
+    bpy.ops.mesh.primitive_torus_add(major_radius=major_r, minor_radius=minor_r, major_segments=maj_seg, minor_segments=min_seg, location=loc, rotation=rot)
+    o = bpy.context.active_object
+    o.name = name
+    if mat:
+        o.data.materials.append(mat)
+    _smooth(o)
+    return o
+"""
+
+
+def _resolve_preset_id(raw: str) -> str:
+    p = str(raw or "crate").strip().lower().replace(" ", "_").replace("-", "_")
+    if p in PRESET_META:
+        return p
+    return _PRESET_ALIASES.get(p, p)
+
+
+def _extra_blueprint_bodies(segs: int = 3) -> dict[str, str]:
+    c_verts = 28 if segs >= 3 else 18
+    return {
+        "gun": f"""
+m_body = make_mat("ReceiverGunmetal", (0.14, 0.16, 0.19), 0.82, 0.32)
+m_dark = make_mat("PolymerBlack", (0.07, 0.08, 0.10), 0.12, 0.55)
+m_steel = make_mat("BarrelSteel", (0.48, 0.52, 0.58), 0.94, 0.22)
+m_tan = make_mat("TacticalFDE", (0.42, 0.34, 0.24), 0.15, 0.52)
+m_cyan = make_mat("GlowCyan", (0.10, 0.85, 1.0), 0.0, 0.10, (0.10, 0.85, 1.0), 4.0)
+m_lens = make_mat("OpticLens", (0.06, 0.72, 0.95), 0.2, 0.05, (0.12, 0.88, 1.0), 2.5)
+# Receivers
+add_box("Upper_Receiver", (0.0, 0.0, 1.62), (2.25, 0.44, 0.46), m_body, bevel=0.035, segs={segs})
+add_box("Lower_Receiver", (-0.15, 0.0, 1.24), (1.95, 0.40, 0.38), m_dark, bevel=0.03, segs={segs})
+add_box("Ejection_Port", (0.28, -0.22, 1.62), (0.62, 0.06, 0.20), m_steel, bevel=0.01, segs=2)
+add_box("Charging_Handle", (-1.05, 0.0, 1.84), (0.28, 0.44, 0.10), m_steel, bevel=0.015, segs=2)
+add_cyl("Fire_Selector", (-0.65, -0.23, 1.32), 0.07, 0.08, m_steel, rot=(math.pi/2, 0, 0), verts=16)
+# Handguard + cooling vents
+add_box("Handguard_Main", (1.95, 0.0, 1.60), (1.90, 0.40, 0.44), m_body, bevel=0.03, segs={segs})
+add_box("Handguard_Lower_Rail", (1.95, 0.0, 1.34), (1.72, 0.22, 0.08), m_dark, bevel=0.015, segs=2)
+add_box("Handguard_Glow_L", (1.95, -0.21, 1.60), (1.42, 0.04, 0.08), m_cyan, bevel=0.008, segs=1)
+add_box("Handguard_Glow_R", (1.95, 0.21, 1.60), (1.42, 0.04, 0.08), m_cyan, bevel=0.008, segs=1)
+for i in range(6):
+    add_box(f"Picatinny_Slot_{{i+1}}", (-0.75 + i * 0.62, 0.0, 1.88), (0.34, 0.26, 0.08), m_dark, bevel=0.01, segs=1)
+# Fluted barrel + gas block + muzzle brake
+add_cyl("Barrel_Main", (3.25, 0.0, 1.62), 0.10, 2.25, m_steel, rot=(0, math.pi/2, 0), verts={c_verts})
+add_cyl("Barrel_Shroud_Ring", (2.92, 0.0, 1.62), 0.16, 0.24, m_body, rot=(0, math.pi/2, 0), verts={c_verts})
+add_box("Gas_Block", (2.68, 0.0, 1.78), (0.28, 0.18, 0.24), m_body, bevel=0.02, segs=2)
+add_cyl("Muzzle_Brake", (4.42, 0.0, 1.62), 0.145, 0.48, m_dark, rot=(0, math.pi/2, 0), verts={c_verts})
+add_cyl("Muzzle_Tip_Glow", (4.67, 0.0, 1.62), 0.08, 0.05, m_cyan, rot=(0, math.pi/2, 0), verts=16)
+# Foregrip
+add_box("Angled_Foregrip", (1.95, 0.0, 1.12), (0.62, 0.22, 0.36), m_tan, rot=(0, -0.22, 0), bevel=0.025, segs=2)
+# Pistol grip + trigger guard + trigger
+add_box("Pistol_Grip", (-0.88, 0.0, 0.62), (0.40, 0.26, 0.96), m_dark, rot=(0, 0.28, 0), bevel=0.03, segs={segs})
+add_box("Grip_Backstrap", (-1.04, 0.0, 0.60), (0.14, 0.24, 0.86), m_tan, rot=(0, 0.28, 0), bevel=0.02, segs=2)
+add_box("Trigger_Guard", (-0.36, 0.0, 0.94), (0.62, 0.14, 0.06), m_dark, bevel=0.01, segs=1)
+add_box("Trigger_Blade", (-0.42, 0.0, 1.07), (0.08, 0.08, 0.22), m_steel, rot=(0, 0.25, 0), bevel=0.01, segs=1)
+# Curved magazine
+add_box("Magazine_Upper", (0.44, 0.0, 0.78), (0.50, 0.26, 0.68), m_body, rot=(0, -0.10, 0), bevel=0.025, segs={segs})
+add_box("Magazine_Lower", (0.54, 0.0, 0.28), (0.50, 0.25, 0.56), m_body, rot=(0, -0.24, 0), bevel=0.025, segs={segs})
+add_box("Magazine_Baseplate", (0.61, 0.0, 0.02), (0.56, 0.29, 0.09), m_tan, rot=(0, -0.24, 0), bevel=0.015, segs=2)
+# Collapsible tactical stock
+add_cyl("Buffer_Tube", (-1.75, 0.0, 1.54), 0.13, 1.25, m_body, rot=(0, math.pi/2, 0), verts=20)
+add_box("Stock_Main", (-2.28, 0.0, 1.48), (1.10, 0.30, 0.68), m_tan, bevel=0.035, segs={segs})
+add_box("Stock_Cheek_Riser", (-2.22, 0.0, 1.84), (0.76, 0.28, 0.14), m_dark, bevel=0.02, segs=2)
+add_box("Stock_Buttpad", (-2.86, 0.0, 1.45), (0.14, 0.32, 0.86), m_dark, bevel=0.025, segs=2)
+# Holographic optic
+add_box("Optic_Mount", (0.05, 0.0, 1.98), (0.78, 0.28, 0.14), m_dark, bevel=0.02, segs=2)
+add_box("Optic_Hood", (0.05, 0.0, 2.24), (0.74, 0.38, 0.42), m_body, bevel=0.03, segs={segs})
+add_box("Optic_Lens_Glow", (0.05, 0.0, 2.24), (0.62, 0.28, 0.28), m_lens, bevel=0.01, segs=1)
+""",
+        "pistol": f"""
+m_slide = make_mat("SlideSteel", (0.28, 0.31, 0.36), 0.90, 0.24)
+m_frame = make_mat("FramePolymer", (0.08, 0.09, 0.11), 0.10, 0.55)
+m_gold = make_mat("GoldBarrel", (0.95, 0.72, 0.18), 0.92, 0.22)
+m_glow = make_mat("TritiumGlow", (0.18, 0.96, 0.55), 0.0, 0.1, (0.18, 0.96, 0.55), 3.5)
+add_box("Pistol_Slide", (0.18, 0.0, 1.56), (1.92, 0.34, 0.34), m_slide, bevel=0.03, segs={segs})
+add_cyl("Pistol_Barrel", (0.55, 0.0, 1.58), 0.09, 1.48, m_gold, rot=(0, math.pi/2, 0), verts=20)
+add_box("Pistol_Frame", (0.12, 0.0, 1.24), (1.75, 0.30, 0.26), m_frame, bevel=0.025, segs={segs})
+add_box("Pistol_Rail", (0.78, 0.0, 1.09), (0.58, 0.22, 0.08), m_frame, bevel=0.012, segs=2)
+add_box("Laser_Module", (0.82, 0.0, 0.96), (0.48, 0.20, 0.18), m_slide, bevel=0.02, segs=2)
+add_cyl("Laser_Lens_Glow", (1.07, 0.0, 0.96), 0.05, 0.04, m_glow, rot=(0, math.pi/2, 0), verts=14)
+add_box("Pistol_Grip", (-0.52, 0.0, 0.58), (0.44, 0.28, 1.06), m_frame, rot=(0, 0.22, 0), bevel=0.035, segs={segs})
+add_box("Mag_Baseplate", (-0.64, 0.0, 0.05), (0.48, 0.30, 0.10), m_gold, rot=(0, 0.22, 0), bevel=0.015, segs=2)
+add_box("Trigger_Guard", (0.04, 0.0, 0.94), (0.52, 0.14, 0.06), m_frame, bevel=0.01, segs=1)
+add_box("Trigger_Blade", (-0.02, 0.0, 1.08), (0.07, 0.08, 0.22), m_gold, rot=(0, 0.24, 0), bevel=0.01, segs=1)
+add_box("Sight_Rear", (-0.64, 0.0, 1.77), (0.14, 0.22, 0.10), m_frame, bevel=0.01, segs=1)
+add_box("Sight_Front", (1.00, 0.0, 1.77), (0.10, 0.08, 0.10), m_glow, bevel=0.01, segs=1)
+""",
+        "sniper": f"""
+m_body = make_mat("ChassisOlive", (0.20, 0.24, 0.18), 0.22, 0.48)
+m_steel = make_mat("HeavySteel", (0.36, 0.40, 0.46), 0.92, 0.24)
+m_dark = make_mat("MatteBlack", (0.07, 0.08, 0.10), 0.25, 0.50)
+m_lens = make_mat("ScopeGlass", (0.10, 0.85, 1.0), 0.15, 0.05, (0.10, 0.85, 1.0), 2.8)
+add_box("Sniper_Receiver", (0.0, 0.0, 1.56), (2.25, 0.42, 0.42), m_steel, bevel=0.035, segs={segs})
+add_box("Sniper_Chassis", (-0.25, 0.0, 1.24), (3.40, 0.36, 0.34), m_body, bevel=0.03, segs={segs})
+add_cyl("Sniper_Barrel", (3.25, 0.0, 1.60), 0.11, 4.65, m_steel, rot=(0, math.pi/2, 0), verts={c_verts})
+add_box("Sniper_Muzzle_Brake", (5.68, 0.0, 1.60), (0.72, 0.34, 0.32), m_dark, bevel=0.025, segs=2)
+add_cyl("Scope_Tube", (0.15, 0.0, 2.22), 0.18, 2.25, m_dark, rot=(0, math.pi/2, 0), verts={c_verts})
+add_cyl("Scope_Objective", (1.35, 0.0, 2.22), 0.28, 0.72, m_dark, rot=(0, math.pi/2, 0), verts={c_verts})
+add_cyl("Scope_Lens_Glow", (1.72, 0.0, 2.22), 0.24, 0.05, m_lens, rot=(0, math.pi/2, 0), verts=20)
+add_box("Scope_Ring_F", (0.65, 0.0, 1.98), (0.22, 0.34, 0.38), m_steel, bevel=0.02, segs=2)
+add_box("Scope_Ring_R", (-0.42, 0.0, 1.98), (0.22, 0.34, 0.38), m_steel, bevel=0.02, segs=2)
+add_cyl("Bolt_Handle", (-0.62, -0.32, 1.56), 0.06, 0.38, m_steel, rot=(math.pi/2, 0, 0), verts=14)
+add_box("Sniper_Mag", (0.48, 0.0, 0.80), (0.68, 0.26, 0.72), m_dark, bevel=0.025, segs=2)
+add_box("Sniper_Grip", (-0.98, 0.0, 0.72), (0.38, 0.26, 0.92), m_dark, rot=(0, 0.26, 0), bevel=0.03, segs=2)
+add_box("Sniper_Stock", (-2.65, 0.0, 1.38), (1.75, 0.32, 0.68), m_body, bevel=0.035, segs={segs})
+add_box("Cheek_Riser", (-2.55, 0.0, 1.80), (0.95, 0.30, 0.16), m_dark, bevel=0.02, segs=2)
+add_box("Buttpad", (-3.56, 0.0, 1.36), (0.16, 0.34, 0.86), m_dark, bevel=0.025, segs=2)
+add_cyl("Bipod_Leg_L", (2.65, -0.45, 0.58), 0.06, 1.45, m_dark, rot=(0.45, 0, 0), verts=14)
+add_cyl("Bipod_Leg_R", (2.65, 0.45, 0.58), 0.06, 1.45, m_dark, rot=(-0.45, 0, 0), verts=14)
+""",
+        "leaderboard": f"""
+m_slate = make_mat("SlateDark", (0.09, 0.12, 0.18), 0.20, 0.42)
+m_gold = make_mat("BrushedGold", (0.96, 0.74, 0.18), 0.92, 0.22)
+m_silver = make_mat("SilverTrim", (0.78, 0.82, 0.88), 0.90, 0.24)
+m_bronze = make_mat("BronzeTrim", (0.80, 0.46, 0.18), 0.88, 0.28)
+m_screen = make_mat("ScreenObsidian", (0.04, 0.07, 0.14), 0.10, 0.10)
+m_glow = make_mat("CyanNeon", (0.10, 0.85, 1.0), 0.0, 0.08, (0.10, 0.85, 1.0), 3.6)
+add_box("Leaderboard_Plinth_Bot", (0, 0, 0.45), (12.0, 3.4, 0.9), m_slate, bevel=0.10, segs={segs})
+add_box("Leaderboard_Plinth_Top", (0, 0, 1.15), (10.8, 2.7, 0.55), m_slate, bevel=0.08, segs={segs})
+add_box("Leaderboard_Base_Gold_Trim", (0, 0, 1.48), (11.1, 2.9, 0.16), m_gold, bevel=0.04, segs=2)
+add_box("Leaderboard_Frame_Housing", (0, 0.18, 5.8), (9.6, 1.15, 8.2), m_slate, bevel=0.12, segs={segs})
+add_box("Leaderboard_Screen_Display", (0, -0.34, 5.75), (8.4, 0.18, 7.0), m_screen, bevel=0.03, segs=2)
+add_cyl("Leaderboard_Pillar_L", (-5.0, 0.0, 5.8), 0.58, 8.6, m_gold, verts={c_verts})
+add_cyl("Leaderboard_Pillar_R", (5.0, 0.0, 5.8), 0.58, 8.6, m_gold, verts={c_verts})
+add_box("Leaderboard_Cap_L", (-5.0, 0.0, 10.2), (1.45, 1.45, 0.55), m_gold, bevel=0.06, segs=2)
+add_box("Leaderboard_Cap_R", (5.0, 0.0, 10.2), (1.45, 1.45, 0.55), m_gold, bevel=0.06, segs=2)
+add_box("Leaderboard_Glow_Strip_L", (-4.38, -0.46, 5.75), (0.18, 0.16, 7.2), m_glow, bevel=0.02, segs=1)
+add_box("Leaderboard_Glow_Strip_R", (4.38, -0.46, 5.75), (0.18, 0.16, 7.2), m_glow, bevel=0.02, segs=1)
+add_box("Leaderboard_Header_Arch", (0, 0.0, 10.35), (10.6, 1.7, 1.25), m_gold, bevel=0.12, segs={segs})
+add_box("Leaderboard_Header_Glow", (0, -0.82, 10.35), (7.6, 0.14, 0.36), m_glow, bevel=0.02, segs=1)
+add_cone("Leaderboard_Crown_Top", (0, 0.0, 11.45), 1.05, 0.18, 1.15, m_gold, verts=8)
+add_sphere("Leaderboard_Crown_Orb", (0, 0.0, 12.18), 0.32, m_glow, segs=18, rings=10)
+add_box("Rank_Bar_Gold_1", (0, -0.45, 7.8), (7.2, 0.12, 0.85), m_gold, bevel=0.02, segs=1)
+add_box("Rank_Bar_Silver_2", (0, -0.45, 6.5), (7.2, 0.12, 0.85), m_silver, bevel=0.02, segs=1)
+add_box("Rank_Bar_Bronze_3", (0, -0.45, 5.2), (7.2, 0.12, 0.85), m_bronze, bevel=0.02, segs=1)
+""",
+        "car": f"""
+m_paint = make_mat("SupercarCrimson", (0.86, 0.12, 0.18), 0.72, 0.18)
+m_carbon = make_mat("CarbonFiber", (0.08, 0.09, 0.11), 0.28, 0.38)
+m_glass = make_mat("TintedGlass", (0.05, 0.08, 0.12), 0.25, 0.06)
+m_tire = make_mat("TireRubber", (0.06, 0.06, 0.07), 0.05, 0.82)
+m_rim = make_mat("AlloyGold", (0.94, 0.76, 0.28), 0.94, 0.20)
+m_head = make_mat("HeadlightGlow", (0.85, 0.96, 1.0), 0.0, 0.05, (0.85, 0.96, 1.0), 4.2)
+m_tail = make_mat("TaillightGlow", (1.0, 0.12, 0.18), 0.0, 0.05, (1.0, 0.12, 0.18), 4.0)
+add_box("Car_Chassis_Main", (0.0, 0.0, 1.25), (13.6, 5.8, 1.35), m_paint, bevel=0.22, segs={segs})
+add_box("Car_Hood_Slope", (4.0, 0.0, 1.72), (4.6, 5.2, 0.72), m_paint, rot=(0, 0.12, 0), bevel=0.18, segs={segs})
+add_box("Car_Cabin_Roof", (-0.45, 0.0, 2.75), (5.8, 4.6, 1.48), m_carbon, bevel=0.35, segs={segs})
+add_box("Car_Windshield", (2.15, 0.0, 2.55), (1.85, 4.3, 1.12), m_glass, rot=(0, 0.62, 0), bevel=0.06, segs=2)
+add_box("Car_Rear_Window", (-3.15, 0.0, 2.60), (1.95, 4.2, 1.02), m_glass, rot=(0, -0.58, 0), bevel=0.06, segs=2)
+add_box("Car_Front_Splitter", (6.75, 0.0, 0.56), (0.85, 5.9, 0.22), m_carbon, bevel=0.05, segs=2)
+add_box("Car_Rear_Diffuser", (-6.72, 0.0, 0.72), (0.75, 5.4, 0.52), m_carbon, bevel=0.06, segs=2)
+add_box("Car_Spoiler_Wing", (-6.25, 0.0, 3.05), (1.45, 5.8, 0.22), m_carbon, rot=(0, -0.14, 0), bevel=0.05, segs=2)
+add_box("Car_Spoiler_Strut_L", (-6.05, -1.75, 2.42), (0.52, 0.18, 1.15), m_carbon, bevel=0.03, segs=1)
+add_box("Car_Spoiler_Strut_R", (-6.05, 1.75, 2.42), (0.52, 0.18, 1.15), m_carbon, bevel=0.03, segs=1)
+add_box("Headlight_L", (6.78, -2.05, 1.38), (0.28, 1.18, 0.26), m_head, bevel=0.04, segs=2)
+add_box("Headlight_R", (6.78, 2.05, 1.38), (0.28, 1.18, 0.26), m_head, bevel=0.04, segs=2)
+add_box("Taillight_Strip", (-6.82, 0.0, 1.62), (0.24, 5.1, 0.26), m_tail, bevel=0.04, segs=2)
+add_cyl("Exhaust_L", (-6.92, -1.25, 0.78), 0.22, 0.52, m_rim, rot=(0, math.pi/2, 0), verts=18)
+add_cyl("Exhaust_R", (-6.92, 1.25, 0.78), 0.22, 0.52, m_rim, rot=(0, math.pi/2, 0), verts=18)
+for wname, wx, wy in (("Wheel_FL", 4.15, -2.95), ("Wheel_FR", 4.15, 2.95), ("Wheel_RL", -4.15, -2.95), ("Wheel_RR", -4.15, 2.95)):
+    add_cyl(wname + "_Tire", (wx, wy, 1.05), 1.12, 0.92, m_tire, rot=(math.pi/2, 0, 0), verts={c_verts})
+    add_cyl(wname + "_Rim", (wx, wy + (-0.34 if wy < 0 else 0.34), 1.05), 0.72, 0.36, m_rim, rot=(math.pi/2, 0, 0), verts=16)
+""",
+        "chest": f"""
+m_wood = make_mat("OakWood", (0.36, 0.20, 0.09), 0.05, 0.62)
+m_gold = make_mat("GoldTrim", (0.96, 0.74, 0.18), 0.92, 0.22)
+m_glow = make_mat("TreasureGlow", (1.0, 0.85, 0.25), 0.0, 0.08, (1.0, 0.85, 0.25), 3.4)
+add_box("Chest_Body", (0, 0, 1.10), (4.4, 2.8, 2.2), m_wood, bevel=0.08, segs={segs})
+add_cyl("Chest_Lid_Dome", (0, 0, 2.22), 1.38, 4.35, m_wood, rot=(0, math.pi/2, 0), verts={c_verts})
+add_box("Chest_Seam_Glow", (0, -1.42, 2.20), (4.15, 0.12, 0.14), m_glow, bevel=0.02, segs=1)
+for x in (-2.05, 0.0, 2.05):
+    add_box(f"Chest_Strap_{{int(x*10)}}", (x, 0, 1.10), (0.34, 2.98, 2.26), m_gold, bevel=0.04, segs=2)
+    add_cyl(f"Chest_Lid_Band_{{int(x*10)}}", (x, 0, 2.22), 1.46, 0.34, m_gold, rot=(0, math.pi/2, 0), verts={c_verts})
+add_box("Chest_Lockplate", (0, -1.52, 2.02), (0.78, 0.18, 0.82), m_gold, bevel=0.04, segs=2)
+add_box("Chest_Padlock", (0, -1.62, 1.68), (0.42, 0.22, 0.44), m_gold, bevel=0.04, segs=2)
+""",
+        "portal": f"""
+m_obs = make_mat("ObsidianStone", (0.10, 0.11, 0.16), 0.35, 0.38)
+m_gold = make_mat("ArcaneGold", (0.95, 0.75, 0.22), 0.90, 0.24)
+m_core = make_mat("PortalEnergy", (0.48, 0.24, 1.0), 0.0, 0.05, (0.58, 0.32, 1.0), 4.5)
+add_cyl("Portal_Dais_Bot", (0, 0, 0.35), 5.6, 0.7, m_obs, verts=12)
+add_cyl("Portal_Dais_Top", (0, 0, 0.90), 4.5, 0.45, m_gold, verts=12)
+add_torus("Portal_Ring_Main", (0, 0, 6.2), 4.4, 0.72, m_obs, rot=(math.pi/2, 0, 0), maj_seg=36, min_seg=14)
+add_torus("Portal_Ring_Gold", (0, 0, 6.2), 4.4, 0.28, m_gold, rot=(math.pi/2, 0, 0), maj_seg=36, min_seg=12)
+add_cyl("Portal_Energy_Core", (0, 0, 6.2), 3.75, 0.22, m_core, rot=(math.pi/2, 0, 0), verts=32)
+for i in range(6):
+    ang = math.pi * (0.15 + i * 0.14)
+    rx, rz = math.cos(ang) * 5.65, 6.2 + math.sin(ang) * 5.2
+    add_box(f"Portal_Shard_{{i+1}}", (rx, 0, rz), (0.65, 0.65, 1.4), m_gold, rot=(0, -ang, 0), bevel=0.06, segs=2)
+""",
+        "throne": f"""
+m_gold = make_mat("RoyalGold", (0.96, 0.74, 0.18), 0.94, 0.20)
+m_velvet = make_mat("RoyalCrimson", (0.58, 0.06, 0.12), 0.08, 0.72)
+m_marble = make_mat("DarkMarble", (0.14, 0.14, 0.18), 0.15, 0.30)
+add_box("Throne_Dais_Bot", (0, 0, 0.35), (6.4, 5.8, 0.7), m_marble, bevel=0.08, segs={segs})
+add_box("Throne_Carpet", (0, -0.25, 0.74), (4.6, 5.2, 0.12), m_velvet, bevel=0.03, segs=2)
+add_box("Throne_Seat_Base", (0, 0.4, 1.85), (3.4, 2.8, 1.9), m_gold, bevel=0.08, segs={segs})
+add_box("Throne_Cushion", (0, 0.3, 2.95), (2.9, 2.4, 0.52), m_velvet, bevel=0.14, segs={segs})
+add_box("Throne_Back_Frame", (0, 1.55, 5.4), (3.6, 0.65, 6.4), m_gold, bevel=0.10, segs={segs})
+add_box("Throne_Back_Cushion", (0, 1.25, 5.25), (2.8, 0.42, 5.2), m_velvet, bevel=0.14, segs={segs})
+add_box("Throne_Arm_L", (-1.85, 0.25, 3.35), (0.62, 2.7, 0.62), m_gold, bevel=0.08, segs=2)
+add_box("Throne_Arm_R", (1.85, 0.25, 3.35), (0.62, 2.7, 0.62), m_gold, bevel=0.08, segs=2)
+add_cone("Throne_Crown_Tip", (0, 1.55, 9.15), 0.85, 0.12, 1.2, m_gold, verts=8)
+""",
+        "trophy": f"""
+m_gold = make_mat("TrophyGold", (0.98, 0.78, 0.20), 0.96, 0.16)
+m_marble = make_mat("MarbleBase", (0.12, 0.12, 0.16), 0.15, 0.28)
+m_glow = make_mat("StarGlow", (1.0, 0.90, 0.35), 0.0, 0.06, (1.0, 0.90, 0.35), 3.6)
+add_box("Trophy_Base_Bot", (0, 0, 0.42), (3.0, 3.0, 0.84), m_marble, bevel=0.08, segs={segs})
+add_box("Trophy_Nameplate", (0, -1.52, 0.44), (1.9, 0.08, 0.44), m_gold, bevel=0.02, segs=1)
+add_cyl("Trophy_Stem", (0, 0, 1.65), 0.38, 1.75, m_gold, verts={c_verts})
+add_sphere("Trophy_Cup_Lower", (0, 0, 3.25), 1.25, m_gold, scale=(1, 1, 1.15), segs=28, rings=16)
+add_cyl("Trophy_Cup_Rim", (0, 0, 4.42), 1.38, 0.38, m_gold, verts={c_verts})
+add_torus("Trophy_Handle_L", (-1.38, 0, 3.55), 0.62, 0.15, m_gold, rot=(0, math.pi/2, 0), maj_seg=22, min_seg=10)
+add_torus("Trophy_Handle_R", (1.38, 0, 3.55), 0.62, 0.15, m_gold, rot=(0, math.pi/2, 0), maj_seg=22, min_seg=10)
+add_sphere("Trophy_Star_Orb", (0, 0, 5.15), 0.42, m_glow, segs=18, rings=12)
+""",
+    }
+
+
+def _wrap_build_preset_bpy(orig_fn):
+    def wrapper(preset: str, out_base: str, fmt: str = "glb", detail: str = "high") -> str:
+        p = _resolve_preset_id(preset)
+        segs = 4 if detail == "max" else (3 if detail in ("high", "medium") else 2)
+        extras = _extra_blueprint_bodies(segs)
+        if p in extras:
+            blend_path = f"{out_base}.blend".replace("\\", "/")
+            exp_path = f"{out_base}.{fmt}".replace("\\", "/")
+            return (
+                "import bpy\n"
+                "bpy.ops.wm.read_factory_settings(use_empty=True)\n"
+                "bpy.context.scene.unit_settings.scale_length = 0.28\n"
+                + _ZS_BPY_HELPERS
+                + extras[p]
+                + f"""
+bpy.ops.object.select_all(action='SELECT')
+bpy.ops.wm.save_as_mainfile(filepath={blend_path!r})
+if {fmt!r} == 'glb':
+    bpy.ops.export_scene.gltf(filepath={exp_path!r}, export_format='GLB', use_selection=True, export_yup=True)
+elif {fmt!r} == 'obj':
+    if hasattr(bpy.ops.wm, 'obj_export'):
+        bpy.ops.wm.obj_export(filepath={exp_path!r}, export_selected_objects=True, forward_axis='NEGATIVE_Z', up_axis='Y')
+    else:
+        bpy.ops.export_scene.obj(filepath={exp_path!r}, use_selection=True, axis_forward='-Z', axis_up='Y')
+else:
+    bpy.ops.export_scene.fbx(filepath={exp_path!r}, use_selection=True, axis_forward='-Z', axis_up='Y')
+print('ZS_EXPORT:', {exp_path!r})
+"""
+            )
+        return orig_fn(p, out_base, fmt)
+    return wrapper
 
 
 def build_preset_bpy(preset: str, out_base: str, fmt: str = "glb") -> str:
@@ -917,13 +1314,17 @@ def generate_roblox_push_luau(model_name: str, live_parts: list[dict] | None, ex
     g_max_x = g_max_y = g_max_z = -1e9
     bboxes = []
     for p in parts:
-        vs = p.get("verts") or []
-        xs = [float(v[0]) for v in vs]
-        ys = [float(v[1]) for v in vs]
-        zs = [float(v[2]) for v in vs]
-        mnx, mxx = min(xs), max(xs)
-        mny, mxy = min(ys), max(ys)
-        mnz, mxz = min(zs), max(zs)
+        bb = p.get("bbox")
+        if isinstance(bb, list) and len(bb) == 6:
+            mnx, mny, mnz, mxx, mxy, mxz = (float(x) for x in bb)
+        else:
+            vs = p.get("verts") or []
+            xs = [float(v[0]) for v in vs]
+            ys = [float(v[1]) for v in vs]
+            zs = [float(v[2]) for v in vs]
+            mnx, mxx = min(xs), max(xs)
+            mny, mxy = min(ys), max(ys)
+            mnz, mxz = min(zs), max(zs)
         g_min_x = min(g_min_x, mnx); g_max_x = max(g_max_x, mxx)
         g_min_y = min(g_min_y, mny); g_max_y = max(g_max_y, mxy)
         g_min_z = min(g_min_z, mnz); g_max_z = max(g_max_z, mxz)
@@ -970,14 +1371,25 @@ def generate_roblox_push_luau(model_name: str, live_parts: list[dict] | None, ex
         else:
             mat = "SmoothPlastic"
         shape = "Block"
+        part_cf = f"CFrame.new(basePos + Vector3.new({px}, {py}, {pz}))"
+        part_sz = f"Vector3.new({sx}, {sy}, {sz})"
         if any(k in low for k in ("sphere", "orb", "pommel", "dome", "gem", "jewel")):
             shape = "Ball"
+        elif any(k in low for k in ("barrel", "tube", "scope", "wheel", "tire", "rim", "exhaust", "muzzle", "pillar", "shaft", "stem")):
+            shape = "Cylinder"
+            # Roblox Cylinder length is along its local X axis
+            if sy > sx and sy > sz:
+                part_sz = f"Vector3.new({sy}, {max(sx, sz)}, {max(sx, sz)})"
+                part_cf = f"CFrame.new(basePos + Vector3.new({px}, {py}, {pz})) * CFrame.Angles(0, 0, math.pi/2)"
+            elif sz > sx and sz > sy:
+                part_sz = f"Vector3.new({sz}, {max(sx, sy)}, {max(sx, sy)})"
+                part_cf = f"CFrame.new(basePos + Vector3.new({px}, {py}, {pz})) * CFrame.Angles(0, math.pi/2, 0)"
         lines.append(f"do")
         lines.append(f"    local part = Instance.new('Part')")
         lines.append(f"    part.Name = {_luau_str(pname)}")
         lines.append(f"    part.Shape = Enum.PartType.{shape}")
-        lines.append(f"    part.Size = Vector3.new({sx}, {sy}, {sz})")
-        lines.append(f"    part.CFrame = CFrame.new(basePos + Vector3.new({px}, {py}, {pz}))")
+        lines.append(f"    part.Size = {part_sz}")
+        lines.append(f"    part.CFrame = {part_cf}")
         lines.append(f"    part.Anchored = true")
         lines.append(f"    part.CanCollide = true")
         lines.append(f"    part.TopSurface = Enum.SurfaceType.Smooth")
@@ -1061,8 +1473,8 @@ def _run_bpy_script(exe: str, code: str, timeout: int = 90) -> tuple[int, str, s
 
 # ── Tool Implementations ────────────────────────────────────────────────────
 
-def create_preset(preset: str, filename: str | None = None, fmt: str = "glb", override_path: str | None = None) -> dict:
-    p = str(preset or "crate").strip().lower()
+def create_preset(preset: str, filename: str | None = None, fmt: str = "glb", override_path: str | None = None, detail: str = "high") -> dict:
+    p = _resolve_preset_id(preset)
     if p not in PRESET_META:
         return {"ok": False, "error": f"Unknown preset '{preset}'. Valid: {', '.join(PRESET_META)}"}
     ext = str(fmt or "glb").strip().lower().lstrip(".")
@@ -1075,14 +1487,14 @@ def create_preset(preset: str, filename: str | None = None, fmt: str = "glb", ov
 
     exe = find_blender_executable(override_path)
     if exe:
-        _update_live("building", f"Running Blender headless preset '{p}'...", tool="blender_create_preset", engine="blender-headless", preset=p, fmt=ext, parts=[], log_msg=f"Starting headless Blender preset '{p}' -> {slug}.{ext}")
-        code = build_preset_bpy(p, out_base, ext) + _bpy_live_dump_snippet()
+        _update_live("building", f"Running Blender headless blueprint '{p}' ({detail})...", tool="blender_create_preset", engine="blender-headless", preset=p, fmt=ext, parts=[], log_msg=f"Starting AAA Blender blueprint '{p}' -> {slug}.{ext}")
+        code = _wrap_build_preset_bpy(build_preset_bpy)(p, out_base, ext, detail) + _bpy_live_dump_snippet()
         rc, out, err = _run_bpy_script(exe, code, timeout=120)
         exp_file = f"{out_base}.{ext}"
         blend_file = f"{out_base}.blend"
         if rc == 0 and os.path.isfile(exp_file):
             live_parts = _consume_live_mesh_tmp()
-            tris = sum(len(x.get("faces") or []) for x in (live_parts or []))
+            tris = sum(int(x.get("tris_full") or len(x.get("faces") or [])) for x in (live_parts or []))
             push_luau = generate_roblox_push_luau(slug, live_parts, exp_file)
             _update_live("ready", f"Exported {os.path.basename(exp_file)}", tool="blender_create_preset", engine="blender-headless", preset=p, export_path=exp_file, blend_path=blend_file if os.path.isfile(blend_file) else "", fmt=ext, parts=live_parts, log_msg=f"Exported {os.path.basename(exp_file)} ({os.path.getsize(exp_file)} bytes)")
             return {
@@ -1210,7 +1622,7 @@ def run_blender_python(code: str, export_filename: str | None = None, override_p
         return {"ok": False, "error": err_msg}
     os.makedirs(EXPORTS_DIR, exist_ok=True)
     _update_live("building", "Executing custom Blender Python (bpy)...", tool="blender_run_python", engine="blender-headless", preset="custom", log_msg=f"Running custom bpy script ({len(str(code or ''))} chars)")
-    header = f"import os, bpy\nEXPORTS_DIR = {EXPORTS_DIR!r}\nos.makedirs(EXPORTS_DIR, exist_ok=True)\n"
+    header = f"import os, bpy\nEXPORTS_DIR = {EXPORTS_DIR!r}\nos.makedirs(EXPORTS_DIR, exist_ok=True)\n" + _ZS_BPY_HELPERS + "\n"
     footer = ""
     if export_filename:
         exp_path = _safe_export_path(export_filename).replace("\\", "/")
@@ -1345,11 +1757,12 @@ TOOLS = [
     },
     {
         "name": "blender_create_preset",
-        "description": "Generate a Roblox-scaled 3D asset preset (crate, wall, sword, pillar, turret) via headless Blender (.blend+.glb/.obj/.fbx) or built-in watertight .obj fallback.",
+        "description": "FAST AAA high-poly Blender 4.2 blueprint builder (15-35+ beveled PBR parts in ~2s, auto-pushed to Studio!). Presets: gun/rifle/ar/ak47, pistol/handgun, sniper, leaderboard, car/supercar, chest, portal, throne, trophy, sword/katana, crate, wall, pillar, turret.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "preset": {"type": "string", "enum": ["crate", "wall", "sword", "pillar", "turret"], "description": "Asset preset to build"},
+                "preset": {"type": "string", "enum": ["gun", "pistol", "sniper", "leaderboard", "car", "chest", "portal", "throne", "trophy", "crate", "wall", "sword", "pillar", "turret"], "description": "AAA blueprint preset to build"},
+                "detail": {"type": "string", "enum": ["low", "medium", "high", "max"], "description": "Bevel & smoothness detail level (default high)"},
                 "filename": {"type": "string", "description": "Base output filename without extension"},
                 "format": {"type": "string", "enum": ["glb", "obj", "fbx"], "description": "Export format (default glb)"},
             },
@@ -1373,7 +1786,7 @@ TOOLS = [
     },
     {
         "name": "blender_run_python",
-        "description": "Execute a headless Blender bpy Python script (requires Blender installed). Optionally exports the scene to exports/blender/<export_filename>.",
+        "description": "Execute a custom headless Blender 4.2 bpy script (only for assets NOT in blender_create_preset). Pre-imported helpers ready to call: make_mat(name, rgb, metallic, roughness, emission, em_str), add_box(name, loc, scale, mat, rot, bevel, segs), add_cyl(name, loc, radius, depth, mat, rot, verts), add_sphere(name, loc, radius, mat, scale), add_cone(name, loc, r1, r2, depth, mat, rot), add_torus(name, loc, major_r, minor_r, mat, rot).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1413,7 +1826,7 @@ def _dispatch(name: str, args: dict) -> tuple[bool, dict]:
         res = get_status()
         return True, res
     if name == "blender_create_preset":
-        res = create_preset(args.get("preset", "crate"), args.get("filename"), args.get("format", "glb"))
+        res = create_preset(args.get("preset", "crate"), args.get("filename"), args.get("format", "glb"), detail=args.get("detail", "high"))
         return bool(res.get("ok")), res
     if name == "blender_create_primitive":
         res = create_primitive(args.get("shape", "box"), args.get("name", "Primitive"), args.get("size"), args.get("location"), args.get("format", "glb"))

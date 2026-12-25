@@ -300,43 +300,43 @@ _ANIM_RE = re.compile(
 _REASONING_PROFILES = {
     "instant": {
         "max_tokens": 2048,
-        "temperature": 0.45,
-        "effort": "minimal",
+        "temperature": 0.40,
+        "effort": None,
         "max_skills": 2,
         "max_chars": 2400,
-        "blender_goal": "Quick clean build (6+ named parts, solid silhouette, PBR colors).",
+        "blender_goal": "FAST crisp build (prefer blender_create_preset if matching any AAA blueprint).",
     },
     "low": {
         "max_tokens": 3072,
-        "temperature": 0.35,
-        "effort": "low",
+        "temperature": 0.32,
+        "effort": None,
         "max_skills": 3,
-        "max_chars": 3600,
-        "blender_goal": "Clean multi-part build (8+ named parts, beveled edges, PBR materials).",
+        "max_chars": 3400,
+        "blender_goal": "Clean beveled multi-part build with PBR colors (use blender_create_preset when matching).",
     },
     "medium": {
         "max_tokens": 4096,
-        "temperature": 0.30,
-        "effort": "medium",
+        "temperature": 0.28,
+        "effort": "low",
         "max_skills": 4,
-        "max_chars": 5000,
-        "blender_goal": "Detailed hero build (12+ named parts, Bevel modifiers, smooth shading, PBR materials, clean trims).",
+        "max_chars": 4800,
+        "blender_goal": "Detailed hero build (12+ beveled parts, PBR materials, emissive trims — prefer blender_create_preset for instant AAA quality).",
     },
     "high": {
         "max_tokens": 6144,
         "temperature": 0.22,
-        "effort": "high",
+        "effort": "medium",
         "max_skills": 5,
-        "max_chars": 7200,
-        "blender_goal": "HIGH-POLY AAA BUILD (16+ named parts, Bevel + Subdivision Surface, recessed panels/displays, metallic trim, emissive accents, verify zero errors).",
+        "max_chars": 6800,
+        "blender_goal": "HIGH-POLY AAA BUILD (16-30+ named parts, Bevel + smooth shading, recessed panels, metallic & emissive trims — use blender_create_preset(detail='high') when matching!).",
     },
     "max": {
         "max_tokens": 8192,
         "temperature": 0.18,
         "effort": "high",
         "max_skills": 6,
-        "max_chars": 9500,
-        "blender_goal": "MASTER-TIER AAA SHOWCASE BUILD (20+ layered named parts, architectural/mechanical sub-details, Bevel + Subdivision Surface, rich PBR + emissive trim, complete top-to-bottom silhouette).",
+        "max_chars": 8800,
+        "blender_goal": "MASTER-TIER AAA SHOWCASE BUILD (20-35+ layered named parts, Bevel + smooth shading, rich PBR + glowing accents — use blender_create_preset(detail='max') when matching!).",
     },
 }
 
@@ -1393,7 +1393,21 @@ class AppHandler(BaseHTTPRequestHandler):
                 if not info.get("ok"):
                     return self._send_json(200, info)
                 if getattr(bridge, "mgr", None):
-                    ok_call, res_call = bridge.mgr.call_tool("execute_luau", {"code": info["luau"]})
+                    exec_args = {"code": info["luau"]}
+                    try:
+                        ok_s, s_raw = bridge.mgr.call_tool("list_roblox_studios", {})
+                        if ok_s:
+                            s_obj = json.loads(s_raw) if isinstance(s_raw, str) else s_raw
+                            studios = (s_obj or {}).get("studios") or []
+                            if studios and studios[0].get("id"):
+                                exec_args = {
+                                    "studio_id": str(studios[0]["id"]),
+                                    "datamodel_type": "Edit",
+                                    "code": info["luau"],
+                                }
+                    except Exception:
+                        pass
+                    ok_call, res_call = bridge.mgr.call_tool("execute_luau", exec_args)
                     return self._send_json(200, {
                         "ok": bool(ok_call),
                         "modelName": info["modelName"],
@@ -1401,8 +1415,9 @@ class AppHandler(BaseHTTPRequestHandler):
                         "triangles": info["triangles"],
                         "exportPath": info["exportPath"],
                         "result": str(res_call)[:600],
+                        "error": "" if ok_call else (str(res_call)[:300] or "Open a place in Roblox Studio first."),
                     })
-                return self._send_json(200, {"ok": False, "error": "Roblox Studio bridge is not connected.", "luau": info["luau"]})
+                return self._send_json(200, {"ok": False, "error": "Open Roblox Studio first so ZeroScript can push the model.", "luau": info["luau"]})
             except Exception as e:
                 return self._send_json(500, {"ok": False, "error": str(e)})
 
@@ -1585,6 +1600,8 @@ class AppHandler(BaseHTTPRequestHandler):
                             tools_list.append(bc)
                     def _tool_rank(t):
                         nm = str(t.get("name", "")).lower()
+                        if nm == "blender_create_preset":
+                            return -3
                         if nm == "blender_run_python":
                             return -2
                         if nm in ("blender_create_preset", "blender_create_primitive", "blender_export_mesh", "blender_inspect_blend", "blender_status"):
@@ -1623,10 +1640,10 @@ class AppHandler(BaseHTTPRequestHandler):
                     blender_note = (
                         f" MANDATORY BUILT-IN BLENDER 4.2 LTS MODE: Real headless Blender 4.2 LTS is installed inside ZeroScript (`runtime/blender/blender.exe`). "
                         f"REASONING QUALITY TARGET ({r_lvl.upper()}): {rp['blender_goal']} "
-                        f"You MUST call `blender_run_python` RIGHT NOW with a complete, bespoke, Blender 4.2-compatible `bpy` script "
-                        f"(NEVER use deprecated `mesh.use_auto_smooth`, `inputs['Specular']`, or `inputs['Emission']` — use `foreach_set('use_smooth', ...)`, `'Specular IOR Level'`, and `'Emission Color'` + `'Emission Strength'`). "
-                        f"Export with `export_filename=\"<slug>.glb\"`. Finished models automatically stream to Live 3D Build AND auto-push into Roblox Studio Workspace! "
-                        f"NEVER reply with text only, NEVER leave a model half-built, and NEVER claim you are done without calling a Blender tool."
+                        f"FASTEST AAA PATH: If the user wants a gun/rifle/ak/m4/blaster, pistol/handgun, sniper, leaderboard, car/supercar, chest, portal, throne, trophy, sword/katana, crate, wall, pillar, or turret, "
+                        f"call `blender_create_preset(preset='<name>', detail='{r_lvl if r_lvl in ('low','medium','high','max') else 'high'}', format='glb')` FIRST — it builds a 20-35+ part beveled PBR model in ~2 seconds! "
+                        f"For any OTHER custom object, call `blender_run_python` using the pre-imported Blender 4.2 helpers (`make_mat`, `add_box`, `add_cyl`, `add_sphere`, `add_cone`, `add_torus`) and `export_filename=\"<slug>.glb\"`. "
+                        f"NEVER use deprecated `mesh.use_auto_smooth`, `inputs['Specular']`, or `inputs['Emission']`. Finished models auto-stream to Live 3D Build AND auto-push into Roblox Studio!"
                         if use_blender else ""
                     )
                     sys_msg = (
@@ -1691,8 +1708,9 @@ class AppHandler(BaseHTTPRequestHandler):
                         "messages": msgs,
                         "max_tokens": rp["max_tokens"],
                         "temperature": rp["temperature"],
-                        "reasoning": {"effort": rp["effort"]},
                     }
+                    if rp.get("effort"):
+                        payload["reasoning"] = {"effort": rp["effort"]}
                     if body.get("useTools") is not False and tools_list:
                         tool_cap = 24 if token_saver else 48
                         desc_cap = 160 if token_saver else 280
