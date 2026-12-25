@@ -640,11 +640,24 @@ pub async fn workspace_open(
                     let status_app = load_app.clone();
                     let status_svc = load_svc.clone();
                     let status_label = load_label.clone();
+                    let retry_root = load_root.clone();
                     tauri::async_runtime::spawn(async move {
                         let ev = status_svc.provider_status_event().await;
                         if let Ok(json_str) = serde_json::to_string(&ev) {
                             let script = format!("window.__zsDispatchBg && window.__zsDispatchBg({json_str});");
                             if let Some(target_wv) = status_app.get_webview(&status_label) {
+                                let _ = target_wv.eval(&script);
+                            }
+                        }
+                        for delay_ms in [1800u64, 4500u64] {
+                            tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+                            let Some(target_wv) = status_app.get_webview(&status_label) else {
+                                break;
+                            };
+                            inject_into_webview(&target_wv, &retry_root, spec);
+                            let ev2 = status_svc.provider_status_event().await;
+                            if let Ok(json_str) = serde_json::to_string(&ev2) {
+                                let script = format!("window.__zsDispatchBg && window.__zsDispatchBg({json_str});");
                                 let _ = target_wv.eval(&script);
                             }
                         }

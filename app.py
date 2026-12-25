@@ -292,6 +292,393 @@ def _prompt_wants_3d_model(messages):
     return False
 
 
+# ── Token Usage Tracking & Token Saver (persistent token_usage.json) ────────
+_token_lock = threading.Lock()
+_TOKEN_USAGE_PATH = os.path.join(HERE, "token_usage.json")
+_DEFAULT_TOKEN_CONFIG = {
+    "tokenSaver": True,
+    "dailyLimit": 250000,
+    "weeklyLimit": 1500000,
+    "monthlyLimit": 5000000,
+    "enforceLimit": False,
+}
+
+
+def _estimate_tokens(text):
+    if not text:
+        return 0
+    return max(1, (len(str(text)) + 3) // 4)
+
+
+def _load_token_store():
+    try:
+        if os.path.isfile(_TOKEN_USAGE_PATH):
+            with open(_TOKEN_USAGE_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                cfg = dict(_DEFAULT_TOKEN_CONFIG)
+                if isinstance(data.get("config"), dict):
+                    cfg.update(data["config"])
+                entries = data.get("entries") if isinstance(data.get("entries"), list) else []
+                return {"config": cfg, "entries": entries}
+    except Exception:
+        pass
+    return {"config": dict(_DEFAULT_TOKEN_CONFIG), "entries": []}
+
+
+def _save_token_store(store):
+    store["entries"] = (store.get("entries") or [])[-5000:]
+    tmp = _TOKEN_USAGE_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(store, f, indent=2)
+    os.replace(tmp, _TOKEN_USAGE_PATH)
+
+
+def _get_token_summary(store=None):
+    import datetime
+    if store is None:
+        with _token_lock:
+            store = _load_token_store()
+    cfg = dict(_DEFAULT_TOKEN_CONFIG)
+    cfg.update(store.get("config") or {})
+    entries = store.get("entries") or []
+    now_dt = datetime.datetime.now()
+    today_str = now_dt.strftime("%Y-%m-%d")
+    today_date = now_dt.date()
+
+    today_tokens = 0
+    week_tokens = 0
+    month_tokens = 0
+    saved_total = 0
+
+    daily_map = {}
+    monthly_map = {}
+    by_model = {}
+
+    for e in entries:
+        if not isinstance(e, dict):
+            continue
+        ds = str(e.get("date") or "")
+        tot = int(e.get("totalTokens") or 0)
+        pt = int(e.get("promptTokens") or 0)
+        ct = int(e.get("completionTokens") or 0)
+        sv = int(e.get("savedEstimate") or 0)
+        saved_total += sv
+        try:
+            ed = datetime.date.fromisoformat(ds)
+        except Exception:
+            ed = None
+        if ds == today_str:
+            today_tokens += tot
+        if ed is not None:
+            delta = (today_date - ed).days
+            if 0 <= delta < 7:
+                week_tokens += tot
+            if 0 <= delta < 30:
+                month_tokens += tot
+        if ds:
+            d_b = daily_map.setdefault(ds, {"tokens": 0, "saved": 0})
+            d_b["tokens"] += tot
+            d_b["saved"] += sv
+            ym = ds[:7]
+            m_b = monthly_map.setdefault(ym, {"tokens": 0, "saved": 0})
+            m_b["tokens"] += tot
+            m_b["saved"] += sv
+        prov = str(e.get("provider") or "unknown")
+        mdl = str(e.get("model") or "default")
+        mk = (prov, mdl)
+        mb = by_model.setdefault(mk, {
+            "provider": prov,
+            "model": mdl,
+            "requests": 0,
+            "promptTokens": 0,
+            "completionTokens": 0,
+            "totalTokens": 0,
+            "savedEstimate": 0,
+        })
+        mb["requests"] += 1
+        mb["promptTokens"] += pt
+        mb["completionTokens"] += ct
+        mb["totalTokens"] += tot
+        mb["savedEstimate"] += sv
+
+    daily_series = []
+    for i in range(13, -1, -1):
+        d = today_date - datetime.timedelta(days=i)
+        ds = d.isoformat()
+        b = daily_map.get(ds, {"tokens": 0, "saved": 0})
+        daily_series.append({"date": ds, "label": d.strftime("%b %d"), "tokens": b["tokens"], "saved": b["saved"]})
+
+    weekly_series = []
+    for w in range(7, -1, -1):
+        end_d = today_date - datetime.timedelta(days=w * 7)
+        start_d = end_d - datetime.timedelta(days=6)
+        w_tok = 0
+        w_sav = 0
+        for cur_i in range(7):
+            cds = (start_d + datetime.timedelta(days=cur_i)).isoformat()
+            cb = daily_map.get(cds)
+            if cb:
+                w_tok += cb["tokens"]
+                w_sav += cb["saved"]
+        weekly_series.append({
+            "label": f"{start_d.strftime('%b %d')}",
+            "date": start_d.isoformat(),
+            "tokens": w_tok,
+            "saved": w_sav,
+        })
+
+    monthly_series = []
+    cur_y, cur_m = today_date.year, today_date.month
+    for off in range(5, -1, -1):
+        m_total = (cur_y * 12 + (cur_m - 1)) - off
+        yy, mm = divmod(m_total, 12)
+        mm += 1
+        ym = f"{yy:04d}-{mm:02d}"
+        lbl = datetime.date(yy, mm, 1).strftime("%b %y")
+        mb = monthly_map.get(ym, {"tokens": 0, "saved": 0})
+        monthly_series.append({"month": ym, "label": lbl, "tokens": mb["tokens"], "saved": mb["saved"]})
+
+    model_rows = sorted(by_model.values(), key=lambda x: x["totalTokens"], reverse=True)
+    return {
+        "ok": True,
+        "config": cfg,
+        "today": today_tokens,
+        "week": week_tokens,
+        "month": month_tokens,
+        "savedTotal": saved_total,
+        "totalRequests": len(entries),
+        "dailySeries": daily_series,
+        "weeklySeries": weekly_series,
+        "monthlySeries": monthly_series,
+        "byModel": model_rows,
+    }
+
+
+def _record_token_usage(provider, model, prompt_tokens, completion_tokens, total_tokens=0, saved_estimate=0):
+    import datetime
+    pt = max(0, int(prompt_tokens or 0))
+    ct = max(0, int(completion_tokens or 0))
+    tt = max(0, int(total_tokens or (pt + ct)))
+    if tt == 0 and (pt or ct):
+        tt = pt + ct
+    sv = max(0, int(saved_estimate or 0))
+    with _token_lock:
+        store = _load_token_store()
+        store["entries"].append({
+            "ts": int(time.time()),
+            "date": datetime.datetime.now().strftime("%Y-%m-%d"),
+            "provider": str(provider or "unknown"),
+            "model": str(model or "default"),
+            "promptTokens": pt,
+            "completionTokens": ct,
+            "totalTokens": tt,
+            "savedEstimate": sv,
+        })
+        _save_token_store(store)
+        return _get_token_summary(store)
+
+
+def _trim_messages_for_token_saver(raw_msgs, enabled=True):
+    """Trim old turns & clip huge historical tool outputs. Returns (trimmed, saved_tokens_est)."""
+    if not enabled:
+        return list(raw_msgs), 0
+    raw_chars = sum(len(str(m.get("content") or "")) for m in raw_msgs if isinstance(m, dict))
+    # Keep last 10 messages (always preserve the latest user prompt)
+    trimmed = [dict(m) for m in raw_msgs[-10:] if isinstance(m, dict)]
+    for i, m in enumerate(trimmed):
+        if m.get("role") == "tool" and i < len(trimmed) - 1:
+            txt = str(m.get("content") or "")
+            if len(txt) > 2500:
+                m["content"] = txt[:1800] + "\n...[truncated for token savings]...\n" + txt[-500:]
+    new_chars = sum(len(str(m.get("content") or "")) for m in trimmed)
+    saved = max(0, (raw_chars - new_chars) // 4)
+    return trimmed, saved
+
+
+# ── Google Antigravity (`agy` CLI & MCP config) ─────────────────────────────
+_ANTIGRAVITY_MODELS = [
+    "Gemini Helium (High)",
+    "Gemini Helium (Medium)",
+    "Gemini Neon (High)",
+    "Gemini Carbon (High)",
+    "Gemini Hydrogen (High)",
+    "Orchestrator (Neon)",
+]
+
+
+def _find_agy_binary():
+    for name in ("agy", "agy.cmd", "agy.exe"):
+        found = shutil.which(name)
+        if found:
+            return found
+    home = os.path.expanduser("~")
+    local = os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local")
+    appdata = os.environ.get("APPDATA") or os.path.join(home, "AppData", "Roaming")
+    candidates = [
+        os.path.join(local, "Programs", "Antigravity", "agy.exe"),
+        os.path.join(local, "Programs", "Antigravity", "resources", "bin", "agy.exe"),
+        os.path.join(home, ".local", "bin", "agy.exe"),
+        os.path.join(home, ".local", "bin", "agy"),
+        os.path.join(appdata, "npm", "agy.cmd"),
+        os.path.join(home, ".gemini", "antigravity", "bin", "agy.exe"),
+        os.path.join(home, ".gemini", "antigravity", "bin", "agy"),
+    ]
+    for c in candidates:
+        if os.path.isfile(c):
+            return c
+    return None
+
+
+def _antigravity_mcp_config_path():
+    return os.path.join(os.path.expanduser("~"), ".gemini", "antigravity", "mcp_config.json")
+
+
+def _get_antigravity_status():
+    bin_path = _find_agy_binary()
+    cfg_path = _antigravity_mcp_config_path()
+    configured = False
+    if os.path.isfile(cfg_path):
+        try:
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            srvs = (data or {}).get("mcpServers") or {}
+            configured = bool("zeroscript-blender" in srvs or "zeroscript-roblox" in srvs)
+        except Exception:
+            configured = False
+    return {
+        "ok": True,
+        "installed": bool(bin_path),
+        "binaryPath": bin_path or "",
+        "mcpConfigured": configured,
+        "mcpConfigPath": cfg_path,
+        "models": list(_ANTIGRAVITY_MODELS),
+    }
+
+
+def _install_antigravity_mcp():
+    cfg_path = _antigravity_mcp_config_path()
+    os.makedirs(os.path.dirname(cfg_path), exist_ok=True)
+    data = {}
+    if os.path.isfile(cfg_path):
+        try:
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                data = loaded
+        except Exception:
+            data = {}
+    servers = data.setdefault("mcpServers", {})
+    if not isinstance(servers, dict):
+        servers = {}
+        data["mcpServers"] = servers
+    py_exe = sys.executable or "python"
+    blender_script = os.path.join(HERE, "blender_mcp.py")
+    servers["zeroscript-blender"] = {
+        "command": py_exe,
+        "args": [blender_script],
+    }
+    bridge_script = os.path.join(HERE, "bridge.py")
+    if os.path.isfile(bridge_script):
+        servers["zeroscript-roblox"] = {
+            "command": py_exe,
+            "args": [bridge_script],
+        }
+    tmp = cfg_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+    os.replace(tmp, cfg_path)
+    return _get_antigravity_status()
+
+
+def _run_antigravity_turn(prompt_text, model_name, gemini_api_key="", max_tokens=2048):
+    agy_bin = _find_agy_binary()
+    if agy_bin:
+        cmd = [agy_bin, "-p", prompt_text, "--output-format", "json"]
+        if model_name and model_name.strip():
+            cmd.extend(["--model", model_name.strip()])
+        kw = {
+            "capture_output": True,
+            "text": True,
+            "timeout": 120,
+            "encoding": "utf-8",
+            "errors": "replace",
+        }
+        if os.name == "nt":
+            kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        proc = subprocess.run(cmd, **kw)
+        out = (proc.stdout or "").strip()
+        err = (proc.stderr or "").strip()
+        if proc.returncode != 0 and not out:
+            return {"ok": False, "error": f"Antigravity CLI error: {err or f'exit code {proc.returncode}'}"}
+        text_out = out
+        usage = {}
+        try:
+            parsed = json.loads(out)
+            if isinstance(parsed, dict):
+                text_out = str(
+                    parsed.get("result")
+                    or parsed.get("response")
+                    or parsed.get("text")
+                    or parsed.get("content")
+                    or parsed.get("message")
+                    or out
+                )
+                u = parsed.get("usage")
+                if isinstance(u, dict):
+                    pt = int(u.get("prompt_tokens") or u.get("input_tokens") or 0)
+                    ct = int(u.get("completion_tokens") or u.get("output_tokens") or 0)
+                    usage = {"prompt_tokens": pt, "completion_tokens": ct, "total_tokens": int(u.get("total_tokens") or (pt + ct))}
+        except Exception:
+            pass
+        if not usage:
+            pt = _estimate_tokens(prompt_text)
+            ct = _estimate_tokens(text_out)
+            usage = {"prompt_tokens": pt, "completion_tokens": ct, "total_tokens": pt + ct}
+        clean_text, fb_calls = macos_extras._extract_fallback_commands(text_out)
+        return {
+            "ok": True,
+            "content": clean_text,
+            "toolCalls": fb_calls,
+            "model": model_name or "Gemini Helium (High)",
+            "usage": usage,
+        }
+    if gemini_api_key:
+        gem_model = "gemini-2.5-pro" if any(k in (model_name or "").lower() for k in ("neon", "carbon", "orchestrator")) else "gemini-2.5-flash"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{gem_model}:generateContent"
+        payload = {
+            "contents": [{"role": "user", "parts": [{"text": prompt_text}]}],
+            "generationConfig": {"maxOutputTokens": int(max_tokens or 2048)},
+        }
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "x-goog-api-key": gemini_api_key.strip()},
+        )
+        with urllib.request.urlopen(req, timeout=90) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        parts = (((data.get("candidates") or [{}])[0]).get("content") or {}).get("parts") or []
+        raw_text = "\n".join(str(p.get("text") or "") for p in parts if isinstance(p, dict) and p.get("text"))
+        meta = data.get("usageMetadata") or {}
+        pt = int(meta.get("promptTokenCount") or _estimate_tokens(prompt_text))
+        ct = int(meta.get("candidatesTokenCount") or _estimate_tokens(raw_text))
+        clean_text, fb_calls = macos_extras._extract_fallback_commands(raw_text)
+        return {
+            "ok": True,
+            "content": clean_text,
+            "toolCalls": fb_calls,
+            "model": gem_model,
+            "usage": {"prompt_tokens": pt, "completion_tokens": ct, "total_tokens": int(meta.get("totalTokenCount") or (pt + ct))},
+        }
+    return {
+        "ok": False,
+        "error": (
+            "Antigravity CLI (agy) was not found on this PC. Install and sign in via https://antigravity.google, "
+            "or add a Google Gemini API key to your Antigravity profile in Studio Chat (✎)."
+        ),
+    }
+
+
 def _blender_live_summary():
     st = blender_mcp._read_live_state()
     return {
@@ -577,6 +964,12 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/blender/live":
             return self._send_json(200, blender_mcp.get_live_state())
 
+        if path == "/api/antigravity/status":
+            return self._send_json(200, _get_antigravity_status())
+
+        if path == "/api/tokens/usage":
+            return self._send_json(200, _get_token_summary())
+
         if path == "/api/settings":
             return self._send_json(200, {"ok": True, "settings": skills_manager.load_settings()})
 
@@ -843,8 +1236,49 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/blender/live":
             return self._send_json(200, blender_mcp.get_live_state())
 
+        if path == "/api/antigravity/status":
+            return self._send_json(200, _get_antigravity_status())
+
+        if path == "/api/tokens/usage":
+            return self._send_json(200, _get_token_summary())
+
         if path == "/api/blender/live/clear":
             return self._send_json(200, blender_mcp.clear_live_state())
+
+        if path == "/api/antigravity/install-mcp":
+            try:
+                return self._send_json(200, _install_antigravity_mcp())
+            except Exception as e:
+                return self._send_json(500, {"ok": False, "error": str(e)})
+
+        if path == "/api/tokens/config":
+            try:
+                with _token_lock:
+                    store = _load_token_store()
+                    cfg = store["config"]
+                    for k in ("tokenSaver", "enforceLimit"):
+                        if k in body:
+                            cfg[k] = bool(body[k])
+                    for k in ("dailyLimit", "weeklyLimit", "monthlyLimit"):
+                        if k in body:
+                            try:
+                                cfg[k] = max(1000, int(body[k]))
+                            except Exception:
+                                pass
+                    _save_token_store(store)
+                    return self._send_json(200, _get_token_summary(store))
+            except Exception as e:
+                return self._send_json(400, {"ok": False, "error": str(e)})
+
+        if path == "/api/tokens/reset":
+            try:
+                with _token_lock:
+                    store = _load_token_store()
+                    store["entries"] = []
+                    _save_token_store(store)
+                    return self._send_json(200, _get_token_summary(store))
+            except Exception as e:
+                return self._send_json(400, {"ok": False, "error": str(e)})
 
         if path == "/api/icons/data":
             import base64
@@ -925,8 +1359,55 @@ class AppHandler(BaseHTTPRequestHandler):
                 with _studio_lock:
                     st = {"place": _studio_cache["place"], "app": _studio_cache["app"]}
                 settings_obj = skills_manager.load_settings()
+                tok_summary = _get_token_summary()
+                tok_cfg = tok_summary.get("config") or _DEFAULT_TOKEN_CONFIG
+                token_saver = bool(tok_cfg.get("tokenSaver", True))
+                if tok_cfg.get("enforceLimit") and int(tok_summary.get("today") or 0) >= int(tok_cfg.get("dailyLimit") or 250000):
+                    return self._send_json(200, {
+                        "ok": False,
+                        "error": f"Daily token limit reached ({tok_summary['today']:,} / {tok_cfg['dailyLimit']:,}). Adjust your limit in the Token Usage tab.",
+                        "tokenSummary": tok_summary,
+                    })
                 pid = str(body.get("profileId") or "zeroscript-free")
+                kind = str(body.get("kind") or "").lower()
                 base_url = str(body.get("baseUrl") or "").strip()
+                raw_msgs = [m for m in (body.get("messages") or []) if isinstance(m, dict)]
+                trimmed_msgs, saved_est = _trim_messages_for_token_saver(raw_msgs, token_saver)
+                concise_note = " Be concise. Avoid repeating unchanged code; use minimal targeted edits and brief explanations." if token_saver else ""
+
+                if pid == "antigravity" or kind == "antigravity":
+                    req_model = str(body.get("model") or "Gemini Helium (High)").strip()
+                    has_images = any(bool(m.get("images")) for m in trimmed_msgs)
+                    use_blender = bool(body.get("useBlender") or body.get("useSculta")) or has_images or _prompt_wants_3d_model(trimmed_msgs)
+                    b_note = (
+                        " MANDATORY BUILT-IN BLENDER 3D MODE: Use blender_create_preset / blender_create_primitive / blender_run_python / blender_export_mesh."
+                        if use_blender else ""
+                    )
+                    prompt_lines = [
+                        f"You are ZeroScript powered by Google Antigravity. Roblox Studio connected: {bool(st.get('place'))}.{concise_note}{b_note}",
+                        "To run Luau in Studio emit ###LUA###\\n...\\n###END_LUA###. To invoke a Studio or Blender tool emit {\"command\":\"tool_name\",\"params\":{...}}.",
+                    ]
+                    if settings_obj.get("globalPrompt"):
+                        prompt_lines.append(str(settings_obj.get("globalPrompt")))
+                    for m in trimmed_msgs:
+                        r_lbl = str(m.get("role") or "user").upper()
+                        prompt_lines.append(f"[{r_lbl}]: {str(m.get('content') or '')}")
+                    full_p = "\n\n".join(prompt_lines)
+                    ag_res = _run_antigravity_turn(full_p, req_model, str(body.get("apiKey") or ""), 2048 if token_saver else 4096)
+                    if ag_res.get("ok"):
+                        u = ag_res.get("usage") or {}
+                        ag_res["tokenSummary"] = _record_token_usage(
+                            "antigravity",
+                            ag_res.get("model") or req_model,
+                            u.get("prompt_tokens") or 0,
+                            u.get("completion_tokens") or 0,
+                            u.get("total_tokens") or 0,
+                            saved_est,
+                        )
+                    else:
+                        ag_res["tokenSummary"] = tok_summary
+                    return self._send_json(200, ag_res)
+
                 if pid == "zeroscript-free" or not base_url:
                     tools_list = list(bridge.mgr.list_tools()) if getattr(bridge, "mgr", None) else []
                     existing_names = {str(t.get("name", "")) for t in tools_list}
@@ -943,7 +1424,9 @@ class AppHandler(BaseHTTPRequestHandler):
                             return 1
                         return 2
                     tools_list = sorted(tools_list, key=_tool_rank)
-                    raw_msgs = [m for m in (body.get("messages") or []) if isinstance(m, dict)]
+                    if token_saver and len(tools_list) > 24:
+                        saved_est += max(0, (len(tools_list) - 24) * 55)
+                    raw_msgs = trimmed_msgs
                     has_images = any(bool(m.get("images")) for m in raw_msgs)
                     use_blender = bool(body.get("useBlender") or body.get("useSculta")) or has_images or _prompt_wants_3d_model(raw_msgs)
                     mode = str(body.get("mode") or "agent").strip().lower()
@@ -962,7 +1445,7 @@ class AppHandler(BaseHTTPRequestHandler):
                         f"You are ZeroScript, an autonomous Roblox Studio AI coding & Blender 3D asset agent. "
                         f"Studio connected: {bool(st.get('place'))}. MCP tools available: {len(tools_list)}. "
                         f"Reasoning effort: {body.get('reasoningLevel') or settings_obj.get('reasoningLevel') or 'medium'}."
-                        f"{skill_note}{plan_note} "
+                        f"{skill_note}{plan_note}{concise_note} "
                         f"When building or editing in Roblox Studio, invoke the Roblox Studio or Blender 3D MCP tools directly, then finish with a clear 1-2 sentence completion summary."
                         f"{blender_note} "
                         f"{settings_obj.get('globalPrompt') or ''}"
@@ -1012,18 +1495,20 @@ class AppHandler(BaseHTTPRequestHandler):
                         req_model = "kilo-auto/free"
                     if has_images and req_model == "kilo-auto/free":
                         req_model = "nvidia/nemotron-3.5-super-vl:free"
-                    payload = {"model": req_model, "messages": msgs}
+                    payload = {"model": req_model, "messages": msgs, "max_tokens": 2048 if token_saver else 4096}
                     if body.get("useTools") is not False and tools_list:
+                        tool_cap = 24 if token_saver else 48
+                        desc_cap = 120 if token_saver else 240
                         payload["tools"] = [
                             {
                                 "type": "function",
                                 "function": {
                                     "name": t.get("name", ""),
-                                    "description": (t.get("description") or "")[:240],
+                                    "description": (t.get("description") or "")[:desc_cap],
                                     "parameters": t.get("inputSchema") or {"type": "object", "properties": {}},
                                 },
                             }
-                            for t in tools_list[:48]
+                            for t in tools_list[:tool_cap]
                             if t.get("name")
                         ]
                     kilo_headers = {
@@ -1088,21 +1573,36 @@ class AppHandler(BaseHTTPRequestHandler):
                     else:
                         clean_content = macos_extras.sanitize_reply_text(raw_content)
                     usage = data.get("usage") or {}
+                    pt = int(usage.get("prompt_tokens") or _estimate_tokens(json.dumps(msgs)))
+                    ct = int(usage.get("completion_tokens") or _estimate_tokens(clean_content))
+                    tt = int(usage.get("total_tokens") or (pt + ct))
+                    usage = {"prompt_tokens": pt, "completion_tokens": ct, "total_tokens": tt}
+                    used_model = data.get("model") or payload["model"]
+                    updated_tok = _record_token_usage("zeroscript-free", used_model, pt, ct, tt, saved_est)
                     return self._send_json(200, {
                         "ok": True,
                         "content": clean_content,
                         "toolCalls": tool_calls,
-                        "model": data.get("model") or payload["model"],
+                        "model": used_model,
                         "usage": usage,
+                        "tokenSummary": updated_tok,
                     })
+                body_trimmed = dict(body)
+                body_trimmed["messages"] = trimmed_msgs
                 res = macos_extras.send_chat_turn(
                     HERE,
-                    body,
+                    body_trimmed,
                     bridge.mgr.list_tools(),
                     skills_manager.list_skills(include_content=True),
-                    settings_obj.get("globalPrompt") or "",
+                    (settings_obj.get("globalPrompt") or "") + concise_note,
                     st,
                 )
+                if isinstance(res, dict) and res.get("ok"):
+                    u = res.get("usage") or {}
+                    pt = int(u.get("prompt_tokens") or u.get("input_tokens") or _estimate_tokens(json.dumps(trimmed_msgs)))
+                    ct = int(u.get("completion_tokens") or u.get("output_tokens") or _estimate_tokens(res.get("content") or res.get("text") or ""))
+                    tt = int(u.get("total_tokens") or (pt + ct))
+                    res["tokenSummary"] = _record_token_usage(pid, res.get("model") or body.get("model") or "custom", pt, ct, tt, saved_est)
                 return self._send_json(200, res)
             except Exception as e:
                 return self._send_json(400, {"ok": False, "error": str(e)})

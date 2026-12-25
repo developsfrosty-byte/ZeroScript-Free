@@ -66,6 +66,10 @@
     status: null,
     modalDepth: 0,
     updateInfo: null,
+    tokenSummary: null,
+    tokenPeriod: "daily",
+    antigravityStatus: null,
+    prevNonXmasTheme: "obsidian",
     icons: [],
     iconPack: "all",
     iconQuery: "",
@@ -356,9 +360,10 @@
     if (view === "toolkit") { loadIcons(); loadModules(); loadMemory(); renderVfxCode(); renderBlenderCode(); syncBlenderStatus(); }
     if (view === "blender-live") { initLive3dCanvas(); startLive3dPolling(); }
     else { stopLive3dPolling(); }
+    if (view === "tokens") loadTokenUsage();
     if (view === "audiolab") loadAudioLab();
     if (view === "activity") loadActivityAndLogs();
-    if (view === "connections") loadConnections();
+    if (view === "connections") { loadConnections(); loadAntigravityStatus(); }
     if (view === "chat") loadChatProfiles();
     if (view === "settings") loadSettings();
   }
@@ -591,6 +596,7 @@
     if ($("#crp-thumb")) $("#crp-thumb").style.left = `${Math.min(95, Math.max(5, pct))}%`;
     if ($("#chat-think-lbl")) $("#chat-think-lbl").textContent = label;
     if ($("#chat-think-fill")) $("#chat-think-fill").style.width = `${Math.max(15, pct)}%`;
+    if ($("#chat-think-thumb")) $("#chat-think-thumb").style.left = `${Math.min(95, Math.max(8, pct))}%`;
     if ($("#chat-reasoning-pick")) $("#chat-reasoning-pick").value = lvl;
     $$("[data-reason-val]").forEach((b) => b.classList.toggle("active", b.dataset.reasonVal === lvl));
   }
@@ -609,8 +615,29 @@
   // ── Christmas Falling Snow Engine ───────────────────────────────────
   let snowRaf = null;
   let snowflakes = [];
+  function buildChristmasLights() {
+    const strip = $("#xmas-lights");
+    if (!strip || strip.dataset.built === "1") return;
+    strip.dataset.built = "1";
+    const colors = ["red", "gold", "green", "ice"];
+    const count = Math.max(18, Math.min(44, Math.floor(window.innerWidth / 34)));
+    strip.innerHTML = Array.from({ length: count }, (_, i) => {
+      const c = colors[i % colors.length];
+      const delay = ((i * 0.27) % 2.2).toFixed(2);
+      const dur = (1.7 + (i % 5) * 0.28).toFixed(2);
+      return `<span class="xmas-bulb ${c}" style="animation-delay:${delay}s;animation-duration:${dur}s"></span>`;
+    }).join("");
+  }
+
   function syncChristmasSnow(theme) {
     const canvas = $("#snow-canvas");
+    const xBtn = $("#btn-xmas-toggle");
+    if (xBtn) xBtn.classList.toggle("active", theme === "christmas");
+    if (theme === "christmas") {
+      buildChristmasLights();
+    } else if (theme) {
+      state.prevNonXmasTheme = theme;
+    }
     if (!canvas) return;
     if (theme !== "christmas") {
       if (snowRaf) { cancelAnimationFrame(snowRaf); snowRaf = null; }
@@ -623,14 +650,19 @@
     };
     resize();
     if (!snowflakes.length) {
-      snowflakes = Array.from({ length: 65 }, () => ({
-        x: Math.random() * canvas.width,
-        y: Math.random() * canvas.height,
-        r: 1.2 + Math.random() * 2.6,
-        vy: 0.55 + Math.random() * 1.15,
-        vx: (Math.random() - 0.5) * 0.45,
-        a: 0.35 + Math.random() * 0.55,
-      }));
+      snowflakes = Array.from({ length: 85 }, () => {
+        const spark = Math.random() < 0.18;
+        return {
+          x: Math.random() * canvas.width,
+          y: Math.random() * canvas.height,
+          r: spark ? (1.8 + Math.random() * 2.2) : (1.1 + Math.random() * 2.8),
+          vy: 0.45 + Math.random() * 1.15,
+          vx: (Math.random() - 0.5) * 0.45,
+          a: 0.35 + Math.random() * 0.55,
+          phase: Math.random() * Math.PI * 2,
+          tint: spark ? (Math.random() < 0.5 ? "255,223,128" : "186,230,253") : "255,255,255",
+        };
+      });
     }
     if (snowRaf) return;
     const tick = () => {
@@ -642,14 +674,21 @@
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       for (const f of snowflakes) {
         f.y += f.vy;
-        f.x += f.vx + Math.sin(f.y * 0.012) * 0.25;
-        if (f.y > canvas.height + 6) { f.y = -6; f.x = Math.random() * canvas.width; }
-        if (f.x < -6) f.x = canvas.width + 6;
-        if (f.x > canvas.width + 6) f.x = -6;
+        f.phase += 0.014;
+        f.x += f.vx + Math.sin(f.phase) * 0.38;
+        if (f.y > canvas.height + 8) { f.y = -8; f.x = Math.random() * canvas.width; }
+        if (f.x < -8) f.x = canvas.width + 8;
+        if (f.x > canvas.width + 8) f.x = -8;
+        ctx.save();
         ctx.beginPath();
         ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(255,255,255,${f.a})`;
+        ctx.fillStyle = `rgba(${f.tint},${f.a})`;
+        if (f.r > 2.2 || f.tint !== "255,255,255") {
+          ctx.shadowBlur = 7;
+          ctx.shadowColor = `rgba(${f.tint},0.7)`;
+        }
         ctx.fill();
+        ctx.restore();
       }
       snowRaf = requestAnimationFrame(tick);
     };
@@ -1529,13 +1568,229 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     ],
   };
 
+  const ANTIGRAVITY_PROFILE = {
+    id: "antigravity",
+    name: "Antigravity",
+    kind: "antigravity",
+    models: [
+      "Gemini Helium (High)",
+      "Gemini Helium (Medium)",
+      "Gemini Neon (High)",
+      "Gemini Carbon (High)",
+      "Gemini Hydrogen (High)",
+      "Orchestrator (Neon)",
+    ],
+  };
+
+  function shortModelLabel(model) {
+    const m = String(model || "").trim();
+    if (!m) return "Default";
+    return m.replace(":free", "").replace("kilo-auto/free", "Free Auto").replace("Gemini ", "").split("/").pop();
+  }
+
+  function syncQuickModelPill() {
+    const pSel = $("#chat-profile-select");
+    const mSel = $("#chat-model-select");
+    const pid = (pSel && pSel.value) || "zeroscript-free";
+    const prof = state.chatProfiles.find((p) => p.id === pid) || FREE_PROFILE;
+    const mdl = (mSel && mSel.value) || (prof.models && prof.models[0]) || "kilo-auto/free";
+    const pEl = $("#qms-provider");
+    const mEl = $("#qms-model");
+    if (pEl) pEl.textContent = String(prof.name || "AI").replace("ZeroScript Free", "ZeroScript");
+    if (mEl) mEl.textContent = shortModelLabel(mdl);
+    if ($("#crp-model-name")) $("#crp-model-name").textContent = `${prof.name} · ${shortModelLabel(mdl)}`;
+  }
+
+  function renderQuickModelSwitcher() {
+    const pop = $("#quick-model-popover");
+    if (!pop) return;
+    const curPid = ($("#chat-profile-select") && $("#chat-profile-select").value) || "zeroscript-free";
+    const curModel = ($("#chat-model-select") && $("#chat-model-select").value) || "";
+    const parts = [];
+    for (const p of state.chatProfiles) {
+      const badge = p.id === "antigravity"
+        ? (state.antigravityStatus && state.antigravityStatus.installed ? "CLI Ready" : "API / Setup")
+        : p.id === "zeroscript-free" ? "Free" : "API";
+      parts.push(`<div class="qms-group-lbl">${esc(p.name)} · ${esc(badge)}</div>`);
+      const ms = (p.models && p.models.length) ? p.models : ["default"];
+      for (const m of ms) {
+        const active = p.id === curPid && m === curModel;
+        parts.push(
+          `<button type="button" class="qms-item ${active ? "active" : ""}" data-qms-pid="${esc(p.id)}" data-qms-model="${esc(m)}">` +
+          `<span>${esc(shortModelLabel(m))}</span>` +
+          `<span class="qms-item-sub">${active ? "Active" : ""}</span>` +
+          `</button>`
+        );
+      }
+    }
+    const quickWeb = ["gemini", "chatgpt", "claude", "deepseek", "grok", "perplexity"];
+    parts.push(`<div class="qms-group-lbl">Open Web Provider In-App</div>`);
+    for (const wid of quickWeb) {
+      const wp = PROVIDERS.find((x) => x.id === wid);
+      if (!wp) continue;
+      parts.push(
+        `<button type="button" class="qms-item" data-qms-web="${esc(wp.id)}">` +
+        `<span>${esc(wp.name)}</span><span class="qms-item-sub">Open ↗</span></button>`
+      );
+    }
+    pop.innerHTML = parts.join("");
+    pop.querySelectorAll("[data-qms-pid]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const pid = btn.dataset.qmsPid;
+        const mdl = btn.dataset.qmsModel;
+        state.chatSelectedProfile = pid;
+        const pSel = $("#chat-profile-select");
+        if (pSel) pSel.value = pid;
+        syncChatModels();
+        const mSel = $("#chat-model-select");
+        if (mSel) mSel.value = mdl;
+        syncQuickModelPill();
+        pop.classList.add("hidden");
+        toast(`Switched to ${shortModelLabel(mdl)}`);
+      });
+    });
+    pop.querySelectorAll("[data-qms-web]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        pop.classList.add("hidden");
+        switchView("workspace");
+        openProviderTab(btn.dataset.qmsWeb);
+      });
+    });
+  }
+
+  async function loadAntigravityStatus() {
+    try {
+      const st = await api("/api/antigravity/status");
+      state.antigravityStatus = st;
+      const el = $("#ag-mcp-status");
+      const btn = $("#btn-conn-add-antigravity");
+      if (el) {
+        if (st && st.installed) {
+          el.textContent = st.mcpConfigured
+            ? "agy CLI detected · MCP connected to ZeroScript"
+            : "agy CLI detected · Click to connect Roblox & Blender MCP";
+        } else {
+          el.textContent = st && st.mcpConfigured
+            ? "MCP configured · Install agy CLI or add Gemini API key for chat"
+            : "agy CLI not found yet · Click Connect to register MCP config";
+        }
+      }
+      if (btn) btn.textContent = st && st.mcpConfigured ? "Reconnect MCP" : "Connect Antigravity";
+      renderQuickModelSwitcher();
+    } catch {}
+  }
+
+  function fmtTokens(n) {
+    const v = Number(n || 0);
+    if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
+    if (v >= 1_000) return `${(v / 1_000).toFixed(1)}k`;
+    return String(Math.round(v));
+  }
+
+  function syncComposerTokenPill(summary) {
+    if (!summary) return;
+    const cfg = summary.config || {};
+    const today = Number(summary.today || 0);
+    const limit = Math.max(1000, Number(cfg.dailyLimit || 250000));
+    const pct = Math.min(999, Math.round((today / limit) * 100));
+    const txt = $("#composer-tok-txt");
+    const fill = $("#composer-tok-fill");
+    const saver = $("#composer-saver-tag");
+    const badge = $("#nav-tokens-badge");
+    if (txt) txt.textContent = `${fmtTokens(today)} / ${fmtTokens(limit)} · ${pct}%`;
+    if (fill) {
+      fill.style.width = `${Math.min(100, pct)}%`;
+      fill.className = "tok-mini-fill" + (pct >= 95 ? " crit" : pct >= 75 ? " warn" : "");
+    }
+    if (saver) {
+      const on = cfg.tokenSaver !== false;
+      saver.textContent = on ? "⚡ Saver" : "Saver OFF";
+      saver.classList.toggle("off", !on);
+    }
+    if (badge) badge.textContent = `${pct}%`;
+  }
+
+  function renderTokenUsage() {
+    const s = state.tokenSummary;
+    if (!s) return;
+    const cfg = s.config || {};
+    const dLim = Math.max(1000, Number(cfg.dailyLimit || 250000));
+    const wLim = Math.max(1000, Number(cfg.weeklyLimit || 1500000));
+    const mLim = Math.max(1000, Number(cfg.monthlyLimit || 5000000));
+    const setKpi = (valId, subId, barId, used, lim) => {
+      const pct = Math.min(100, Math.round((used / lim) * 100));
+      if ($(valId)) $(valId).textContent = fmtTokens(used);
+      if ($(subId)) $(subId).textContent = `of ${fmtTokens(lim)} limit (${pct}%)`;
+      const bar = $(barId);
+      if (bar) {
+        bar.style.width = `${pct}%`;
+        bar.className = "tok-progress-fill" + (pct >= 95 ? " crit" : pct >= 75 ? " warn" : "");
+      }
+    };
+    setKpi("#tok-today-val", "#tok-today-sub", "#tok-today-bar", Number(s.today || 0), dLim);
+    setKpi("#tok-week-val", "#tok-week-sub", "#tok-week-bar", Number(s.week || 0), wLim);
+    setKpi("#tok-month-val", "#tok-month-sub", "#tok-month-bar", Number(s.month || 0), mLim);
+    if ($("#tok-saved-val")) $("#tok-saved-val").textContent = fmtTokens(s.savedTotal || 0);
+    if ($("#tok-req-count")) $("#tok-req-count").textContent = `${s.totalRequests || 0} requests`;
+    if ($("#tok-saver-toggle")) $("#tok-saver-toggle").checked = cfg.tokenSaver !== false;
+    if ($("#tok-enforce-toggle")) $("#tok-enforce-toggle").checked = !!cfg.enforceLimit;
+    if ($("#tok-daily-limit")) $("#tok-daily-limit").value = String(dLim);
+    if ($("#tok-weekly-limit")) $("#tok-weekly-limit").value = String(wLim);
+    if ($("#tok-monthly-limit")) $("#tok-monthly-limit").value = String(mLim);
+
+    const period = state.tokenPeriod || "daily";
+    const series = period === "weekly" ? (s.weeklySeries || []) : period === "monthly" ? (s.monthlySeries || []) : (s.dailySeries || []);
+    const title = period === "weekly" ? "Weekly Usage (Last 8 Weeks)" : period === "monthly" ? "Monthly Usage (Last 6 Months)" : "Daily Usage (Last 14 Days)";
+    if ($("#tok-chart-title")) $("#tok-chart-title").textContent = title;
+    const sumSer = series.reduce((a, b) => a + Number(b.tokens || 0), 0);
+    if ($("#tok-chart-total")) $("#tok-chart-total").textContent = `${fmtTokens(sumSer)} tokens`;
+    const maxVal = Math.max(1, ...series.map((x) => Number(x.tokens || 0)));
+    const chartEl = $("#tokens-chart");
+    if (chartEl) {
+      chartEl.innerHTML = series.map((item) => {
+        const tok = Number(item.tokens || 0);
+        const h = tok > 0 ? Math.max(4, Math.round((tok / maxVal) * 100)) : 2;
+        return `<div class="tok-bar-col" title="${esc(item.label)}: ${tok.toLocaleString()} tokens (${Number(item.saved || 0).toLocaleString()} saved)">` +
+          `<div class="tok-bar-val">${tok > 0 ? fmtTokens(tok) : ""}</div>` +
+          `<div class="tok-bar-track"><div class="tok-bar-fill" style="height:${h}%"></div></div>` +
+          `<div class="tok-bar-lbl">${esc(item.label || "")}</div></div>`;
+      }).join("");
+    }
+
+    const tbody = $("#tokens-model-table");
+    const rows = s.byModel || [];
+    const grand = Math.max(1, rows.reduce((a, r) => a + Number(r.totalTokens || 0), 0));
+    if (tbody) {
+      if (!rows.length) {
+        tbody.innerHTML = `<tr><td colspan="4" class="muted" style="text-align:center;padding:18px;">No token usage recorded yet. Start chatting in Studio Chat!</td></tr>`;
+      } else {
+        tbody.innerHTML = rows.map((r) => {
+          const share = Math.round((Number(r.totalTokens || 0) / grand) * 100);
+          return `<tr><td><strong>${esc(shortModelLabel(r.model))}</strong><div class="muted" style="font-size:10.5px;">${esc(r.provider)}</div></td>` +
+            `<td>${r.requests || 0}</td><td>${fmtTokens(r.totalTokens || 0)}</td><td>${share}%</td></tr>`;
+        }).join("");
+      }
+    }
+    syncComposerTokenPill(s);
+  }
+
+  async function loadTokenUsage() {
+    try {
+      const res = await api("/api/tokens/usage");
+      if (res && res.ok !== false) {
+        state.tokenSummary = res;
+        renderTokenUsage();
+      }
+    } catch {}
+  }
+
   async function loadChatProfiles() {
     let custom = [];
     try {
       const res = await api("/api/chat/profiles");
       custom = Array.isArray(res.profiles) ? res.profiles : [];
     } catch {}
-    state.chatProfiles = [FREE_PROFILE, ...custom];
+    state.chatProfiles = [FREE_PROFILE, ANTIGRAVITY_PROFILE, ...custom];
     if (!state.chatSelectedProfile) state.chatSelectedProfile = "zeroscript-free";
     const sel = $("#chat-profile-select");
     if (sel) {
@@ -1544,6 +1799,8 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
         .join("");
     }
     syncChatModels();
+    syncQuickModelPill();
+    renderQuickModelSwitcher();
   }
 
   function syncChatModels() {
@@ -1554,6 +1811,7 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     if (mSel) {
       mSel.innerHTML = models.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("");
     }
+    syncQuickModelPill();
   }
 
   function setBlenderMode(on) {
@@ -1772,21 +2030,29 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
       for (let step = 0; step < 8; step++) {
         const selPid = $("#chat-profile-select")?.value || "zeroscript-free";
         const isFree = selPid === "zeroscript-free";
+        const isAg = selPid === "antigravity";
         const r = await api("/api/chat/turn", {
           profileId: selPid,
           baseUrl: isFree ? "https://api.kilo.ai/api/gateway" : undefined,
           apiKey: isFree ? "anonymous" : undefined,
-          kind: isFree ? "openai" : undefined,
-          model: $("#chat-model-select")?.value || "kilo-auto/free",
+          kind: isAg ? "antigravity" : isFree ? "openai" : undefined,
+          model: $("#chat-model-select")?.value || (isAg ? "Gemini Helium (High)" : "kilo-auto/free"),
           mode,
           useTools: state.fullAutonomy && mode !== "ask",
           useBlender,
           reasoningLevel: state.reasoningLevel,
           messages: apiMessages,
         });
+        if (r && r.tokenSummary) {
+          state.tokenSummary = r.tokenSummary;
+          syncComposerTokenPill(r.tokenSummary);
+          if (state.view === "tokens") renderTokenUsage();
+        }
         if (!r || r.ok === false) {
           const rawErr = String((r && r.error) || "");
-          if (/FREE_LIMIT|402|429|rate.?limit/i.test(rawErr)) {
+          if (/Daily token limit reached/i.test(rawErr)) {
+            aiMsg.content = rawErr;
+          } else if (/FREE_LIMIT|402|429|rate.?limit/i.test(rawErr)) {
             aiMsg.content = "Free relay cooldown. Wait a moment and retry, or click ✎ below to add a free API key (Groq / OpenRouter / Gemini), or use Web Providers in the sidebar.";
           } else {
             aiMsg.content = rawErr || "Could not reach AI endpoint. Check internet or configure a custom API key (✎).";
@@ -2334,6 +2600,89 @@ icon.Parent = btn`;
     if ($("#blender-format")) $("#blender-format").addEventListener("change", renderBlenderCode);
     $("#btn-blender-connect").addEventListener("click", connectBlenderMcp);
     if ($("#btn-conn-add-blender")) $("#btn-conn-add-blender").addEventListener("click", connectBlenderMcp);
+    if ($("#btn-conn-add-antigravity")) {
+      $("#btn-conn-add-antigravity").addEventListener("click", async () => {
+        try {
+          const res = await api("/api/antigravity/install-mcp", {});
+          state.antigravityStatus = res;
+          toast(res && res.ok ? "Connected ZeroScript MCP to Google Antigravity!" : ((res && res.error) || "Could not configure Antigravity MCP"));
+          loadAntigravityStatus();
+        } catch (e) {
+          toast("Antigravity setup failed");
+        }
+      });
+    }
+    if ($("#btn-xmas-toggle")) {
+      $("#btn-xmas-toggle").addEventListener("click", () => {
+        const cur = document.documentElement.dataset.theme;
+        const next = cur === "christmas" ? (state.prevNonXmasTheme || "obsidian") : "christmas";
+        applyTheme(next);
+        localStorage.setItem("zs_theme", next);
+        toast(next === "christmas" ? "🎄 Christmas theme enabled!" : "Christmas theme turned off");
+      });
+    }
+    if ($("#btn-quick-model-switch")) {
+      $("#btn-quick-model-switch").addEventListener("click", (e) => {
+        e.stopPropagation();
+        const pop = $("#quick-model-popover");
+        if (!pop) return;
+        renderQuickModelSwitcher();
+        pop.classList.toggle("hidden");
+      });
+      document.addEventListener("click", (e) => {
+        const pop = $("#quick-model-popover");
+        if (pop && !pop.classList.contains("hidden") && !e.target.closest(".qms-anchor")) {
+          pop.classList.add("hidden");
+        }
+      });
+    }
+    if ($("#composer-token-pill")) {
+      $("#composer-token-pill").addEventListener("click", () => switchView("tokens"));
+    }
+    $$("[data-tok-period]").forEach((b) => {
+      b.addEventListener("click", () => {
+        state.tokenPeriod = b.dataset.tokPeriod;
+        $$("[data-tok-period]").forEach((x) => x.classList.toggle("active", x === b));
+        renderTokenUsage();
+      });
+    });
+    if ($("#btn-tok-refresh")) $("#btn-tok-refresh").addEventListener("click", loadTokenUsage);
+    if ($("#btn-tok-save")) {
+      $("#btn-tok-save").addEventListener("click", async () => {
+        const res = await api("/api/tokens/config", {
+          tokenSaver: !!($("#tok-saver-toggle") && $("#tok-saver-toggle").checked),
+          enforceLimit: !!($("#tok-enforce-toggle") && $("#tok-enforce-toggle").checked),
+          dailyLimit: Number($("#tok-daily-limit")?.value || 250000),
+          weeklyLimit: Number($("#tok-weekly-limit")?.value || 1500000),
+          monthlyLimit: Number($("#tok-monthly-limit")?.value || 5000000),
+        });
+        if (res && res.ok !== false) {
+          state.tokenSummary = res;
+          renderTokenUsage();
+          toast("Token Saver & limits saved");
+        }
+      });
+    }
+    if ($("#tok-saver-toggle")) {
+      $("#tok-saver-toggle").addEventListener("change", async () => {
+        const res = await api("/api/tokens/config", { tokenSaver: $("#tok-saver-toggle").checked });
+        if (res && res.ok !== false) {
+          state.tokenSummary = res;
+          syncComposerTokenPill(res);
+          toast($("#tok-saver-toggle").checked ? "⚡ Token Saver ON" : "Token Saver OFF");
+        }
+      });
+    }
+    if ($("#btn-tok-reset")) {
+      $("#btn-tok-reset").addEventListener("click", async () => {
+        const res = await api("/api/tokens/reset", {});
+        if (res && res.ok !== false) {
+          state.tokenSummary = res;
+          renderTokenUsage();
+          toast("Token usage history cleared");
+        }
+      });
+    }
     $("#btn-blender-remove").addEventListener("click", async () => {
       await api("/api/servers/remove", { id: "blender" });
       toast("Disabled Blender 3D MCP");
@@ -2635,6 +2984,8 @@ icon.Parent = btn`;
   loadSettings();
   loadAuthStatus();
   loadChatProfiles();
+  loadTokenUsage();
+  loadAntigravityStatus();
   refreshStatus();
   setInterval(refreshStatus, 5000);
   setTimeout(() => checkForUpdates({ manual: false }), 5000);

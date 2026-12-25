@@ -1121,6 +1121,36 @@ impl Service {
                     &json!({}),
                 )
             }
+            "/api/antigravity/status" => Ok(get_antigravity_status()),
+            "/api/antigravity/install-mcp" => install_antigravity_mcp(&self.root),
+            "/api/tokens/usage" => Ok(get_token_summary(&self.root)),
+            "/api/tokens/config" => {
+                let path = self.root.join("token_usage.json");
+                let mut store = load_token_store(&path);
+                if let Some(cfg) = store["config"].as_object_mut() {
+                    for k in ["tokenSaver", "enforceLimit"] {
+                        if let Some(v) = body[k].as_bool() {
+                            cfg.insert(k.to_string(), json!(v));
+                        }
+                    }
+                    for k in ["dailyLimit", "weeklyLimit", "monthlyLimit"] {
+                        if let Some(v) = body[k].as_u64() {
+                            cfg.insert(k.to_string(), json!(v.max(1000)));
+                        } else if let Some(s) = body[k].as_str().and_then(|s| s.parse::<u64>().ok()) {
+                            cfg.insert(k.to_string(), json!(s.max(1000)));
+                        }
+                    }
+                }
+                atomic_json(path, &store)?;
+                Ok(build_token_summary(&store))
+            }
+            "/api/tokens/reset" => {
+                let path = self.root.join("token_usage.json");
+                let mut store = load_token_store(&path);
+                store["entries"] = json!([]);
+                atomic_json(path, &store)?;
+                Ok(build_token_summary(&store))
+            }
             "/api/diagnostics" => {
                 let online = self.online.load(Ordering::Relaxed);
                 let health = self.health().await;
@@ -1274,11 +1304,82 @@ impl Service {
                 Ok(json!({"ok": true, "models": models}))
             }
             "/api/chat/turn" => {
+                let tok_summary = get_token_summary(&self.root);
+                let token_saver = tok_summary["config"]["tokenSaver"].as_bool().unwrap_or(true);
+                let enforce_limit = tok_summary["config"]["enforceLimit"].as_bool().unwrap_or(false);
+                let daily_limit = tok_summary["config"]["dailyLimit"].as_u64().unwrap_or(250_000);
+                let today_used = tok_summary["today"].as_u64().unwrap_or(0);
+                if enforce_limit && today_used >= daily_limit {
+                    return Ok(json!({
+                        "ok": false,
+                        "error": format!("Daily token limit reached ({today_used} / {daily_limit}). Adjust your limit in the Token Usage tab."),
+                        "tokenSummary": tok_summary
+                    }));
+                }
+
                 let cfg = read_json(self.root.join("chat_config.json"));
                 let pid = body["profileId"].as_str().unwrap_or(cfg["activeProfileId"].as_str().unwrap_or("zeroscript-free"));
                 let saved = cfg["profiles"].as_array().and_then(|a| a.iter().find(|x| x["id"] == pid));
                 let kind = body["kind"].as_str().or_else(|| saved.and_then(|p| p["kind"].as_str())).unwrap_or("openai");
                 let raw_base = body["baseUrl"].as_str().or_else(|| saved.and_then(|p| p["baseUrl"].as_str())).unwrap_or("");
+                let raw_messages = body["messages"].as_array().cloned().unwrap_or_default();
+                let (messages, mut saved_est) = trim_messages_for_token_saver(&raw_messages, token_saver);
+                let concise_note = if token_saver {
+                    "\nBe concise. Avoid repeating unchanged code; output minimal targeted edits and brief explanations."
+                } else {
+                    ""
+                };
+
+                if pid == "antigravity" || kind == "antigravity" {
+                    let ag_model = body["model"]
+                        .as_str()
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or("Gemini Helium (High)");
+                    let ag_key = body["apiKey"]
+                        .as_str()
+                        .or_else(|| saved.and_then(|p| p["apiKey"].as_str()))
+                        .unwrap_or("");
+                    let studio = self.studio.read().await.clone();
+                    let studio_place = studio["place"].as_bool().unwrap_or(false);
+                    let settings = read_json(self.root.join("app_settings.json"));
+                    let base_prompt = settings["globalPrompt"].as_str().unwrap_or("");
+                    let has_images = messages.iter().any(|m| {
+                        m["images"].as_array().map(|a| !a.is_empty()).unwrap_or(false)
+                    });
+                    let wants_3d = messages.iter().rev().find(|m| m["role"] == "user").and_then(|m| m["content"].as_str()).map(prompt_wants_3d_model).unwrap_or(false);
+                    let b_note = if body["useBlender"].as_bool().unwrap_or(false) || has_images || wants_3d {
+                        "\nMANDATORY BUILT-IN BLENDER 3D MODE: Use blender_create_preset / blender_create_primitive / blender_run_python / blender_export_mesh."
+                    } else {
+                        ""
+                    };
+                    let mut prompt_lines = vec![
+                        format!("You are ZeroScript powered by Google Antigravity. Roblox Studio connected: {studio_place}.{concise_note}{b_note}"),
+                        "To run Luau in Studio emit ###LUA###\n...\n###END_LUA###. To invoke a Studio or Blender tool emit {\"command\":\"tool_name\",\"params\":{...}}.".to_string(),
+                    ];
+                    if !base_prompt.trim().is_empty() {
+                        prompt_lines.push(base_prompt.to_string());
+                    }
+                    for m in &messages {
+                        let r_lbl = m["role"].as_str().unwrap_or("user").to_ascii_uppercase();
+                        let txt = m["content"].as_str().unwrap_or("");
+                        prompt_lines.push(format!("[{r_lbl}]: {txt}"));
+                    }
+                    let full_p = prompt_lines.join("\n\n");
+                    let max_out = if token_saver { 2048u64 } else { 4096u64 };
+                    let mut ag_res = run_antigravity_turn(&full_p, ag_model, ag_key, max_out).await;
+                    if ag_res["ok"] == true {
+                        let pt = ag_res["usage"]["prompt_tokens"].as_u64().unwrap_or_else(|| estimate_tokens(&full_p));
+                        let ct = ag_res["usage"]["completion_tokens"].as_u64().unwrap_or_else(|| estimate_tokens(ag_res["text"].as_str().unwrap_or("")));
+                        let tt = ag_res["usage"]["total_tokens"].as_u64().unwrap_or(pt + ct);
+                        let used_m = ag_res["model"].as_str().unwrap_or(ag_model).to_string();
+                        let updated = record_token_usage(&self.root, "antigravity", &used_m, pt, ct, tt, saved_est);
+                        ag_res["tokenSummary"] = updated;
+                    } else {
+                        ag_res["tokenSummary"] = tok_summary;
+                    }
+                    return Ok(ag_res);
+                }
+
                 let use_free = pid == "zeroscript-free" || raw_base.trim().is_empty();
                 let base_url = if use_free {
                     "https://api.kilo.ai/api/gateway"
@@ -1313,7 +1414,6 @@ impl Service {
                     .as_str()
                     .or_else(|| settings["reasoningLevel"].as_str())
                     .unwrap_or("medium");
-                let messages = body["messages"].as_array().cloned().unwrap_or_default();
                 let has_images = messages.iter().any(|m| {
                     m["images"].as_array().map(|a| !a.is_empty()).unwrap_or(false)
                 });
@@ -1333,15 +1433,44 @@ impl Service {
                 } else {
                     "\nAlways finish tool-assisted tasks with a concise 1-2 sentence completion summary."
                 };
-                let full_prompt = format!("{base_prompt}\nReasoning effort: {reasoning}.{plan_note}{blender_note}");
+                let full_prompt = format!("{base_prompt}\nReasoning effort: {reasoning}.{plan_note}{concise_note}{blender_note}");
                 let sys_skills: Vec<Value> = if use_free { vec![] } else { skills };
                 let sys = crate::chat::build_system_prompt(studio_app, studio_place, mcp_tools.len(), &sys_skills, &full_prompt, use_tools);
-                let tool_specs = if use_tools {
+                let mut tool_specs = if use_tools {
                     crate::chat::build_tool_specs(&mcp_tools)
                 } else {
                     vec![]
                 };
-                crate::chat::send_turn(kind, base_url, api_key, model, &sys, &messages, &tool_specs).await
+                if token_saver && tool_specs.len() > 24 {
+                    saved_est += ((tool_specs.len() - 24) as u64) * 55;
+                    tool_specs.truncate(24);
+                }
+                if token_saver {
+                    for ts in &mut tool_specs {
+                        if let Some(d) = ts["description"].as_str() {
+                            if d.len() > 120 {
+                                let clipped: String = d.chars().take(120).collect();
+                                ts["description"] = json!(clipped);
+                            }
+                        }
+                    }
+                }
+                let max_out = if token_saver { Some(2048u64) } else { Some(4096u64) };
+                let mut res = crate::chat::send_turn(kind, base_url, api_key, model, &sys, &messages, &tool_specs, max_out).await?;
+                if res["ok"] == true {
+                    let pt = res["usage"]["prompt_tokens"]
+                        .as_u64()
+                        .unwrap_or_else(|| estimate_tokens(&sys) + messages.iter().map(|m| estimate_tokens(m["content"].as_str().unwrap_or(""))).sum::<u64>());
+                    let ct = res["usage"]["completion_tokens"]
+                        .as_u64()
+                        .unwrap_or_else(|| estimate_tokens(res["text"].as_str().unwrap_or("")));
+                    let tt = res["usage"]["total_tokens"].as_u64().unwrap_or(pt + ct);
+                    let used_m = res["model"].as_str().unwrap_or(model).to_string();
+                    let updated = record_token_usage(&self.root, pid, &used_m, pt, ct, tt, saved_est);
+                    res["usage"] = json!({ "prompt_tokens": pt, "completion_tokens": ct, "total_tokens": tt });
+                    res["tokenSummary"] = updated;
+                }
+                Ok(res)
             }
             "/api/chat/tool" => {
                 let name = body["name"].as_str().or_else(|| body["tool"].as_str()).unwrap_or("").trim();
@@ -1911,4 +2040,498 @@ fn run_blender_py(root: &Path, expr: &str, input_json: &Value) -> Result<Value, 
         return Err(format!("blender_mcp failed: {}", stderr.trim()));
     }
     serde_json::from_str(stdout.trim()).map_err(|e| format!("Invalid blender_mcp JSON: {e}"))
+}
+
+// ── Token Usage Tracking & Token Saver (pure stdlib UTC civil dates) ────────
+
+const ANTIGRAVITY_MODELS: &[&str] = &[
+    "Gemini Helium (High)",
+    "Gemini Helium (Medium)",
+    "Gemini Neon (High)",
+    "Gemini Carbon (High)",
+    "Gemini Hydrogen (High)",
+    "Orchestrator (Neon)",
+];
+
+fn estimate_tokens(text: &str) -> u64 {
+    if text.is_empty() {
+        0
+    } else {
+        ((text.len() as u64) + 3) / 4
+    }
+}
+
+fn days_to_ymd(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = if m <= 2 { y + 1 } else { y };
+    (y, m, d)
+}
+
+fn ymd_to_days(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let mp = if m > 2 { m - 3 } else { m + 9 } as u64;
+    let doy = (153 * mp + 2) / 5 + d as u64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe as i64 - 719_468
+}
+
+fn parse_ymd_days(s: &str) -> Option<i64> {
+    let mut parts = s.split('-');
+    let y: i64 = parts.next()?.parse().ok()?;
+    let m: u32 = parts.next()?.parse().ok()?;
+    let d: u32 = parts.next()?.parse().ok()?;
+    Some(ymd_to_days(y, m, d))
+}
+
+fn today_unix_days() -> i64 {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    secs / 86_400
+}
+
+fn format_days_ymd(days: i64) -> String {
+    let (y, m, d) = days_to_ymd(days);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+fn short_month(m: u32) -> &'static str {
+    match m {
+        1 => "Jan", 2 => "Feb", 3 => "Mar", 4 => "Apr",
+        5 => "May", 6 => "Jun", 7 => "Jul", 8 => "Aug",
+        9 => "Sep", 10 => "Oct", 11 => "Nov", 12 => "Dec",
+        _ => "?",
+    }
+}
+
+fn default_token_config() -> Value {
+    json!({
+        "tokenSaver": true,
+        "dailyLimit": 250000u64,
+        "weeklyLimit": 1500000u64,
+        "monthlyLimit": 5000000u64,
+        "enforceLimit": false
+    })
+}
+
+fn load_token_store(path: &Path) -> Value {
+    let raw = read_json(path.to_path_buf());
+    let mut cfg = default_token_config();
+    if let (Some(dst), Some(src)) = (cfg.as_object_mut(), raw["config"].as_object()) {
+        for (k, v) in src {
+            dst.insert(k.clone(), v.clone());
+        }
+    }
+    let entries = if raw["entries"].is_array() { raw["entries"].clone() } else { json!([]) };
+    json!({ "config": cfg, "entries": entries })
+}
+
+fn build_token_summary(store: &Value) -> Value {
+    let cfg = store["config"].clone();
+    let entries = store["entries"].as_array().cloned().unwrap_or_default();
+    let today_d = today_unix_days();
+    let today_s = format_days_ymd(today_d);
+    let (cur_y, cur_m, _) = days_to_ymd(today_d);
+
+    let mut today_tok: u64 = 0;
+    let mut week_tok: u64 = 0;
+    let mut month_tok: u64 = 0;
+    let mut saved_total: u64 = 0;
+
+    let mut daily_map: std::collections::BTreeMap<String, (u64, u64)> = std::collections::BTreeMap::new();
+    let mut monthly_map: std::collections::BTreeMap<String, (u64, u64)> = std::collections::BTreeMap::new();
+    let mut by_model: std::collections::BTreeMap<(String, String), (u64, u64, u64, u64, u64)> = std::collections::BTreeMap::new();
+
+    for e in &entries {
+        let ds = e["date"].as_str().unwrap_or("");
+        let tot = e["totalTokens"].as_u64().unwrap_or(0);
+        let pt = e["promptTokens"].as_u64().unwrap_or(0);
+        let ct = e["completionTokens"].as_u64().unwrap_or(0);
+        let sv = e["savedEstimate"].as_u64().unwrap_or(0);
+        saved_total += sv;
+        if ds == today_s {
+            today_tok += tot;
+        }
+        if let Some(ed) = parse_ymd_days(ds) {
+            let delta = today_d - ed;
+            if (0..7).contains(&delta) {
+                week_tok += tot;
+            }
+            if (0..30).contains(&delta) {
+                month_tok += tot;
+            }
+        }
+        if !ds.is_empty() {
+            let db = daily_map.entry(ds.to_string()).or_insert((0, 0));
+            db.0 += tot;
+            db.1 += sv;
+            if ds.len() >= 7 {
+                let ym = &ds[..7];
+                let mb = monthly_map.entry(ym.to_string()).or_insert((0, 0));
+                mb.0 += tot;
+                mb.1 += sv;
+            }
+        }
+        let prov = e["provider"].as_str().unwrap_or("unknown").to_string();
+        let mdl = e["model"].as_str().unwrap_or("default").to_string();
+        let mb = by_model.entry((prov, mdl)).or_insert((0, 0, 0, 0, 0));
+        mb.0 += 1;
+        mb.1 += pt;
+        mb.2 += ct;
+        mb.3 += tot;
+        mb.4 += sv;
+    }
+
+    let mut daily_series = Vec::new();
+    for i in (0..14).rev() {
+        let d = today_d - i;
+        let ds = format_days_ymd(d);
+        let (_, m, day) = days_to_ymd(d);
+        let (tok, sav) = daily_map.get(&ds).copied().unwrap_or((0, 0));
+        daily_series.push(json!({
+            "date": ds,
+            "label": format!("{} {:02}", short_month(m), day),
+            "tokens": tok,
+            "saved": sav
+        }));
+    }
+
+    let mut weekly_series = Vec::new();
+    for w in (0..8).rev() {
+        let end_d = today_d - w * 7;
+        let start_d = end_d - 6;
+        let (_, sm, sday) = days_to_ymd(start_d);
+        let mut wt = 0u64;
+        let mut ws = 0u64;
+        for off in 0..7 {
+            let cds = format_days_ymd(start_d + off);
+            if let Some(&(t, s)) = daily_map.get(&cds) {
+                wt += t;
+                ws += s;
+            }
+        }
+        weekly_series.push(json!({
+            "date": format_days_ymd(start_d),
+            "label": format!("{} {:02}", short_month(sm), sday),
+            "tokens": wt,
+            "saved": ws
+        }));
+    }
+
+    let mut monthly_series = Vec::new();
+    for off in (0..6).rev() {
+        let total_m = (cur_y * 12 + (cur_m as i64 - 1)) - off;
+        let yy = total_m.div_euclid(12);
+        let mm = (total_m.rem_euclid(12) + 1) as u32;
+        let ym = format!("{yy:04}-{mm:02}");
+        let (mt, ms) = monthly_map.get(&ym).copied().unwrap_or((0, 0));
+        monthly_series.push(json!({
+            "month": ym,
+            "label": format!("{} {:02}", short_month(mm), yy.rem_euclid(100)),
+            "tokens": mt,
+            "saved": ms
+        }));
+    }
+
+    let mut model_rows: Vec<Value> = by_model
+        .into_iter()
+        .map(|((prov, mdl), (req, pt, ct, tot, sv))| {
+            json!({
+                "provider": prov,
+                "model": mdl,
+                "requests": req,
+                "promptTokens": pt,
+                "completionTokens": ct,
+                "totalTokens": tot,
+                "savedEstimate": sv
+            })
+        })
+        .collect();
+    model_rows.sort_by(|a, b| b["totalTokens"].as_u64().unwrap_or(0).cmp(&a["totalTokens"].as_u64().unwrap_or(0)));
+
+    json!({
+        "ok": true,
+        "config": cfg,
+        "today": today_tok,
+        "week": week_tok,
+        "month": month_tok,
+        "savedTotal": saved_total,
+        "totalRequests": entries.len(),
+        "dailySeries": daily_series,
+        "weeklySeries": weekly_series,
+        "monthlySeries": monthly_series,
+        "byModel": model_rows
+    })
+}
+
+fn get_token_summary(root: &Path) -> Value {
+    let store = load_token_store(&root.join("token_usage.json"));
+    build_token_summary(&store)
+}
+
+fn record_token_usage(
+    root: &Path,
+    provider: &str,
+    model: &str,
+    prompt_tokens: u64,
+    completion_tokens: u64,
+    total_tokens: u64,
+    saved_estimate: u64,
+) -> Value {
+    let path = root.join("token_usage.json");
+    let mut store = load_token_store(&path);
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let tt = if total_tokens == 0 { prompt_tokens + completion_tokens } else { total_tokens };
+    let entry = json!({
+        "ts": ts,
+        "date": format_days_ymd(today_unix_days()),
+        "provider": provider,
+        "model": model,
+        "promptTokens": prompt_tokens,
+        "completionTokens": completion_tokens,
+        "totalTokens": tt,
+        "savedEstimate": saved_estimate
+    });
+    if let Some(arr) = store["entries"].as_array_mut() {
+        arr.push(entry);
+        if arr.len() > 5000 {
+            let drain_n = arr.len() - 5000;
+            arr.drain(0..drain_n);
+        }
+    }
+    let _ = atomic_json(path, &store);
+    build_token_summary(&store)
+}
+
+fn trim_messages_for_token_saver(raw: &[Value], enabled: bool) -> (Vec<Value>, u64) {
+    if !enabled {
+        return (raw.to_vec(), 0);
+    }
+    let raw_chars: usize = raw
+        .iter()
+        .map(|m| m["content"].as_str().unwrap_or("").len())
+        .sum();
+    let start = raw.len().saturating_sub(10);
+    let mut trimmed: Vec<Value> = raw[start..].to_vec();
+    let len = trimmed.len();
+    for (i, m) in trimmed.iter_mut().enumerate() {
+        if m["role"] == "tool" && i + 1 < len {
+            let txt = m["content"].as_str().unwrap_or("");
+            if txt.len() > 2500 {
+                let head: String = txt.chars().take(1800).collect();
+                let tail: String = txt.chars().rev().take(500).collect::<String>().chars().rev().collect();
+                m["content"] = json!(format!("{head}\n...[truncated for token savings]...\n{tail}"));
+            }
+        }
+    }
+    let new_chars: usize = trimmed
+        .iter()
+        .map(|m| m["content"].as_str().unwrap_or("").len())
+        .sum();
+    let saved = (raw_chars.saturating_sub(new_chars) as u64) / 4;
+    (trimmed, saved)
+}
+
+// ── Google Antigravity (`agy` CLI & MCP config) ─────────────────────────────
+
+fn find_agy_binary() -> Option<PathBuf> {
+    if let Ok(path_var) = std::env::var("PATH") {
+        let sep = if cfg!(windows) { ';' } else { ':' };
+        let names: &[&str] = if cfg!(windows) {
+            &["agy.exe", "agy.cmd", "agy"]
+        } else {
+            &["agy"]
+        };
+        for dir in path_var.split(sep) {
+            for nm in names {
+                let p = PathBuf::from(dir).join(nm);
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_default();
+    let local = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| format!("{home}\\AppData\\Local"));
+    let appdata = std::env::var("APPDATA").unwrap_or_else(|_| format!("{home}\\AppData\\Roaming"));
+    let candidates = [
+        format!("{local}\\Programs\\Antigravity\\agy.exe"),
+        format!("{local}\\Programs\\Antigravity\\resources\\bin\\agy.exe"),
+        format!("{home}\\.local\\bin\\agy.exe"),
+        format!("{home}\\.local\\bin\\agy"),
+        format!("{appdata}\\npm\\agy.cmd"),
+        format!("{home}\\.gemini\\antigravity\\bin\\agy.exe"),
+        format!("{home}\\.gemini\\antigravity\\bin\\agy"),
+    ];
+    for c in candidates {
+        let p = PathBuf::from(c);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn antigravity_mcp_config_path() -> PathBuf {
+    let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| ".".into());
+    PathBuf::from(home).join(".gemini").join("antigravity").join("mcp_config.json")
+}
+
+fn get_antigravity_status() -> Value {
+    let bin = find_agy_binary();
+    let cfg_path = antigravity_mcp_config_path();
+    let data = read_json(cfg_path.clone());
+    let configured = data["mcpServers"]["zeroscript-blender"].is_object()
+        || data["mcpServers"]["zeroscript-roblox"].is_object();
+    json!({
+        "ok": true,
+        "installed": bin.is_some(),
+        "binaryPath": bin.map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
+        "mcpConfigured": configured,
+        "mcpConfigPath": cfg_path.to_string_lossy().to_string(),
+        "models": ANTIGRAVITY_MODELS
+    })
+}
+
+fn install_antigravity_mcp(root: &Path) -> Result<Value, String> {
+    let cfg_path = antigravity_mcp_config_path();
+    if let Some(parent) = cfg_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let mut data = read_json(cfg_path.clone());
+    if !data.is_object() {
+        data = json!({});
+    }
+    if !data["mcpServers"].is_object() {
+        data["mcpServers"] = json!({});
+    }
+    let py = if cfg!(windows) { "python" } else { "python3" };
+    let blender_script = root.join("blender_mcp.py");
+    let bridge_script = root.join("bridge.py");
+    if let Some(srvs) = data["mcpServers"].as_object_mut() {
+        srvs.insert(
+            "zeroscript-blender".to_string(),
+            json!({ "command": py, "args": [blender_script.to_string_lossy().to_string()] }),
+        );
+        if bridge_script.is_file() {
+            srvs.insert(
+                "zeroscript-roblox".to_string(),
+                json!({ "command": py, "args": [bridge_script.to_string_lossy().to_string()] }),
+            );
+        }
+    }
+    atomic_json(cfg_path, &data)?;
+    Ok(get_antigravity_status())
+}
+
+async fn run_antigravity_turn(prompt_text: &str, model_name: &str, gemini_api_key: &str, max_tokens: u64) -> Value {
+    if let Some(agy_bin) = find_agy_binary() {
+        let mut cmd = std::process::Command::new(&agy_bin);
+        cmd.arg("-p").arg(prompt_text).arg("--output-format").arg("json");
+        if !model_name.trim().is_empty() {
+            cmd.arg("--model").arg(model_name.trim());
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        let out_res = tokio::task::spawn_blocking(move || cmd.output()).await;
+        match out_res {
+            Ok(Ok(out)) => {
+                let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                if !out.status.success() && stdout.is_empty() {
+                    return json!({
+                        "ok": false,
+                        "error": format!("Antigravity CLI error: {}", if stderr.is_empty() { format!("exit {:?}", out.status.code()) } else { stderr })
+                    });
+                }
+                let mut text_out = stdout.clone();
+                let mut usage = json!({});
+                if let Ok(parsed) = serde_json::from_str::<Value>(&stdout) {
+                    if parsed.is_object() {
+                        if let Some(t) = parsed["result"].as_str()
+                            .or_else(|| parsed["response"].as_str())
+                            .or_else(|| parsed["text"].as_str())
+                            .or_else(|| parsed["content"].as_str())
+                            .or_else(|| parsed["message"].as_str())
+                        {
+                            text_out = t.to_string();
+                        }
+                        if parsed["usage"].is_object() {
+                            let pt = parsed["usage"]["prompt_tokens"].as_u64()
+                                .or_else(|| parsed["usage"]["input_tokens"].as_u64())
+                                .unwrap_or(0);
+                            let ct = parsed["usage"]["completion_tokens"].as_u64()
+                                .or_else(|| parsed["usage"]["output_tokens"].as_u64())
+                                .unwrap_or(0);
+                            let tt = parsed["usage"]["total_tokens"].as_u64().unwrap_or(pt + ct);
+                            usage = json!({ "prompt_tokens": pt, "completion_tokens": ct, "total_tokens": tt });
+                        }
+                    }
+                }
+                if !usage.is_object() || usage["total_tokens"].as_u64().unwrap_or(0) == 0 {
+                    let pt = estimate_tokens(prompt_text);
+                    let ct = estimate_tokens(&text_out);
+                    usage = json!({ "prompt_tokens": pt, "completion_tokens": ct, "total_tokens": pt + ct });
+                }
+                let (clean_text, fb_calls) = crate::chat::extract_fallback_commands(&text_out);
+                return json!({
+                    "ok": true,
+                    "text": clean_text,
+                    "toolCalls": fb_calls,
+                    "model": if model_name.trim().is_empty() { "Gemini Helium (High)" } else { model_name },
+                    "usage": usage
+                });
+            }
+            Ok(Err(e)) => return json!({ "ok": false, "error": format!("Failed to launch agy CLI: {e}") }),
+            Err(e) => return json!({ "ok": false, "error": format!("Antigravity task error: {e}") }),
+        }
+    }
+
+    if !gemini_api_key.trim().is_empty() {
+        let low = model_name.to_ascii_lowercase();
+        let gem_model = if low.contains("neon") || low.contains("carbon") || low.contains("orchestrator") {
+            "gemini-2.5-pro"
+        } else {
+            "gemini-2.5-flash"
+        };
+        let msgs = vec![json!({ "role": "user", "content": prompt_text })];
+        match crate::chat::send_turn(
+            "gemini",
+            "https://generativelanguage.googleapis.com/v1beta",
+            gemini_api_key,
+            gem_model,
+            "You are ZeroScript powered by Google Antigravity.",
+            &msgs,
+            &[],
+            Some(max_tokens),
+        ).await {
+            Ok(mut res) => {
+                res["model"] = json!(gem_model);
+                return res;
+            }
+            Err(e) => return json!({ "ok": false, "error": e }),
+        }
+    }
+
+    json!({
+        "ok": false,
+        "error": "Antigravity CLI (agy) was not found on this PC. Install and sign in via https://antigravity.google, or add a Google Gemini API key to your Antigravity profile in Studio Chat (✎)."
+    })
 }

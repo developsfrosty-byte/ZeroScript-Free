@@ -9,6 +9,8 @@
 <body>
   <canvas id="snow-canvas" aria-hidden="true"></canvas>
   <div class="app-frame">
+    <div class="xmas-lights" id="xmas-lights" aria-hidden="true"></div>
+    <div class="xmas-frost-edge" aria-hidden="true"></div>
     <!-- ── Ultra-Slim Top Bar (36px) ─────────────────────────────────── -->
     <header class="titlebar" id="titlebar">
       <div class="tb-left" id="tb-drag-brand">
@@ -37,6 +39,8 @@
           <span class="status-dot" id="header-dot"></span>
           <span id="header-pill-txt">Connecting…</span>
         </button>
+
+        <button class="tb-icon xmas-toggle-btn" id="btn-xmas-toggle" type="button" title="Toggle Christmas Theme">🎄</button>
 
         <button class="tb-icon" id="btn-open-palette" type="button" title="Quick Jump (Ctrl+K)">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
@@ -98,6 +102,11 @@
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
             <span class="rail-label">Live 3D Build</span>
             <span class="rail-badge" id="nav-live3d-badge">3D</span>
+          </button>
+          <button class="rail-item" data-view="tokens" type="button">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3v18h18"/><rect x="7" y="12" width="3" height="6" rx="1"/><rect x="12" y="8" width="3" height="10" rx="1"/><rect x="17" y="5" width="3" height="13" rx="1"/></svg>
+            <span class="rail-label">Token Usage</span>
+            <span class="rail-badge" id="nav-tokens-badge">0%</span>
           </button>
           <button class="rail-item" data-view="activity" type="button">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
@@ -430,21 +439,34 @@
           <div class="astro-composer-wrap">
             <div class="astro-composer" id="astro-composer">
               <div class="ref-strip hidden" id="chat-ref-strip"></div>
-              <textarea class="fc-textarea" id="chat-input" rows="2" placeholder="Ask anything, paste/drop a reference pic to build with Blender 3D, or / for commands..."></textarea>
+              <textarea class="fc-textarea" id="chat-input" rows="2" placeholder="Ask anything, / for commands, @ for context..."></textarea>
               <input type="file" id="chat-file-input" accept="image/*" multiple class="hidden" />
               <div class="fc-bar">
                 <div class="fc-left">
-                  <button class="fc-attach-btn" id="btn-chat-attach" type="button" title="Attach reference picture(s) for Built-in Blender 3D">
-                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
-                    <span>Ref Pic</span>
+                  <button class="fc-attach-icon" id="btn-chat-attach" type="button" title="Attach reference picture(s) for Built-in Blender 3D">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
                   </button>
-                  <select class="fc-select" id="chat-mode-select" title="Agent mode">
+                  <select class="fc-select fc-mode-pill" id="chat-mode-select" title="Agent mode">
                     <option value="build">Build</option>
                     <option value="plan">Plan</option>
                     <option value="ask">Ask</option>
                   </select>
-                  <select class="fc-select" id="chat-profile-select" title="AI Engine"></select>
-                  <select class="fc-select" id="chat-model-select" title="Model"></select>
+                  <div class="qms-anchor">
+                    <button class="qms-pill" id="btn-quick-model-switch" type="button" title="Tap to switch AI engine or model">
+                      <span class="qms-prov" id="qms-provider">ZeroScript</span>
+                      <span class="qms-sep"></span>
+                      <span class="qms-model" id="qms-model">Free</span>
+                      <span class="qms-caret">▾</span>
+                    </button>
+                    <div class="qms-popover hidden" id="quick-model-popover" role="menu"></div>
+                  </div>
+                  <select class="hidden" id="chat-profile-select" aria-hidden="true"></select>
+                  <select class="hidden" id="chat-model-select" aria-hidden="true"></select>
+                  <button class="composer-token-pill" id="composer-token-pill" type="button" title="Daily token usage — click to open Token Usage tab">
+                    <span class="tok-pill-txt" id="composer-tok-txt">0 / 250k · 0%</span>
+                    <span class="tok-mini-bar"><span class="tok-mini-fill" id="composer-tok-fill"></span></span>
+                    <span class="tok-saver-tag" id="composer-saver-tag">⚡ Saver</span>
+                  </button>
                 </div>
                 <div class="fc-right">
                   <div class="reason-anchor">
@@ -459,13 +481,15 @@
                         <div class="rp-thumb" id="crp-thumb"></div>
                       </div>
                     </div>
-                    <button class="astro-think-pill" id="btn-chat-think" type="button" title="Adjust reasoning effort">
-                      <span class="muted">Think</span>
-                      <span class="mini-bar"><span class="mini-bar-fill" id="chat-think-fill"></span></span>
+                    <button class="astro-think-pill rainbow-think" id="btn-chat-think" type="button" title="Adjust reasoning effort">
+                      <span class="think-lbl">Think</span>
+                      <span class="mini-bar"><span class="mini-bar-fill" id="chat-think-fill"></span><span class="mini-bar-thumb" id="chat-think-thumb"></span></span>
                       <span id="chat-think-lbl">Medium</span>
                     </button>
                   </div>
-                  <button class="fc-send" id="btn-chat-send" type="button" title="Send (Enter)">↑</button>
+                  <button class="fc-send coral-send" id="btn-chat-send" type="button" title="Send (Enter)">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+                  </button>
                 </div>
               </div>
             </div>
@@ -791,6 +815,97 @@
           </div>
         </section>
 
+        <!-- VIEW: TOKEN USAGE (Daily / Weekly / Monthly) -->
+        <section class="view scroll-view" id="view-tokens">
+          <div class="page-head">
+            <div>
+              <div class="eyebrow">USAGE &amp; LIMITS</div>
+              <h1 class="h1">Token Usage</h1>
+            </div>
+            <div class="head-actions">
+              <div class="pill-group" id="tok-period-tabs">
+                <button class="pill active" data-tok-period="daily" type="button">Daily</button>
+                <button class="pill" data-tok-period="weekly" type="button">Weekly</button>
+                <button class="pill" data-tok-period="monthly" type="button">Monthly</button>
+              </div>
+              <button class="btn" id="btn-tok-refresh" type="button">Refresh</button>
+            </div>
+          </div>
+
+          <div class="tok-kpi-grid">
+            <div class="kpi-card tok-kpi">
+              <div class="kpi-label">TODAY</div>
+              <div class="kpi-value" id="tok-today-val">0</div>
+              <div class="muted" id="tok-today-sub">of 250k limit</div>
+              <div class="tok-progress"><div class="tok-progress-fill" id="tok-today-bar"></div></div>
+            </div>
+            <div class="kpi-card tok-kpi">
+              <div class="kpi-label">THIS WEEK</div>
+              <div class="kpi-value" id="tok-week-val">0</div>
+              <div class="muted" id="tok-week-sub">of 1.5M limit</div>
+              <div class="tok-progress"><div class="tok-progress-fill" id="tok-week-bar"></div></div>
+            </div>
+            <div class="kpi-card tok-kpi">
+              <div class="kpi-label">THIS MONTH</div>
+              <div class="kpi-value" id="tok-month-val">0</div>
+              <div class="muted" id="tok-month-sub">of 5.0M limit</div>
+              <div class="tok-progress"><div class="tok-progress-fill" id="tok-month-bar"></div></div>
+            </div>
+            <div class="kpi-card tok-kpi">
+              <div class="kpi-label">EST. TOKENS SAVED</div>
+              <div class="kpi-value" id="tok-saved-val" style="color:#4ade80;">0</div>
+              <div class="muted" id="tok-saved-sub">by Token Saver</div>
+              <div class="tok-progress"><div class="tok-progress-fill saved" style="width:100%"></div></div>
+            </div>
+          </div>
+
+          <div class="card" style="margin-top:14px;">
+            <div class="card-head">
+              <h2 id="tok-chart-title">Daily Usage (Last 14 Days)</h2>
+              <span class="muted" id="tok-chart-total">0 tokens</span>
+            </div>
+            <div class="tok-chart" id="tokens-chart"></div>
+          </div>
+
+          <div class="two-col" style="margin-top:14px;">
+            <div class="card">
+              <div class="card-head"><h2>Usage by AI / Model</h2><span class="muted" id="tok-req-count">0 requests</span></div>
+              <div class="tok-table-wrap">
+                <table class="tok-table">
+                  <thead>
+                    <tr><th>AI / Model</th><th>Reqs</th><th>Tokens</th><th>Share</th></tr>
+                  </thead>
+                  <tbody id="tokens-model-table">
+                    <tr><td colspan="4" class="muted" style="text-align:center;padding:18px;">No token usage recorded yet. Start chatting in Studio Chat!</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head"><h2>Token Saver &amp; Limits</h2></div>
+              <label class="toggle-row">
+                <span><strong>Token Saver</strong> <span class="muted">(trim old history, cap tool outputs &amp; concise replies)</span></span>
+                <input type="checkbox" id="tok-saver-toggle" checked />
+              </label>
+              <label class="toggle-row">
+                <span><strong>Enforce Daily Limit</strong> <span class="muted">(block sends when today reaches limit)</span></span>
+                <input type="checkbox" id="tok-enforce-toggle" />
+              </label>
+              <div class="divider"></div>
+              <div class="form-grid">
+                <label>Daily Limit<input class="input" id="tok-daily-limit" type="number" min="1000" step="1000" value="250000" /></label>
+                <label>Weekly Limit<input class="input" id="tok-weekly-limit" type="number" min="1000" step="5000" value="1500000" /></label>
+                <label>Monthly Limit<input class="input" id="tok-monthly-limit" type="number" min="1000" step="10000" value="5000000" /></label>
+              </div>
+              <div class="row-end" style="margin-top:12px;">
+                <button class="btn danger small" id="btn-tok-reset" type="button">Reset History</button>
+                <button class="btn primary small" id="btn-tok-save" type="button">Save Limits</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <!-- VIEW 7: COMMANDS / ACTIVITY & LOGS -->
         <section class="view scroll-view" id="view-activity">
           <div class="page-head">
@@ -817,9 +932,13 @@
               <div class="card-head"><h2>Connected MCP Servers</h2></div>
               <div class="server-list" id="server-list"></div>
               <div class="divider"></div>
-              <div class="server-item" style="margin-bottom:12px;">
+              <div class="server-item" style="margin-bottom:10px;">
                 <div><strong>Built-in Blender 3D MCP</strong><div class="muted">blender_mcp.py · Auto-detects Blender + built-in OBJ fallback</div></div>
                 <button class="btn primary small" id="btn-conn-add-blender" type="button">1-Click Enable</button>
+              </div>
+              <div class="server-item" style="margin-bottom:12px;">
+                <div><strong>Google Antigravity MCP</strong><div class="muted" id="ag-mcp-status">Checking Antigravity CLI (agy)…</div></div>
+                <button class="btn primary small" id="btn-conn-add-antigravity" type="button">Connect Antigravity</button>
               </div>
               <h3 class="h3">Add Addon MCP Server</h3>
               <div class="form-grid">

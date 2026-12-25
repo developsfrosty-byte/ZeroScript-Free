@@ -596,6 +596,7 @@ pub async fn send_turn(
     system_prompt: &str,
     messages: &[Value],
     tools: &[Value],
+    max_output_tokens: Option<u64>,
 ) -> Result<Value, String> {
     let proto = normalize_protocol(kind);
     let model = model.trim();
@@ -698,9 +699,10 @@ pub async fn send_turn(
                     }
                 }
             }
+            let ant_max = max_output_tokens.unwrap_or(4096).min(8192);
             let mut body = json!({
                 "model": model,
-                "max_tokens": 8192,
+                "max_tokens": ant_max,
                 "system": system_prompt,
                 "messages": msg_list
             });
@@ -749,12 +751,18 @@ pub async fn send_turn(
             if tool_calls.is_empty() {
                 tool_calls = fallback_calls;
             }
+            let ant_pt = data["usage"]["input_tokens"].as_u64().unwrap_or(0);
+            let ant_ct = data["usage"]["output_tokens"].as_u64().unwrap_or(0);
             Ok(json!({
                 "ok": true,
                 "text": clean_text,
                 "toolCalls": tool_calls,
                 "truncated": data["stop_reason"].as_str() == Some("max_tokens"),
-                "usage": data["usage"]
+                "usage": {
+                    "prompt_tokens": ant_pt,
+                    "completion_tokens": ant_ct,
+                    "total_tokens": ant_pt + ant_ct
+                }
             }))
         }
         "gemini" => {
@@ -820,6 +828,9 @@ pub async fn send_turn(
                 "systemInstruction": { "parts": [{ "text": system_prompt }] },
                 "contents": contents
             });
+            if let Some(mt) = max_output_tokens {
+                body["generationConfig"] = json!({ "maxOutputTokens": mt });
+            }
             if !tools.is_empty() {
                 let decls: Vec<_> = tools
                     .iter()
@@ -863,12 +874,19 @@ pub async fn send_turn(
             if tool_calls.is_empty() {
                 tool_calls = fallback_calls;
             }
+            let gem_pt = data["usageMetadata"]["promptTokenCount"].as_u64().unwrap_or(0);
+            let gem_ct = data["usageMetadata"]["candidatesTokenCount"].as_u64().unwrap_or(0);
+            let gem_tt = data["usageMetadata"]["totalTokenCount"].as_u64().unwrap_or(gem_pt + gem_ct);
             Ok(json!({
                 "ok": true,
                 "text": clean_text,
                 "toolCalls": tool_calls,
                 "truncated": data["candidates"][0]["finishReason"].as_str() == Some("MAX_TOKENS"),
-                "usage": data["usageMetadata"]
+                "usage": {
+                    "prompt_tokens": gem_pt,
+                    "completion_tokens": gem_ct,
+                    "total_tokens": gem_tt
+                }
             }))
         }
         _ => {
@@ -972,6 +990,9 @@ pub async fn send_turn(
                 "model": effective_model,
                 "messages": msg_list
             });
+            if let Some(mt) = max_output_tokens {
+                body["max_tokens"] = json!(mt);
+            }
             if !tools.is_empty() && !is_free_relay {
                 let oa_tools: Vec<_> = tools
                     .iter()
