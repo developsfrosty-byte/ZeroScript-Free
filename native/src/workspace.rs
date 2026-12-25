@@ -248,11 +248,15 @@ fn build_init_script(root: &Path, spec: &ProviderSpec) -> String {
   window.__zsBridgeInfo = {{ lastError: '', mode: 'init' }};
   window.__zsLatestStatus = window.__zsLatestStatus || null;
   window.__zsLatestStatusAt = window.__zsLatestStatusAt || 0;
+  window.__zsLatestTools = window.__zsLatestTools || [];
 
   function cacheStatus(msg) {{
     if (msg && msg.type === 'zs-status' && msg.connected === true) {{
       window.__zsLatestStatus = msg;
       window.__zsLatestStatusAt = Date.now();
+      if (Array.isArray(msg.toolList) && msg.toolList.length) {{
+        window.__zsLatestTools = msg.toolList;
+      }}
     }}
   }}
 
@@ -273,7 +277,9 @@ fn build_init_script(root: &Path, spec: &ProviderSpec) -> String {
   }}
 
   function wsStatusFromFrame(frame) {{
-    const toolsCount = Array.isArray(frame.tools) ? frame.tools.length : (frame.tools || 0);
+    const toolsArr = Array.isArray(frame.tools) ? frame.tools : [];
+    const toolsCount = toolsArr.length || (frame.tools || 0);
+    if (toolsArr.length) window.__zsLatestTools = toolsArr;
     const ev = {{
       ok: true,
       type: 'zs-status',
@@ -284,6 +290,7 @@ fn build_init_script(root: &Path, spec: &ProviderSpec) -> String {
       studioProc: frame.studio_proc,
       placeName: typeof frame.placeName === 'string' ? frame.placeName : '',
       tools: toolsCount,
+      toolList: toolsArr.length ? toolsArr : window.__zsLatestTools,
       servers: Array.isArray(frame.servers) ? frame.servers : [],
       skills: Array.isArray(frame.skills) ? frame.skills : [],
       globalPrompt: typeof frame.globalPrompt === 'string' ? frame.globalPrompt : ''
@@ -453,6 +460,15 @@ fn build_init_script(root: &Path, spec: &ProviderSpec) -> String {
               return res;
             }}
             if (hasFreshStatus()) return window.__zsLatestStatus;
+          }}
+          if (payload.type === 'list_tools') {{
+            if (res && Array.isArray(res.tools) && res.tools.length) {{
+              window.__zsLatestTools = res.tools;
+              return res;
+            }}
+            if (Array.isArray(window.__zsLatestTools) && window.__zsLatestTools.length) {{
+              return {{ ok: true, tools: window.__zsLatestTools }};
+            }}
           }}
           if (res && res.ok !== false) return res;
           if (payload.type !== 'status') return res || {{ ok: false, error: 'In-app bridge unavailable' }};

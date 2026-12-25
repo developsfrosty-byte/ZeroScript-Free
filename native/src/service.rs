@@ -220,7 +220,40 @@ impl Service {
                                     "call_tool" => {
                                         let tool_name = request["name"].as_str().unwrap_or("");
                                         let tool_args = request["arguments"].clone();
-                                        let mut result = if tool_name.starts_with("blender_") {
+                                        let mut result = if tool_name.starts_with("vault_") {
+                                            match run_blender_py(
+                                                &service.root,
+                                                "import json,sys,asset_vault; d=json.loads(sys.stdin.read() or '{}'); ok,res=asset_vault._dispatch(d.get('name',''), d.get('arguments') or {}); print(json.dumps({'ok':ok,'raw':res,'text':json.dumps({k:v for k,v in res.items() if k!='luau'} if isinstance(res,dict) else res),'error':res.get('error') if isinstance(res,dict) else None}))",
+                                                &json!({ "name": tool_name, "arguments": tool_args }),
+                                            ) {
+                                                Ok(mut v) => {
+                                                    if v["ok"] == true && tool_name == "vault_insert_asset" {
+                                                        if let Some(luau) = v["raw"]["luau"].as_str() {
+                                                            let mut exec_args = json!({ "code": luau });
+                                                            let studios_res = service.call("list_roblox_studios", json!({}), 10000).await;
+                                                            if studios_res["ok"] == true {
+                                                                if let Ok(sval) = serde_json::from_str::<Value>(studios_res["text"].as_str().unwrap_or("{}")) {
+                                                                    if let Some(sid) = sval["studios"].as_array().and_then(|a| a.first()).and_then(|s| s["id"].as_str()) {
+                                                                        exec_args = json!({ "studio_id": sid, "datamodel_type": "Edit", "code": luau });
+                                                                    }
+                                                                }
+                                                            }
+                                                            let exec_res = service.call("execute_luau", exec_args, 60000).await;
+                                                            let ok_e = exec_res["ok"] == true;
+                                                            v["ok"] = json!(ok_e);
+                                                            if !ok_e {
+                                                                v["error"] = json!(exec_res["error"].as_str().or_else(|| exec_res["text"].as_str()).unwrap_or("Open Roblox Studio first."));
+                                                            } else {
+                                                                v["text"] = json!(format!("Inserted real vault asset {} into Workspace! {}", v["raw"]["name"].as_str().unwrap_or(""), exec_res["text"].as_str().unwrap_or("")));
+                                                            }
+                                                        }
+                                                    }
+                                                    if let Some(obj) = v.as_object_mut() { obj.remove("raw"); }
+                                                    v
+                                                }
+                                                Err(e) => json!({"ok": false, "error": e}),
+                                            }
+                                        } else if tool_name.starts_with("blender_") {
                                             match run_blender_py(
                                                 &service.root,
                                                 "import json,sys,blender_mcp; d=json.loads(sys.stdin.read() or '{}'); ok,res=blender_mcp._dispatch(d.get('name',''), d.get('arguments') or {}); print(json.dumps({'ok':ok,'text':json.dumps(res),'error':res.get('error')}))",
@@ -1973,7 +2006,8 @@ impl Service {
 
     pub async fn provider_status_event(self: &Arc<Self>) -> Value {
         let status = self.bridge_status("connected", json!(null)).await;
-        let tools_count = status["tools"].as_array().map(Vec::len).unwrap_or(0);
+        let tools_arr = status["tools"].clone();
+        let tools_count = tools_arr.as_array().map(Vec::len).unwrap_or(0);
         let place_name = self.studio.read().await["placeName"]
             .as_str()
             .unwrap_or("")
@@ -1988,6 +2022,7 @@ impl Service {
             "studioProc": status["studio_proc"],
             "placeName": place_name,
             "tools": tools_count,
+            "toolList": tools_arr,
             "servers": status["servers"],
             "skills": status["skills"],
             "globalPrompt": status["globalPrompt"],
@@ -2006,7 +2041,40 @@ impl Service {
                 let name = msg["name"].as_str().unwrap_or("");
                 let args = msg.get("arguments").cloned().unwrap_or_else(|| json!({}));
                 let timeout_ms = msg["timeout"].as_u64().unwrap_or(120000);
-                if name.starts_with("blender_") {
+                if name.starts_with("vault_") {
+                    match run_blender_py(
+                        &self.root,
+                        "import json,sys,asset_vault; d=json.loads(sys.stdin.read() or '{}'); ok,res=asset_vault._dispatch(d.get('name',''), d.get('arguments') or {}); print(json.dumps({'ok':ok,'raw':res,'text':json.dumps({k:v for k,v in res.items() if k!='luau'} if isinstance(res,dict) else res),'error':res.get('error') if isinstance(res,dict) else None}))",
+                        &json!({ "name": name, "arguments": args }),
+                    ) {
+                        Ok(mut v) => {
+                            if v["ok"] == true && name == "vault_insert_asset" {
+                                if let Some(luau) = v["raw"]["luau"].as_str() {
+                                    let mut exec_args = json!({ "code": luau });
+                                    let studios_res = self.call("list_roblox_studios", json!({}), 10000).await;
+                                    if studios_res["ok"] == true {
+                                        if let Ok(sval) = serde_json::from_str::<Value>(studios_res["text"].as_str().unwrap_or("{}")) {
+                                            if let Some(sid) = sval["studios"].as_array().and_then(|a| a.first()).and_then(|s| s["id"].as_str()) {
+                                                exec_args = json!({ "studio_id": sid, "datamodel_type": "Edit", "code": luau });
+                                            }
+                                        }
+                                    }
+                                    let exec_res = self.call("execute_luau", exec_args, 60000).await;
+                                    let ok_e = exec_res["ok"] == true;
+                                    v["ok"] = json!(ok_e);
+                                    if !ok_e {
+                                        v["error"] = json!(exec_res["error"].as_str().or_else(|| exec_res["text"].as_str()).unwrap_or("Open Roblox Studio first."));
+                                    } else {
+                                        v["text"] = json!(format!("Inserted real vault asset {} into Workspace! {}", v["raw"]["name"].as_str().unwrap_or(""), exec_res["text"].as_str().unwrap_or("")));
+                                    }
+                                }
+                            }
+                            if let Some(obj) = v.as_object_mut() { obj.remove("raw"); }
+                            v
+                        }
+                        Err(e) => json!({"ok": false, "error": e}),
+                    }
+                } else if name.starts_with("blender_") {
                     match run_blender_py(
                         &self.root,
                         "import json,sys,blender_mcp; d=json.loads(sys.stdin.read() or '{}'); ok,res=blender_mcp._dispatch(d.get('name',''), d.get('arguments') or {}); print(json.dumps({'ok':ok,'text':json.dumps(res),'error':res.get('error')}))",
