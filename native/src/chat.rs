@@ -598,6 +598,8 @@ pub async fn send_turn(
     tools: &[Value],
     max_output_tokens: Option<u64>,
     force_tools: bool,
+    temperature: Option<f64>,
+    reasoning_effort: Option<&str>,
 ) -> Result<Value, String> {
     let proto = normalize_protocol(kind);
     let model = model.trim();
@@ -994,6 +996,14 @@ pub async fn send_turn(
             if let Some(mt) = max_output_tokens {
                 body["max_tokens"] = json!(mt);
             }
+            if let Some(temp) = temperature {
+                body["temperature"] = json!(temp);
+            }
+            if let Some(eff) = reasoning_effort {
+                if !is_free_relay {
+                    body["reasoning"] = json!({ "effort": eff });
+                }
+            }
             if !tools.is_empty() && !is_free_relay {
                 let oa_tools: Vec<_> = tools
                     .iter()
@@ -1003,8 +1013,13 @@ pub async fn send_turn(
                 body["tool_choice"] = json!(if force_tools { "required" } else { "auto" });
             }
             let (mut status, mut data) = http_json_with_retry("POST", &chat_url, &headers, Some(&body), 120).await?;
-            if status == 400 && force_tools && body.get("tool_choice").is_some() {
-                body["tool_choice"] = json!("auto");
+            if status == 400 && (body.get("reasoning").is_some() || (force_tools && body.get("tool_choice").is_some())) {
+                if let Some(obj) = body.as_object_mut() {
+                    obj.remove("reasoning");
+                }
+                if force_tools && body.get("tool_choice").is_some() {
+                    body["tool_choice"] = json!("auto");
+                }
                 let retry = http_json_with_retry("POST", &chat_url, &headers, Some(&body), 120).await?;
                 status = retry.0;
                 data = retry.1;

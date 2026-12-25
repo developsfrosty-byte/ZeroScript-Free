@@ -292,13 +292,73 @@ _SKILL_STOPWORDS = {
 }
 
 
+_ANIM_RE = re.compile(
+    r"\b(anim|animate|animation|animations|animforge|slash|punch|kick|walk|run|idle|emote|rig|r6|r15|motor6d|keyframe|keyframesequence|moveset|combo|swing|attack|dash|flip|jump)\b",
+    re.I,
+)
+
+_REASONING_PROFILES = {
+    "instant": {
+        "max_tokens": 2048,
+        "temperature": 0.45,
+        "effort": "minimal",
+        "max_skills": 2,
+        "max_chars": 2400,
+        "blender_goal": "Quick clean build (6+ named parts, solid silhouette, PBR colors).",
+    },
+    "low": {
+        "max_tokens": 3072,
+        "temperature": 0.35,
+        "effort": "low",
+        "max_skills": 3,
+        "max_chars": 3600,
+        "blender_goal": "Clean multi-part build (8+ named parts, beveled edges, PBR materials).",
+    },
+    "medium": {
+        "max_tokens": 4096,
+        "temperature": 0.30,
+        "effort": "medium",
+        "max_skills": 4,
+        "max_chars": 5000,
+        "blender_goal": "Detailed hero build (12+ named parts, Bevel modifiers, smooth shading, PBR materials, clean trims).",
+    },
+    "high": {
+        "max_tokens": 6144,
+        "temperature": 0.22,
+        "effort": "high",
+        "max_skills": 5,
+        "max_chars": 7200,
+        "blender_goal": "HIGH-POLY AAA BUILD (16+ named parts, Bevel + Subdivision Surface, recessed panels/displays, metallic trim, emissive accents, verify zero errors).",
+    },
+    "max": {
+        "max_tokens": 8192,
+        "temperature": 0.18,
+        "effort": "high",
+        "max_skills": 6,
+        "max_chars": 9500,
+        "blender_goal": "MASTER-TIER AAA SHOWCASE BUILD (20+ layered named parts, architectural/mechanical sub-details, Bevel + Subdivision Surface, rich PBR + emissive trim, complete top-to-bottom silhouette).",
+    },
+}
+
+
+def _prompt_wants_animation(messages):
+    for m in reversed(messages or []):
+        if isinstance(m, dict) and m.get("role") == "user":
+            txt = str(m.get("content") or "")
+            return bool(_ANIM_RE.search(txt))
+    return False
+
+
 def _select_relevant_skills(user_text, skills_list, use_blender=False, max_skills=4, max_chars=4500):
     """Route the top relevant enabled skill playbooks into the AI prompt."""
     enabled = [s for s in (skills_list or []) if isinstance(s, dict) and s.get("enabled", True)]
     if not enabled:
         return "", []
+    low_u = str(user_text or "").lower()
+    wants_anim = bool(_ANIM_RE.search(low_u))
+    wants_high = any(k in low_u for k in ("high poly", "high-poly", "detailed", "aaa", "pro ", "master", "leaderboard", "trophy"))
     tokens = {
-        tok for tok in re.findall(r"[a-z0-9]{3,}", str(user_text or "").lower())
+        tok for tok in re.findall(r"[a-z0-9]{3,}", low_u)
         if tok not in _SKILL_STOPWORDS
     }
     scored = []
@@ -312,9 +372,13 @@ def _select_relevant_skills(user_text, skills_list, use_blender=False, max_skill
         score = 0
         if sid == "blender-3d-roblox-builds":
             if use_blender:
-                score += 100
+                score += 120
             else:
                 continue
+        elif sid == "animforge" and wants_anim:
+            score += 120
+        elif sid == "roblox-studio-master" and (use_blender or wants_anim or wants_high):
+            score += 80
         elif s.get("mode") == "always":
             score += 6
         for tok in tokens:
@@ -1323,6 +1387,25 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/blender/live/clear":
             return self._send_json(200, blender_mcp.clear_live_state())
 
+        if path == "/api/blender/push_studio":
+            try:
+                info = blender_mcp.get_live_push_luau(body.get("modelName"))
+                if not info.get("ok"):
+                    return self._send_json(200, info)
+                if getattr(bridge, "mgr", None):
+                    ok_call, res_call = bridge.mgr.call_tool("execute_luau", {"code": info["luau"]})
+                    return self._send_json(200, {
+                        "ok": bool(ok_call),
+                        "modelName": info["modelName"],
+                        "partCount": info["partCount"],
+                        "triangles": info["triangles"],
+                        "exportPath": info["exportPath"],
+                        "result": str(res_call)[:600],
+                    })
+                return self._send_json(200, {"ok": False, "error": "Roblox Studio bridge is not connected.", "luau": info["luau"]})
+            except Exception as e:
+                return self._send_json(500, {"ok": False, "error": str(e)})
+
         if path == "/api/blender/install":
             try:
                 return self._send_json(200, blender_mcp.install_portable_blender(blocking=False))
@@ -1525,24 +1608,32 @@ class AppHandler(BaseHTTPRequestHandler):
                         (str(m.get("content") or "") for m in reversed(raw_msgs) if m.get("role") == "user"),
                         "",
                     )
+                    r_lvl = str(body.get("reasoningLevel") or settings_obj.get("reasoningLevel") or "medium").lower()
+                    rp = _REASONING_PROFILES.get(r_lvl) or _REASONING_PROFILES["medium"]
+                    wants_anim = _prompt_wants_animation(raw_msgs)
                     all_skills_full = skills_manager.list_skills(include_content=True)
-                    routed_text, routed_ids = _select_relevant_skills(last_user_text, all_skills_full, use_blender=use_blender, max_skills=4, max_chars=4500 if token_saver else 9000)
+                    routed_text, routed_ids = _select_relevant_skills(last_user_text, all_skills_full, use_blender=use_blender, max_skills=rp["max_skills"], max_chars=rp["max_chars"])
                     mode = str(body.get("mode") or "agent").strip().lower()
                     skill_note = f" Routed active playbooks: {', '.join(routed_ids)}." if routed_ids else ""
                     plan_note = " PLAN MODE: Outline a concise, step-by-step plan first and avoid destructive edits until asked to execute." if mode == "plan" else ""
+                    anim_note = (
+                        " MANDATORY ANIMFORGE ANIMATION MODE: Follow the `animforge` & `roblox-studio-master` playbooks strictly — build complete R6/R15 KeyframeSequence/Motor6D animations with anticipation, follow-through, synced VFX (trails/sparks/shockwave/camera shake), and sound hooks."
+                        if wants_anim else ""
+                    )
                     blender_note = (
-                        " MANDATORY BUILT-IN BLENDER 4.2 LTS MODE: Real headless Blender 4.2 LTS is installed inside ZeroScript (`runtime/blender/blender.exe`). "
-                        "You MUST call `blender_run_python` RIGHT NOW with a complete, bespoke multi-part high-poly `bpy` script "
-                        "(8-20+ named parts, Bevel + Subdivision Surface modifiers, smooth shading, rich Principled BSDF PBR materials, "
-                        "and `export_filename=\"<slug>.glb\"`). It streams live to the user's Live 3D Build tab. "
-                        "NEVER reply with text only, NEVER claim you are done without calling a Blender tool, and NEVER substitute crude Instance.new('Part') blocks."
+                        f" MANDATORY BUILT-IN BLENDER 4.2 LTS MODE: Real headless Blender 4.2 LTS is installed inside ZeroScript (`runtime/blender/blender.exe`). "
+                        f"REASONING QUALITY TARGET ({r_lvl.upper()}): {rp['blender_goal']} "
+                        f"You MUST call `blender_run_python` RIGHT NOW with a complete, bespoke, Blender 4.2-compatible `bpy` script "
+                        f"(NEVER use deprecated `mesh.use_auto_smooth`, `inputs['Specular']`, or `inputs['Emission']` — use `foreach_set('use_smooth', ...)`, `'Specular IOR Level'`, and `'Emission Color'` + `'Emission Strength'`). "
+                        f"Export with `export_filename=\"<slug>.glb\"`. Finished models automatically stream to Live 3D Build AND auto-push into Roblox Studio Workspace! "
+                        f"NEVER reply with text only, NEVER leave a model half-built, and NEVER claim you are done without calling a Blender tool."
                         if use_blender else ""
                     )
                     sys_msg = (
-                        f"You are ZeroScript Studio AI (senior Roblox engineer & Blender 4.2 3D artist). "
+                        f"You are ZeroScript Studio AI (senior Roblox engineer, animator & Blender 4.2 3D artist). "
                         f"Studio connected: {bool(st.get('place'))}. MCP tools available: {len(tools_list)}. "
-                        f"Reasoning effort: {body.get('reasoningLevel') or settings_obj.get('reasoningLevel') or 'medium'}."
-                        f"{skill_note}{plan_note}{concise_note} "
+                        f"Reasoning level: {r_lvl.upper()} (effort={rp['effort']}, temp={rp['temperature']})."
+                        f"{skill_note}{plan_note}{concise_note}{anim_note} "
                         f"Execute tasks using MCP tools directly (never fabricate completion without calling a tool), then summarize concisely in 1-3 lines."
                         f"{blender_note}"
                         + (f"\n\n{routed_text}" if routed_text else "")
@@ -1594,8 +1685,14 @@ class AppHandler(BaseHTTPRequestHandler):
                     if has_images and req_model == "kilo-auto/free":
                         req_model = "nvidia/nemotron-3.5-super-vl:free"
                     r_lvl = str(body.get("reasoningLevel") or settings_obj.get("reasoningLevel") or "medium").lower()
-                    max_tok = 6144 if r_lvl in ("high", "max") else 4096
-                    payload = {"model": req_model, "messages": msgs, "max_tokens": max_tok}
+                    rp = _REASONING_PROFILES.get(r_lvl) or _REASONING_PROFILES["medium"]
+                    payload = {
+                        "model": req_model,
+                        "messages": msgs,
+                        "max_tokens": rp["max_tokens"],
+                        "temperature": rp["temperature"],
+                        "reasoning": {"effort": rp["effort"]},
+                    }
                     if body.get("useTools") is not False and tools_list:
                         tool_cap = 24 if token_saver else 48
                         desc_cap = 160 if token_saver else 280
@@ -1628,8 +1725,10 @@ class AppHandler(BaseHTTPRequestHandler):
                     try:
                         data = _kilo_post(payload)
                     except urllib.error.HTTPError as he:
-                        if he.code == 400 and payload.get("tool_choice") == "required":
-                            payload["tool_choice"] = "auto"
+                        if he.code == 400 and ("reasoning" in payload or payload.get("tool_choice") == "required"):
+                            payload.pop("reasoning", None)
+                            if payload.get("tool_choice") == "required":
+                                payload["tool_choice"] = "auto"
                             data = _kilo_post(payload)
                         elif he.code == 413 and "tools" in payload:
                             payload.pop("tools", None)

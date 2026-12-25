@@ -20,6 +20,14 @@ Every built-in Blender build automatically streams live geometry to ZeroScript's
 - **Single primitive only**: `blender_create_primitive`.
 - **Check installation**: `blender_status`.
 
+## Blender 4.2 LTS Compatibility Rules (CRITICAL — DO NOT CRASH)
+- **NEVER** use `mesh.use_auto_smooth` (removed in Blender 4.1+). Use `obj.data.polygons.foreach_set('use_smooth', [True]*len(obj.data.polygons))` instead.
+- **NEVER** use `bsdf.inputs["Specular"]` (renamed in Blender 4.0+). Use `bsdf.inputs["Specular IOR Level"]`.
+- **NEVER** use `bsdf.inputs["Emission"]` directly. Use `bsdf.inputs["Emission Color"]` AND `bsdf.inputs["Emission Strength"]`.
+- **NEVER** call `bpy.ops.mesh.primitive_*` without `bpy.ops.object.mode_set(mode='OBJECT')` first if you were in Edit Mode.
+- Always use `try/except` around optional modifiers and ALWAYS create ALL major parts in one complete script so the model is 100% finished before exiting (never stop after just the base + two poles!).
+- Finished models are **automatically pushed directly into the active Roblox Studio Workspace** as an anchored multi-part Model with colors, materials, and `SurfaceGui` displays on screen/leaderboard parts!
+
 ## High-Poly Custom Asset `bpy` Playbook (Claude-Level Quality)
 Every `blender_run_python` script MUST follow this quality bar:
 1. **Clean scene reset**: delete default Cube/Light/Camera (`bpy.ops.wm.read_factory_settings(use_empty=True)`).

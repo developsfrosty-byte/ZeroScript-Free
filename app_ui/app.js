@@ -2035,11 +2035,14 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
       return out;
     });
 
+    const stepCapByLevel = { instant: 4, low: 6, medium: 8, high: 12, max: 16 };
+    const maxSteps = stepCapByLevel[String(state.reasoningLevel || "medium").toLowerCase()] || 8;
     let finishedCleanly = false;
     let nudgedEmpty = false;
     let nudgedBlender = false;
+    let nudgedIncomplete = false;
     try {
-      for (let step = 0; step < 8; step++) {
+      for (let step = 0; step < maxSteps; step++) {
         const selPid = $("#chat-profile-select")?.value || "zeroscript-free";
         const isFree = selPid === "zeroscript-free";
         const isAg = selPid === "antigravity";
@@ -2116,16 +2119,62 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
           const toolRes = await api("/api/chat/tool", { name: tc.name, arguments: tc.arguments || {} });
           aiMsg.tools.push({ name: tc.name, ok: !!(toolRes && toolRes.ok) });
           renderChatFeed();
-          if (String(tc.name || "").startsWith("blender_")) {
+          const tName = String(tc.name || "");
+          let toolText = (toolRes && (toolRes.text || toolRes.error)) || "";
+          if (tName.startsWith("blender_")) {
             loadLive3dState();
-            toast("Blender 3D updated — open Live 3D Build tab to watch!");
+            if (toolRes && toolRes.ok && (tName === "blender_run_python" || tName === "blender_create_preset" || tName === "blender_create_primitive")) {
+              let parsedBl = null;
+              try { parsedBl = JSON.parse(toolText); } catch {}
+              const pCount = parsedBl ? Number(parsedBl.partCount || 0) : 0;
+              const isHighLvl = state.reasoningLevel === "high" || state.reasoningLevel === "max";
+              if (tName === "blender_run_python" && isHighLvl && pCount > 0 && pCount < 6 && !nudgedIncomplete) {
+                nudgedIncomplete = true;
+                toast(`Model only has ${pCount} parts — asking AI to finish details...`);
+                apiMessages.push({
+                  role: "tool",
+                  toolCallId: tc.id || `call_${step + 1}`,
+                  name: tc.name,
+                  fromFallback: !!tc.fromFallback,
+                  content: `PARTIAL (${pCount} parts only). Because reasoning level is ${state.reasoningLevel.toUpperCase()}, rebuild in ONE complete blender_run_python script with 12-20+ named parts (do NOT stop at just base + poles — add the main body, recessed display/screen, header arch, trim, emblem, glowing accents).`,
+                });
+                continue;
+              }
+              // Auto-push finished model straight into the active Roblox Studio place
+              const pushCode = parsedBl && parsedBl.robloxPushLuau;
+              let pushedOk = false;
+              try {
+                const pushRes = pushCode
+                  ? await api("/api/chat/tool", { name: "execute_luau", arguments: { code: pushCode } })
+                  : await api("/api/blender/push_studio", {});
+                pushedOk = !!(pushRes && pushRes.ok);
+                aiMsg.tools.push({ name: "auto_push_roblox_studio", ok: pushedOk });
+                renderChatFeed();
+                if (pushedOk) {
+                  toast("Finished Blender model pushed into Roblox Studio Workspace!");
+                } else {
+                  toast("Blender model ready in Live 3D Build (open Studio to auto-push).");
+                }
+              } catch {
+                aiMsg.tools.push({ name: "auto_push_roblox_studio", ok: false });
+              }
+              // Keep Roblox push Luau out of the LLM context to save tokens!
+              if (parsedBl && parsedBl.robloxPushLuau) {
+                const slim = { ...parsedBl };
+                delete slim.robloxPushLuau;
+                slim.autoPushedToStudio = pushedOk;
+                toolText = JSON.stringify(slim);
+              }
+            } else if (toolRes && !toolRes.ok) {
+              toast("Blender error detected — AI is fixing and retrying...");
+            }
           }
           apiMessages.push({
             role: "tool",
             toolCallId: tc.id || `call_${step + 1}`,
             name: tc.name,
             fromFallback: !!tc.fromFallback,
-            content: `${toolRes && toolRes.ok ? "OK" : "ERROR"}: ${(toolRes && (toolRes.text || toolRes.error)) || ""}`,
+            content: `${toolRes && toolRes.ok ? "OK" : "ERROR"}: ${toolText}`,
           });
         }
       }
@@ -2757,6 +2806,24 @@ icon.Parent = btn`;
     if ($("#btn-blender-open-exports")) $("#btn-blender-open-exports").addEventListener("click", () => api("/api/open_folder", { folder: "blender" }));
     if ($("#btn-blender-generate")) $("#btn-blender-generate").addEventListener("click", generateBlenderPreset);
     if ($("#btn-blender-open-live")) $("#btn-blender-open-live").addEventListener("click", () => switchView("blender-live"));
+    if ($("#btn-live3d-push")) {
+      $("#btn-live3d-push").addEventListener("click", async () => {
+        const btn = $("#btn-live3d-push");
+        if (btn) { btn.disabled = true; btn.textContent = "Pushing…"; }
+        try {
+          const res = await api("/api/blender/push_studio", {});
+          if (res && res.ok) {
+            toast(`Pushed ${res.modelName || "model"} (${res.partCount || 0} parts) to Roblox Studio!`);
+          } else {
+            toast((res && res.error) || "Open Roblox Studio first to push the model.");
+          }
+        } catch {
+          toast("Could not push model to Studio.");
+        } finally {
+          if (btn) { btn.disabled = false; btn.textContent = "Push to Studio"; }
+        }
+      });
+    }
     if ($("#btn-live3d-wire")) {
       $("#btn-live3d-wire").addEventListener("click", () => {
         live3d.wireframe = !live3d.wireframe;

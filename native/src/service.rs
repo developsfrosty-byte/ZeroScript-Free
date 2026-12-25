@@ -1144,6 +1144,26 @@ impl Service {
                     &json!({}),
                 )
             }
+            "/api/blender/push_studio" => {
+                let info = run_blender_py(
+                    &self.root,
+                    "import json,sys,blender_mcp; d=json.loads(sys.stdin.read() or '{}'); print(json.dumps(blender_mcp.get_live_push_luau(d.get('modelName'))))",
+                    &body,
+                )?;
+                if info["ok"] != true {
+                    return Ok(info);
+                }
+                let luau = info["luau"].as_str().unwrap_or("");
+                let call_res = self.call("execute_luau", json!({ "code": luau }), 60000).await;
+                Ok(json!({
+                    "ok": call_res["ok"] == true,
+                    "modelName": info["modelName"],
+                    "partCount": info["partCount"],
+                    "triangles": info["triangles"],
+                    "exportPath": info["exportPath"],
+                    "result": call_res["text"].as_str().or_else(|| call_res["error"].as_str()).unwrap_or("")
+                }))
+            }
             "/api/antigravity/status" => Ok(get_antigravity_status()),
             "/api/antigravity/install-mcp" => install_antigravity_mcp(&self.root),
             "/api/tokens/usage" => Ok(get_token_summary(&self.root)),
@@ -1460,25 +1480,33 @@ impl Service {
                     .find(|m| m["role"] == "user")
                     .and_then(|m| m["content"].as_str())
                     .unwrap_or("");
+                let (r_max_tok, r_temp, r_effort, r_max_skills, r_max_chars, r_bl_goal) = reasoning_profile(reasoning);
+                let wants_anim = prompt_wants_animation(last_user_text);
                 let (routed_text, routed_ids) = select_relevant_skills(
                     last_user_text,
                     &skills,
                     use_blender,
-                    4,
-                    if token_saver { 4500 } else { 9000 },
+                    r_max_skills,
+                    r_max_chars,
                 );
                 let routed_note = if routed_ids.is_empty() {
                     String::new()
                 } else {
                     format!("\nRouted active playbooks: {}.", routed_ids.join(", "))
                 };
-                let blender_note = if use_blender {
-                    "\nMANDATORY BUILT-IN BLENDER 4.2 LTS MODE: Real headless Blender 4.2 LTS is installed inside ZeroScript (`runtime/blender/blender.exe`). You MUST call `blender_run_python` RIGHT NOW with a complete bespoke multi-part high-poly `bpy` script (8-20+ named parts, Bevel + Subdivision Surface modifiers, smooth shading, rich Principled BSDF PBR materials, and `export_filename=\"<slug>.glb\"`). It streams live into the user's Live 3D Build tab. NEVER reply with text only, NEVER claim completion without calling a Blender tool, and NEVER substitute crude Instance.new('Part') block geometry."
+                let anim_note = if wants_anim {
+                    "\nMANDATORY ANIMFORGE ANIMATION MODE: Follow the `animforge` & `roblox-studio-master` playbooks strictly — build complete R6/R15 KeyframeSequence/Motor6D animations with anticipation, follow-through, synced VFX (trails/sparks/shockwave/camera shake), and sound hooks."
                 } else {
-                    "\nExecute tasks using MCP tools directly (never fabricate completion without calling a tool), then summarize concisely in 1-3 lines."
+                    ""
+                };
+                let blender_note = if use_blender {
+                    format!("\nMANDATORY BUILT-IN BLENDER 4.2 LTS MODE: Real headless Blender 4.2 LTS is installed inside ZeroScript (`runtime/blender/blender.exe`). REASONING QUALITY TARGET ({}): {r_bl_goal} You MUST call `blender_run_python` RIGHT NOW with a complete bespoke Blender 4.2-compatible `bpy` script (NEVER use deprecated `mesh.use_auto_smooth`, `inputs['Specular']`, or `inputs['Emission']` — use `foreach_set('use_smooth', ...)`, `'Specular IOR Level'`, and `'Emission Color'` + `'Emission Strength'`). Export with `export_filename=\"<slug>.glb\"`. Finished models automatically stream to Live 3D Build AND auto-push into Roblox Studio Workspace! NEVER reply with text only, NEVER leave a model half-built, and NEVER claim completion without calling a Blender tool.", reasoning.to_ascii_uppercase())
+                } else {
+                    "\nExecute tasks using MCP tools directly (never fabricate completion without calling a tool), then summarize concisely in 1-3 lines.".to_string()
                 };
                 let full_prompt = format!(
-                    "{base_prompt}\nReasoning effort: {reasoning}.{plan_note}{concise_note}{routed_note}{blender_note}{}",
+                    "{base_prompt}\nReasoning level: {} (effort={r_effort}, temp={r_temp}).{plan_note}{concise_note}{routed_note}{anim_note}{blender_note}{}",
+                    reasoning.to_ascii_uppercase(),
                     if routed_text.is_empty() { String::new() } else { format!("\n\n{routed_text}") }
                 );
                 let sys = crate::chat::build_system_prompt(studio_app, studio_place, mcp_tools.len(), &[], &full_prompt, use_tools);
@@ -1509,9 +1537,8 @@ impl Service {
                         }
                     }
                 }
-                let max_out = if matches!(reasoning, "high" | "max") { Some(6144u64) } else { Some(4096u64) };
                 let force_tools = use_tools && use_blender && !has_blender_result;
-                let mut res = crate::chat::send_turn(kind, base_url, api_key, model, &sys, &messages, &tool_specs, max_out, force_tools).await?;
+                let mut res = crate::chat::send_turn(kind, base_url, api_key, model, &sys, &messages, &tool_specs, Some(r_max_tok), force_tools, Some(r_temp), Some(r_effort)).await?;
                 if res["ok"] == true {
                     let pt = res["usage"]["prompt_tokens"]
                         .as_u64()
@@ -1998,6 +2025,28 @@ fn prompt_wants_3d_model(text: &str) -> bool {
             .any(|tok| KEYWORDS.contains(&tok))
 }
 
+fn prompt_wants_animation(text: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    const ANIM_KW: &[&str] = &[
+        "anim", "animate", "animation", "animations", "animforge", "slash",
+        "punch", "kick", "walk", "run", "idle", "emote", "rig", "r6", "r15",
+        "motor6d", "keyframe", "keyframesequence", "moveset", "combo", "swing",
+        "attack", "dash", "flip", "jump",
+    ];
+    low.split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|tok| ANIM_KW.contains(&tok))
+}
+
+fn reasoning_profile(level: &str) -> (u64, f64, &'static str, usize, usize, &'static str) {
+    match level.to_ascii_lowercase().as_str() {
+        "instant" => (2048, 0.45, "minimal", 2, 2400, "Quick clean build (6+ named parts, solid silhouette, PBR colors)."),
+        "low" => (3072, 0.35, "low", 3, 3600, "Clean multi-part build (8+ named parts, beveled edges, PBR materials)."),
+        "high" => (6144, 0.22, "high", 5, 7200, "HIGH-POLY AAA BUILD (16+ named parts, Bevel + Subdivision Surface, recessed panels/displays, metallic trim, emissive accents, verify zero errors)."),
+        "max" => (8192, 0.18, "high", 6, 9500, "MASTER-TIER AAA SHOWCASE BUILD (20+ layered named parts, architectural/mechanical sub-details, Bevel + Subdivision Surface, rich PBR + emissive trim, complete top-to-bottom silhouette)."),
+        _ => (4096, 0.30, "medium", 4, 5000, "Detailed hero build (12+ named parts, Bevel modifiers, smooth shading, PBR materials, clean trims)."),
+    }
+}
+
 fn select_relevant_skills(user_text: &str, skills: &[Value], use_blender: bool, max_skills: usize, max_chars: usize) -> (String, Vec<String>) {
     const STOP: &[&str] = &[
         "the", "and", "for", "with", "that", "this", "from", "into", "your", "have",
@@ -2005,6 +2054,8 @@ fn select_relevant_skills(user_text: &str, skills: &[Value], use_blender: bool, 
         "roblox", "studio", "game", "new", "can", "will", "like", "just", "all",
     ];
     let low_u = user_text.to_ascii_lowercase();
+    let wants_anim = prompt_wants_animation(&low_u);
+    let wants_high = low_u.contains("high poly") || low_u.contains("high-poly") || low_u.contains("detailed") || low_u.contains("aaa") || low_u.contains("leaderboard") || low_u.contains("trophy");
     let tokens: Vec<String> = low_u
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|t| t.len() >= 3 && !STOP.contains(t))
@@ -2029,10 +2080,14 @@ fn select_relevant_skills(user_text: &str, skills: &[Value], use_blender: bool, 
         let mut score = 0i32;
         if sid == "blender-3d-roblox-builds" {
             if use_blender {
-                score += 100;
+                score += 120;
             } else {
                 continue;
             }
+        } else if sid == "animforge" && wants_anim {
+            score += 120;
+        } else if sid == "roblox-studio-master" && (use_blender || wants_anim || wants_high) {
+            score += 80;
         } else if s["mode"] == "always" {
             score += 6;
         }
@@ -2665,6 +2720,8 @@ async fn run_antigravity_turn(prompt_text: &str, model_name: &str, gemini_api_ke
             &[],
             Some(max_tokens),
             false,
+            None,
+            None,
         ).await {
             Ok(mut res) => {
                 res["model"] = json!(gem_model);
