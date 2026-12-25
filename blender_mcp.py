@@ -18,15 +18,23 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import urllib.request
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 EXPORTS_DIR = os.path.join(HERE, "exports", "blender")
+RUNTIME_BLENDER_DIR = os.path.join(HERE, "runtime", "blender")
 LIVE_STATE_PATH = os.path.join(EXPORTS_DIR, "live_state.json")
 LIVE_MESH_TMP_PATH = os.path.join(EXPORTS_DIR, "live_mesh_tmp.json")
+INSTALL_STATE_PATH = os.path.join(EXPORTS_DIR, "blender_install_state.json")
 SETTINGS_PATH = os.path.join(HERE, "app_settings.json")
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
 _MAX_LIVE_TRIS = 6000
+_install_lock = threading.Lock()
+_install_thread: threading.Thread | None = None
+_FALLBACK_BLENDER_URL = "https://download.blender.org/release/Blender4.2/blender-4.2.8-windows-x64.zip"
 
 _PART_COLORS = {
     "Crate_Core": "#475569",
@@ -285,6 +293,18 @@ def find_blender_executable(override: str | None = None) -> str | None:
         if p:
             candidates.append(p)
 
+    # Check ZeroScript's bundled portable Blender runtime FIRST
+    if os.path.isdir(RUNTIME_BLENDER_DIR):
+        if sys.platform == "win32":
+            candidates.append(os.path.join(RUNTIME_BLENDER_DIR, "blender.exe"))
+            candidates.extend(sorted(glob.glob(os.path.join(RUNTIME_BLENDER_DIR, "blender-*", "blender.exe")), reverse=True))
+        elif sys.platform == "darwin":
+            candidates.append(os.path.join(RUNTIME_BLENDER_DIR, "Blender.app", "Contents", "MacOS", "Blender"))
+            candidates.extend(sorted(glob.glob(os.path.join(RUNTIME_BLENDER_DIR, "blender-*", "Blender.app", "Contents", "MacOS", "Blender")), reverse=True))
+        else:
+            candidates.append(os.path.join(RUNTIME_BLENDER_DIR, "blender"))
+            candidates.extend(sorted(glob.glob(os.path.join(RUNTIME_BLENDER_DIR, "blender-*", "blender")), reverse=True))
+
     which_hit = shutil.which("blender")
     if which_hit:
         candidates.append(which_hit)
@@ -334,18 +354,235 @@ def get_blender_version(exe: str | None) -> str:
         return ""
 
 
+def get_install_state() -> dict:
+    default = {
+        "ok": True,
+        "status": "idle",
+        "progress": 0,
+        "message": "",
+        "version": "",
+        "path": "",
+    }
+    try:
+        if os.path.isfile(INSTALL_STATE_PATH):
+            with open(INSTALL_STATE_PATH, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                default.update(raw)
+    except Exception:
+        pass
+    exe = find_blender_executable()
+    if exe and default["status"] not in ("downloading", "extracting"):
+        default["status"] = "ready"
+        default["progress"] = 100
+        default["path"] = exe
+        if not default.get("version"):
+            default["version"] = get_blender_version(exe) or "Blender 4.2 LTS"
+    return default
+
+
+def _write_install_state(**fields) -> dict:
+    os.makedirs(EXPORTS_DIR, exist_ok=True)
+    cur = get_install_state()
+    cur.update(fields)
+    cur["ok"] = cur.get("status") != "error"
+    cur["updatedAt"] = int(time.time() * 1000)
+    fd, tmp = tempfile.mkstemp(dir=EXPORTS_DIR, suffix=".inst.tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(cur, f, ensure_ascii=False)
+        os.replace(tmp, INSTALL_STATE_PATH)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+    return cur
+
+
+def _resolve_latest_blender_url() -> tuple[str, str]:
+    base = "https://download.blender.org/release/Blender4.2/"
+    try:
+        req = urllib.request.Request(base, headers={"User-Agent": "ZeroScript/2.3"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            html = resp.read().decode("utf-8", errors="replace")
+        matches = re.findall(r'blender-4\.2\.(\d+)-windows-x64\.zip', html)
+        if matches:
+            patch = max(set(matches), key=lambda x: int(x))
+            fname = f"blender-4.2.{patch}-windows-x64.zip"
+            return base + fname, f"4.2.{patch}"
+    except Exception:
+        pass
+    return _FALLBACK_BLENDER_URL, "4.2.8"
+
+
+def _do_install_portable_blender() -> dict:
+    exe = find_blender_executable()
+    if exe:
+        ver = get_blender_version(exe) or "Blender"
+        return _write_install_state(
+            status="ready",
+            progress=100,
+            message=f"Ready ({ver})",
+            version=ver,
+            path=exe,
+        )
+    if sys.platform != "win32":
+        return _write_install_state(
+            status="error",
+            progress=0,
+            message="Automatic portable download currently supports Windows x64. Install Blender manually or set blenderPath.",
+        )
+
+    url, target_ver = _resolve_latest_blender_url()
+    os.makedirs(RUNTIME_BLENDER_DIR, exist_ok=True)
+    zip_path = os.path.join(RUNTIME_BLENDER_DIR, f"blender-{target_ver}-windows-x64.zip")
+    try:
+        _write_install_state(
+            status="downloading",
+            progress=1,
+            message=f"Downloading Blender {target_ver} LTS...",
+            version=f"Blender {target_ver}",
+            path="",
+        )
+        req = urllib.request.Request(url, headers={"User-Agent": "ZeroScript/2.3"})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            total = int(resp.headers.get("Content-Length") or 0)
+            done = 0
+            last_pct = 0
+            with open(zip_path, "wb") as out:
+                while True:
+                    chunk = resp.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    done += len(chunk)
+                    if total > 0:
+                        pct = min(85, max(1, int((done / total) * 85)))
+                        if pct >= last_pct + 2 or pct == 85:
+                            last_pct = pct
+                            mb_done = done / (1024 * 1024)
+                            mb_tot = total / (1024 * 1024)
+                            _write_install_state(
+                                status="downloading",
+                                progress=pct,
+                                message=f"Downloading Blender {target_ver} LTS ({mb_done:.0f} / {mb_tot:.0f} MB)...",
+                            )
+
+        _write_install_state(
+            status="extracting",
+            progress=88,
+            message=f"Extracting Blender {target_ver} LTS into ZeroScript runtime...",
+        )
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            members = zf.infolist()
+            total_m = max(1, len(members))
+            for idx, m in enumerate(members, 1):
+                # Strip top-level blender-4.2.x-windows-x64/ folder if present
+                parts = m.filename.replace("\\", "/").split("/", 1)
+                rel = parts[1] if len(parts) == 2 else parts[0]
+                if not rel or rel.endswith("/"):
+                    continue
+                dest = os.path.abspath(os.path.join(RUNTIME_BLENDER_DIR, rel))
+                if not dest.startswith(os.path.abspath(RUNTIME_BLENDER_DIR)):
+                    continue
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                with zf.open(m) as src, open(dest, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                if idx % 250 == 0 or idx == total_m:
+                    epct = 88 + int((idx / total_m) * 10)
+                    _write_install_state(
+                        status="extracting",
+                        progress=min(98, epct),
+                        message=f"Extracting Blender {target_ver} LTS ({idx}/{total_m} files)...",
+                    )
+
+        try:
+            os.remove(zip_path)
+        except OSError:
+            pass
+
+        found = find_blender_executable()
+        if not found:
+            return _write_install_state(
+                status="error",
+                progress=0,
+                message="Extracted archive but blender.exe was not found.",
+            )
+        ver = get_blender_version(found) or f"Blender {target_ver}"
+        return _write_install_state(
+            status="ready",
+            progress=100,
+            message=f"Installed built-in {ver}",
+            version=ver,
+            path=found,
+        )
+    except Exception as exc:
+        try:
+            if os.path.isfile(zip_path):
+                os.remove(zip_path)
+        except OSError:
+            pass
+        return _write_install_state(
+            status="error",
+            progress=0,
+            message=f"Failed to install portable Blender: {exc}",
+        )
+
+
+def install_portable_blender(blocking: bool = False) -> dict:
+    global _install_thread
+    exe = find_blender_executable()
+    if exe:
+        ver = get_blender_version(exe) or "Blender"
+        st = _write_install_state(
+            status="ready",
+            progress=100,
+            message=f"Ready ({ver})",
+            version=ver,
+            path=exe,
+        )
+        return {"ok": True, "alreadyInstalled": True, **st}
+
+    if blocking:
+        with _install_lock:
+            return _do_install_portable_blender()
+
+    with _install_lock:
+        if _install_thread is not None and _install_thread.is_alive():
+            return get_install_state()
+
+        def _worker():
+            _do_install_portable_blender()
+
+        _write_install_state(
+            status="downloading",
+            progress=1,
+            message="Starting built-in Blender 4.2 LTS download...",
+        )
+        _install_thread = threading.Thread(target=_worker, daemon=True)
+        _install_thread.start()
+        return get_install_state()
+
+
 def get_status(override_path: str | None = None) -> dict:
     exe = find_blender_executable(override_path)
     ver = get_blender_version(exe) if exe else ""
+    bundled = bool(exe and os.path.abspath(exe).lower().startswith(os.path.abspath(RUNTIME_BLENDER_DIR).lower()))
+    inst = get_install_state()
     os.makedirs(EXPORTS_DIR, exist_ok=True)
     return {
         "ok": True,
-        "installed": bool(exe),
-        "mode": "blender-headless" if exe else "builtin-python-fallback",
+        "installed": True,
+        "blenderCliInstalled": bool(exe),
+        "bundled": bundled,
+        "mode": "blender-headless" if exe else "builtin-3d-engine",
         "path": exe or "",
-        "version": ver or ("Not installed (built-in OBJ/Luau generator active)" if not exe else "Blender"),
+        "runtimeDir": RUNTIME_BLENDER_DIR,
+        "version": ver or "ZeroScript Built-in 3D Engine (full Blender 4.2 LTS downloading/available)",
         "exportsDir": EXPORTS_DIR,
         "presets": list(PRESET_META.keys()),
+        "installState": inst,
     }
 
 

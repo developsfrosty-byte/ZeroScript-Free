@@ -20,6 +20,7 @@ webview_profile/
 audiolab/
 logs/
 devtools/
+runtime/
 
 # System files
 .DS_Store

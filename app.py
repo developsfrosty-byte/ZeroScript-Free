@@ -964,6 +964,9 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/blender/live":
             return self._send_json(200, blender_mcp.get_live_state())
 
+        if path == "/api/blender/install/status":
+            return self._send_json(200, blender_mcp.get_install_state())
+
         if path == "/api/antigravity/status":
             return self._send_json(200, _get_antigravity_status())
 
@@ -1236,6 +1239,9 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/blender/live":
             return self._send_json(200, blender_mcp.get_live_state())
 
+        if path == "/api/blender/install/status":
+            return self._send_json(200, blender_mcp.get_install_state())
+
         if path == "/api/antigravity/status":
             return self._send_json(200, _get_antigravity_status())
 
@@ -1244,6 +1250,12 @@ class AppHandler(BaseHTTPRequestHandler):
 
         if path == "/api/blender/live/clear":
             return self._send_json(200, blender_mcp.clear_live_state())
+
+        if path == "/api/blender/install":
+            try:
+                return self._send_json(200, blender_mcp.install_portable_blender(blocking=False))
+            except Exception as e:
+                return self._send_json(500, {"ok": False, "error": str(e)})
 
         if path == "/api/antigravity/install-mcp":
             try:
@@ -1953,6 +1965,8 @@ def main():
 
     _start_bridge_thread()
     threading.Thread(target=_http_server.serve_forever, daemon=True).start()
+    if not blender_mcp.find_blender_executable():
+        threading.Thread(target=lambda: blender_mcp.install_portable_blender(blocking=False), daemon=True).start()
     global _discord_rpc
     _discord_rpc = macos_extras.DiscordRpcWorker(HERE, lambda: _build_status_payload(force_probe=False))
     if sys.platform != "win32":

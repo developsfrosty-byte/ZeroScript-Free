@@ -939,22 +939,32 @@ bpy.ops.export_scene.gltf(filepath="exports/blender/mech_turret.glb", export_for
       info = await api("/api/blender/status");
     } catch {}
 
-    const installed = !!(info && info.installed);
+    const cliInstalled = info ? (info.blenderCliInstalled !== undefined ? !!info.blenderCliInstalled : !!info.installed) : false;
+    const bundled = !!(info && info.bundled);
+    const inst = info && info.installState ? info.installState : null;
     const mcpAlive = !!(blSrv && blSrv.alive);
-    if (installed) {
-      badge.textContent = mcpAlive ? `BLENDER READY (${blSrv.tools || 6} tools)` : "BLENDER DETECTED";
+    const btnInst = $("#btn-blender-install");
+    const progEl = $("#blender-install-progress");
+    if (cliInstalled) {
+      badge.textContent = bundled ? `BLENDER 4.2 BUILT-IN (${blSrv?.tools || 6} tools)` : `BLENDER READY (${blSrv?.tools || 6} tools)`;
       badge.style.color = "var(--green)";
-    } else if (mcpAlive) {
-      badge.textContent = `FALLBACK OBJ (${blSrv.tools || 6} tools)`;
+      if (btnInst) { btnInst.textContent = "Blender 4.2 Installed"; btnInst.disabled = true; }
+      if (progEl) progEl.textContent = "";
+    } else if (inst && (inst.status === "downloading" || inst.status === "extracting")) {
+      badge.textContent = `INSTALLING ${inst.progress || 0}%`;
       badge.style.color = "var(--amber)";
+      if (btnInst) { btnInst.textContent = `Installing (${inst.progress || 0}%)…`; btnInst.disabled = true; }
+      if (progEl) progEl.textContent = inst.message || "Installing built-in Blender 4.2 LTS...";
     } else {
-      badge.textContent = "FALLBACK OBJ READY";
+      badge.textContent = mcpAlive ? `3D ENGINE READY (${blSrv.tools || 6} tools)` : "3D ENGINE READY";
       badge.style.color = "var(--amber)";
+      if (btnInst) { btnInst.textContent = "Install Built-in Blender 4.2"; btnInst.disabled = false; }
+      if (progEl && inst && inst.status === "error") progEl.textContent = inst.message || "";
     }
     if (detail && info) {
-      detail.textContent = installed
-        ? `${info.version} · ${info.path}`
-        : `Blender not installed — pure-Python watertight .obj fallback active (exports/blender/).`;
+      detail.textContent = cliInstalled
+        ? `${info.version}${bundled ? " (bundled)" : ""} · ${info.path}`
+        : `Full Blender 4.2 LTS runtime not yet downloaded — click Install Built-in Blender 4.2 (or wait for auto-install).`;
     }
     if (pathInput && !pathInput.matches(":focus") && info && info.path && !pathInput.value) {
       pathInput.value = info.path;
@@ -2690,6 +2700,36 @@ icon.Parent = btn`;
       loadConnections();
     });
     if ($("#btn-blender-save-path")) $("#btn-blender-save-path").addEventListener("click", saveBlenderPath);
+    if ($("#btn-blender-install")) {
+      $("#btn-blender-install").addEventListener("click", async () => {
+        const btn = $("#btn-blender-install");
+        const prog = $("#blender-install-progress");
+        if (btn) { btn.disabled = true; btn.textContent = "Starting install…"; }
+        if (prog) prog.textContent = "Downloading portable Blender 4.2 LTS into ZeroScript runtime...";
+        try {
+          await api("/api/blender/install", {});
+          const poll = setInterval(async () => {
+            try {
+              const st = await api("/api/blender/install/status");
+              if (prog && st.message) prog.textContent = st.message;
+              if (btn && (st.status === "downloading" || st.status === "extracting")) {
+                btn.textContent = `Installing (${st.progress || 0}%)…`;
+              }
+              if (st.status === "ready" || st.status === "error") {
+                clearInterval(poll);
+                await syncBlenderStatus();
+                toast(st.status === "ready" ? "Built-in Blender 4.2 LTS installed!" : (st.message || "Install failed"));
+              }
+            } catch {
+              clearInterval(poll);
+            }
+          }, 1200);
+        } catch (e) {
+          if (btn) { btn.disabled = false; btn.textContent = "Install Built-in Blender 4.2"; }
+          if (prog) prog.textContent = "Could not start Blender download.";
+        }
+      });
+    }
     if ($("#btn-blender-open-exports")) $("#btn-blender-open-exports").addEventListener("click", () => api("/api/open_folder", { folder: "blender" }));
     if ($("#btn-blender-generate")) $("#btn-blender-generate").addEventListener("click", generateBlenderPreset);
     if ($("#btn-blender-open-live")) $("#btn-blender-open-live").addEventListener("click", () => switchView("blender-live"));

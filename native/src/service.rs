@@ -77,6 +77,15 @@ impl Service {
         }
     }
     pub async fn run(self: Arc<Self>) {
+        // Auto-install bundled portable Blender 4.2 LTS runtime on first run if missing
+        let auto_root = self.root.clone();
+        std::thread::spawn(move || {
+            let _ = run_blender_py(
+                &auto_root,
+                "import json,blender_mcp; print(json.dumps({'ok':True})) if blender_mcp.find_blender_executable() else print(json.dumps(blender_mcp.install_portable_blender(blocking=True)))",
+                &json!({}),
+            );
+        });
         let preferred = std::env::var("ZS_BRIDGE_PORT")
             .ok()
             .and_then(|p| p.parse::<u16>().ok());
@@ -1118,6 +1127,20 @@ impl Service {
                 run_blender_py(
                     &self.root,
                     "import json,blender_mcp; print(json.dumps(blender_mcp.clear_live_state()))",
+                    &json!({}),
+                )
+            }
+            "/api/blender/install/status" => {
+                run_blender_py(
+                    &self.root,
+                    "import json,blender_mcp; print(json.dumps(blender_mcp.get_install_state()))",
+                    &json!({}),
+                )
+            }
+            "/api/blender/install" => {
+                run_blender_py(
+                    &self.root,
+                    "import json,blender_mcp; print(json.dumps(blender_mcp.install_portable_blender(blocking=False)))",
                     &json!({}),
                 )
             }
