@@ -126,11 +126,18 @@ echo "  ##   ZeroScript stops working if you close it. Just       ##"
 echo "  ##   minimize this window and leave it running.           ##"
 echo "  ############################################################"
 echo
-log "Launching bridge.py with $PY"
-
-"$PY" bridge.py
-BRIDGE_EXIT=$?
-log "bridge.py exited with code $BRIDGE_EXIT"
+if [ -f "app.py" ]; then
+    echo "  Launching ZeroScript Desktop App (with Built-in Blender 4.2, 202 skills & Studio Bridge)..."
+    log "Launching app.py with $PY"
+    "$PY" app.py
+    BRIDGE_EXIT=$?
+    log "app.py exited with code $BRIDGE_EXIT"
+else
+    log "Launching bridge.py with $PY"
+    "$PY" bridge.py
+    BRIDGE_EXIT=$?
+    log "bridge.py exited with code $BRIDGE_EXIT"
+fi
 
 echo
 if [ "$BRIDGE_EXIT" -ne 0 ]; then

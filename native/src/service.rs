@@ -2583,19 +2583,33 @@ fn find_agy_binary() -> Option<PathBuf> {
         }
     }
     let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_default();
-    let local = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| format!("{home}\\AppData\\Local"));
-    let appdata = std::env::var("APPDATA").unwrap_or_else(|_| format!("{home}\\AppData\\Roaming"));
-    let candidates = [
-        format!("{local}\\Programs\\Antigravity\\agy.exe"),
-        format!("{local}\\Programs\\Antigravity\\resources\\bin\\agy.exe"),
-        format!("{home}\\.local\\bin\\agy.exe"),
-        format!("{home}\\.local\\bin\\agy"),
-        format!("{appdata}\\npm\\agy.cmd"),
-        format!("{home}\\.gemini\\antigravity\\bin\\agy.exe"),
-        format!("{home}\\.gemini\\antigravity\\bin\\agy"),
+    let home_pb = PathBuf::from(&home);
+    let mut candidates: Vec<PathBuf> = vec![
+        home_pb.join(".local").join("bin").join("agy"),
+        home_pb.join(".gemini").join("antigravity").join("bin").join("agy"),
     ];
-    for c in candidates {
-        let p = PathBuf::from(c);
+    #[cfg(windows)]
+    {
+        let local = std::env::var("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| home_pb.join("AppData").join("Local"));
+        let appdata = std::env::var("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| home_pb.join("AppData").join("Roaming"));
+        candidates.push(local.join("Programs").join("Antigravity").join("agy.exe"));
+        candidates.push(local.join("Programs").join("Antigravity").join("resources").join("bin").join("agy.exe"));
+        candidates.push(home_pb.join(".local").join("bin").join("agy.exe"));
+        candidates.push(appdata.join("npm").join("agy.cmd"));
+        candidates.push(home_pb.join(".gemini").join("antigravity").join("bin").join("agy.exe"));
+    }
+    #[cfg(not(windows))]
+    {
+        candidates.push(PathBuf::from("/opt/homebrew/bin/agy"));
+        candidates.push(PathBuf::from("/usr/local/bin/agy"));
+        candidates.push(PathBuf::from("/Applications/Antigravity.app/Contents/MacOS/agy"));
+        candidates.push(PathBuf::from("/Applications/Antigravity.app/Contents/Resources/bin/agy"));
+    }
+    for p in candidates {
         if p.is_file() {
             return Some(p);
         }

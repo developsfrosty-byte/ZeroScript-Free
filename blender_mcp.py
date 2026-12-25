@@ -461,20 +461,36 @@ def _write_install_state(**fields) -> dict:
     return cur
 
 
-def _resolve_latest_blender_url() -> tuple[str, str]:
+def _resolve_latest_blender_url(target_platform: str | None = None, target_arch: str | None = None) -> tuple[str, str]:
+    import platform as _plat
+    plat = target_platform or sys.platform
+    arch = (target_arch or _plat.machine() or "").lower()
     base = "https://download.blender.org/release/Blender4.2/"
+    if plat == "darwin":
+        mac_tag = "macos-arm64.dmg" if ("arm" in arch or "aarch64" in arch) else "macos-x64.dmg"
+        pat = rf'blender-4\.2\.(\d+)-{re.escape(mac_tag)}'
+        fallback_ver = "4.2.8"
+        fallback_url = f"{base}blender-{fallback_ver}-{mac_tag}"
+    else:
+        pat = r'blender-4\.2\.(\d+)-windows-x64\.zip'
+        fallback_ver = "4.2.8"
+        fallback_url = _FALLBACK_BLENDER_URL
     try:
         req = urllib.request.Request(base, headers={"User-Agent": "ZeroScript/2.3"})
         with urllib.request.urlopen(req, timeout=15) as resp:
             html = resp.read().decode("utf-8", errors="replace")
-        matches = re.findall(r'blender-4\.2\.(\d+)-windows-x64\.zip', html)
+        matches = re.findall(pat, html)
         if matches:
             patch = max(set(matches), key=lambda x: int(x))
-            fname = f"blender-4.2.{patch}-windows-x64.zip"
+            if plat == "darwin":
+                mac_tag = "macos-arm64.dmg" if ("arm" in arch or "aarch64" in arch) else "macos-x64.dmg"
+                fname = f"blender-4.2.{patch}-{mac_tag}"
+            else:
+                fname = f"blender-4.2.{patch}-windows-x64.zip"
             return base + fname, f"4.2.{patch}"
     except Exception:
         pass
-    return _FALLBACK_BLENDER_URL, "4.2.8"
+    return fallback_url, fallback_ver
 
 
 def _do_install_portable_blender() -> dict:
@@ -488,16 +504,17 @@ def _do_install_portable_blender() -> dict:
             version=ver,
             path=exe,
         )
-    if sys.platform != "win32":
+    if sys.platform not in ("win32", "darwin"):
         return _write_install_state(
             status="error",
             progress=0,
-            message="Automatic portable download currently supports Windows x64. Install Blender manually or set blenderPath.",
+            message="Automatic portable download supports Windows x64 and macOS (Apple Silicon & Intel). Install Blender manually or set blenderPath.",
         )
 
     url, target_ver = _resolve_latest_blender_url()
     os.makedirs(RUNTIME_BLENDER_DIR, exist_ok=True)
-    zip_path = os.path.join(RUNTIME_BLENDER_DIR, f"blender-{target_ver}-windows-x64.zip")
+    ext = "dmg" if sys.platform == "darwin" else "zip"
+    dl_path = os.path.join(RUNTIME_BLENDER_DIR, f"blender-{target_ver}.{ext}")
     try:
         _write_install_state(
             status="downloading",
@@ -511,7 +528,7 @@ def _do_install_portable_blender() -> dict:
             total = int(resp.headers.get("Content-Length") or 0)
             done = 0
             last_pct = 0
-            with open(zip_path, "wb") as out:
+            with open(dl_path, "wb") as out:
                 while True:
                     chunk = resp.read(1024 * 1024)
                     if not chunk:
@@ -530,36 +547,66 @@ def _do_install_portable_blender() -> dict:
                                 message=f"Downloading Blender {target_ver} LTS ({mb_done:.0f} / {mb_tot:.0f} MB)...",
                             )
 
-        _write_install_state(
-            status="extracting",
-            progress=88,
-            message=f"Extracting Blender {target_ver} LTS into ZeroScript runtime...",
-        )
-        with zipfile.ZipFile(zip_path, "r") as zf:
-            members = zf.infolist()
-            total_m = max(1, len(members))
-            for idx, m in enumerate(members, 1):
-                # Strip top-level blender-4.2.x-windows-x64/ folder if present
-                parts = m.filename.replace("\\", "/").split("/", 1)
-                rel = parts[1] if len(parts) == 2 else parts[0]
-                if not rel or rel.endswith("/"):
-                    continue
-                dest = os.path.abspath(os.path.join(RUNTIME_BLENDER_DIR, rel))
-                if not dest.startswith(os.path.abspath(RUNTIME_BLENDER_DIR)):
-                    continue
-                os.makedirs(os.path.dirname(dest), exist_ok=True)
-                with zf.open(m) as src, open(dest, "wb") as dst:
-                    shutil.copyfileobj(src, dst)
-                if idx % 250 == 0 or idx == total_m:
-                    epct = 88 + int((idx / total_m) * 10)
-                    _write_install_state(
-                        status="extracting",
-                        progress=min(98, epct),
-                        message=f"Extracting Blender {target_ver} LTS ({idx}/{total_m} files)...",
-                    )
+        if sys.platform == "darwin":
+            mnt_dir = tempfile.mkdtemp(prefix="zs_blender_mnt_")
+            try:
+                _write_install_state(
+                    status="extracting",
+                    progress=88,
+                    message=f"Mounting Blender {target_ver} LTS DMG...",
+                )
+                att = subprocess.run(
+                    ["hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mnt_dir, dl_path],
+                    capture_output=True, text=True, timeout=60,
+                )
+                if att.returncode != 0:
+                    raise RuntimeError(f"hdiutil attach failed: {(att.stderr or att.stdout)[-300:]}")
+                src_app = os.path.join(mnt_dir, "Blender.app")
+                if not os.path.isdir(src_app):
+                    raise RuntimeError("Blender.app not found inside DMG.")
+                dst_app = os.path.join(RUNTIME_BLENDER_DIR, "Blender.app")
+                if os.path.isdir(dst_app):
+                    shutil.rmtree(dst_app)
+                _write_install_state(
+                    status="extracting",
+                    progress=92,
+                    message=f"Installing Blender.app into ZeroScript runtime...",
+                )
+                shutil.copytree(src_app, dst_app, symlinks=True)
+            finally:
+                subprocess.run(["hdiutil", "detach", mnt_dir, "-force"], capture_output=True, timeout=30)
+                shutil.rmtree(mnt_dir, ignore_errors=True)
+        else:
+            _write_install_state(
+                status="extracting",
+                progress=88,
+                message=f"Extracting Blender {target_ver} LTS into ZeroScript runtime...",
+            )
+            with zipfile.ZipFile(dl_path, "r") as zf:
+                members = zf.infolist()
+                total_m = max(1, len(members))
+                for idx, m in enumerate(members, 1):
+                    # Strip top-level blender-4.2.x-windows-x64/ folder if present
+                    parts = m.filename.replace("\\", "/").split("/", 1)
+                    rel = parts[1] if len(parts) == 2 else parts[0]
+                    if not rel or rel.endswith("/"):
+                        continue
+                    dest = os.path.abspath(os.path.join(RUNTIME_BLENDER_DIR, rel))
+                    if not dest.startswith(os.path.abspath(RUNTIME_BLENDER_DIR)):
+                        continue
+                    os.makedirs(os.path.dirname(dest), exist_ok=True)
+                    with zf.open(m) as src, open(dest, "wb") as dst:
+                        shutil.copyfileobj(src, dst)
+                    if idx % 250 == 0 or idx == total_m:
+                        epct = 88 + int((idx / total_m) * 10)
+                        _write_install_state(
+                            status="extracting",
+                            progress=min(98, epct),
+                            message=f"Extracting Blender {target_ver} LTS ({idx}/{total_m} files)...",
+                        )
 
         try:
-            os.remove(zip_path)
+            os.remove(dl_path)
         except OSError:
             pass
 
@@ -580,8 +627,8 @@ def _do_install_portable_blender() -> dict:
         )
     except Exception as exc:
         try:
-            if os.path.isfile(zip_path):
-                os.remove(zip_path)
+            if os.path.isfile(dl_path):
+                os.remove(dl_path)
         except OSError:
             pass
         return _write_install_state(

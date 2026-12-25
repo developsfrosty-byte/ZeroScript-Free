@@ -659,6 +659,10 @@ def _find_agy_binary():
         os.path.join(appdata, "npm", "agy.cmd"),
         os.path.join(home, ".gemini", "antigravity", "bin", "agy.exe"),
         os.path.join(home, ".gemini", "antigravity", "bin", "agy"),
+        "/opt/homebrew/bin/agy",
+        "/usr/local/bin/agy",
+        "/Applications/Antigravity.app/Contents/MacOS/agy",
+        "/Applications/Antigravity.app/Contents/Resources/bin/agy",
     ]
     for c in candidates:
         if os.path.isfile(c):
