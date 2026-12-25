@@ -984,6 +984,8 @@ def _open_folder(which):
         "extension": EXT_DIR,
         "audiolab": os.path.join(HERE, "audiolab"),
         "blender": blender_mcp.EXPORTS_DIR,
+        "vault": asset_vault.GAME_ASSETS_DIR,
+        "game_assets": asset_vault.GAME_ASSETS_DIR,
         "root": HERE,
     }
     target = mapping.get(which)
@@ -1400,6 +1402,46 @@ class AppHandler(BaseHTTPRequestHandler):
 
         if path == "/api/blender/live/clear":
             return self._send_json(200, blender_mcp.clear_live_state())
+
+        if path == "/api/vault/search":
+            return self._send_json(200, asset_vault.search_assets(body.get("query", ""), body.get("pack"), body.get("limit", 48)))
+
+        if path == "/api/vault/reindex":
+            try:
+                return self._send_json(200, asset_vault.rebuild_catalog())
+            except Exception as e:
+                return self._send_json(500, {"ok": False, "error": str(e)})
+
+        if path == "/api/vault/insert":
+            try:
+                info = asset_vault.build_insert_luau(str(body.get("asset_id") or ""), body.get("name"))
+                if not info.get("ok"):
+                    return self._send_json(200, info)
+                if getattr(bridge, "mgr", None):
+                    exec_args = {"code": info["luau"]}
+                    try:
+                        ok_s, s_raw = bridge.mgr.call_tool("list_roblox_studios", {})
+                        if ok_s:
+                            s_obj = json.loads(s_raw) if isinstance(s_raw, str) else s_raw
+                            studios = (s_obj or {}).get("studios") or []
+                            if studios and studios[0].get("id"):
+                                exec_args = {"studio_id": str(studios[0]["id"]), "datamodel_type": "Edit", "code": info["luau"]}
+                    except Exception:
+                        pass
+                    ok_call, res_call = bridge.mgr.call_tool("execute_luau", exec_args)
+                    return self._send_json(200, {
+                        "ok": bool(ok_call),
+                        "assetId": info["assetId"],
+                        "name": info["name"],
+                        "pack": info["pack"],
+                        "partCount": info["partCount"],
+                        "meshCount": info["meshCount"],
+                        "result": str(res_call)[:400],
+                        "error": "" if ok_call else (str(res_call)[:300] or "Open a place in Roblox Studio first."),
+                    })
+                return self._send_json(200, {"ok": False, "error": "Open Roblox Studio first to insert this asset."})
+            except Exception as e:
+                return self._send_json(500, {"ok": False, "error": str(e)})
 
         if path == "/api/blender/push_studio":
             try:

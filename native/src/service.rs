@@ -1074,6 +1074,7 @@ impl Service {
                     "logs" => self.root.join("logs"),
                     "audiolab" => crate::audiolab::library_dir(&self.root),
                     "blender" => self.root.join("exports").join("blender"),
+                    "vault" | "game_assets" => self.root.join("game_assets"),
                     "icons" => self.root.join("ui_icons"),
                     _ => return Err("Unknown project folder".into()),
                 };
@@ -1132,8 +1133,15 @@ impl Service {
             "/api/vault/search" => {
                 run_blender_py(
                     &self.root,
-                    "import json,sys,asset_vault; d=json.loads(sys.stdin.read() or '{}'); print(json.dumps(asset_vault.search_assets(d.get('query',''), d.get('pack'), d.get('limit',12))))",
+                    "import json,sys,asset_vault; d=json.loads(sys.stdin.read() or '{}'); print(json.dumps(asset_vault.search_assets(d.get('query',''), d.get('pack'), d.get('limit',48))))",
                     &body,
+                )
+            }
+            "/api/vault/reindex" => {
+                run_blender_py(
+                    &self.root,
+                    "import json,asset_vault; print(json.dumps(asset_vault.rebuild_catalog()))",
+                    &json!({}),
                 )
             }
             "/api/vault/insert" => {

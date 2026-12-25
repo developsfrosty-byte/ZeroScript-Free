@@ -103,6 +103,11 @@
             <span class="rail-label">Live 3D Build</span>
             <span class="rail-badge" id="nav-live3d-badge">3D</span>
           </button>
+          <button class="rail-item" data-view="vault" type="button">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+            <span class="rail-label">Asset Vault</span>
+            <span class="rail-badge" id="nav-vault-badge">505</span>
+          </button>
           <button class="rail-item" data-view="tokens" type="button">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3v18h18"/><rect x="7" y="12" width="3" height="6" rx="1"/><rect x="12" y="8" width="3" height="10" rx="1"/><rect x="17" y="5" width="3" height="13" rx="1"/></svg>
             <span class="rail-label">Token Usage</span>
@@ -819,6 +824,43 @@
               <div class="audio-list" id="audio-list"></div>
             </div>
           </div>
+        </section>
+
+        <!-- VIEW: GAME ASSET VAULT (Real RBXL Models & MeshParts) -->
+        <section class="view scroll-view" id="view-vault">
+          <div class="page-head">
+            <div>
+              <div class="eyebrow">GAME ASSET VAULT</div>
+              <h1 class="h1">Real RBXL Assets</h1>
+            </div>
+            <div class="head-actions">
+              <button class="btn" id="btn-vault-open-dir" type="button">Open Folder</button>
+              <button class="btn primary" id="btn-vault-reindex" type="button">Re-index .rbxl</button>
+            </div>
+          </div>
+
+          <div class="vault-packs-row" id="vault-packs-row">
+            <div class="muted">Loading installed game packs…</div>
+          </div>
+
+          <div class="ws-filter-bar" style="margin-top:12px;">
+            <div class="search-box">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+              <input type="text" id="vault-search" placeholder="Search real booths, pets, trees, rocks, portals, signs, pillars..." />
+            </div>
+            <div class="pill-group" id="vault-cats">
+              <button class="pill active" data-vault-cat="" type="button">All</button>
+              <button class="pill" data-vault-cat="booth" type="button">Booths</button>
+              <button class="pill" data-vault-cat="pet" type="button">Pets</button>
+              <button class="pill" data-vault-cat="tree" type="button">Trees</button>
+              <button class="pill" data-vault-cat="rock" type="button">Rocks</button>
+              <button class="pill" data-vault-cat="portal" type="button">Portals</button>
+              <button class="pill" data-vault-cat="sign" type="button">Signs</button>
+              <button class="pill" data-vault-cat="pillar" type="button">Pillars</button>
+            </div>
+          </div>
+
+          <div class="vault-grid" id="vault-grid"></div>
         </section>
 
         <!-- VIEW: TOKEN USAGE (Daily / Weekly / Monthly) -->

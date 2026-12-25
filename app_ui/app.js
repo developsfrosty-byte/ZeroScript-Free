@@ -70,6 +70,10 @@
     tokenPeriod: "daily",
     antigravityStatus: null,
     prevNonXmasTheme: "obsidian",
+    vaultPack: "",
+    vaultCat: "",
+    vaultQuery: "",
+    vaultPacks: [],
     icons: [],
     iconPack: "all",
     iconQuery: "",
@@ -360,6 +364,7 @@
     if (view === "toolkit") { loadIcons(); loadModules(); loadMemory(); renderVfxCode(); renderBlenderCode(); syncBlenderStatus(); }
     if (view === "blender-live") { initLive3dCanvas(); startLive3dPolling(); }
     else { stopLive3dPolling(); }
+    if (view === "vault") { loadVaultStatus(); loadVaultAssets(); }
     if (view === "tokens") loadTokenUsage();
     if (view === "audiolab") loadAudioLab();
     if (view === "activity") loadActivityAndLogs();
@@ -1188,14 +1193,21 @@ bpy.ops.export_scene.gltf(filepath="exports/blender/mech_turret.glb", export_for
           const nlen = Math.hypot(nx, ny, nz) || 1;
           nx /= nlen; ny /= nlen; nz /= nlen;
 
-          // Screen-space winding check (keep double-sided slightly lit to avoid missing fallback faces)
+          // Rotate normal into view space for true backface culling (no z-fighting/overlap slashes!)
+          const nrx = nx * cy - nz * sy;
+          const nrz0 = nx * sy + nz * cy;
+          const nrz = ny * sp + nrz0 * cp;
+          if (nrz > 0.08) continue;
+
           const cross = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p1[1] - p0[1]) * (p2[0] - p0[0]);
-          if (cross === 0) continue;
-          const shade = 0.34 + 0.66 * Math.abs(nx * lx + ny * ly + nz * lz);
+          if (Math.abs(cross) < 0.05) continue;
+          const shade = 0.36 + 0.64 * Math.max(0.15, Math.abs(nx * lx + ny * ly + nz * lz));
           const isFrontier = live3d.buildProgress < 1 && faceIdx >= frontierStart;
+          const zMax = Math.max(p0[2], p1[2], p2[2]);
+          const zAvg = (p0[2] + p1[2] + p2[2]) / 3;
           trisToDraw.push({
             p0, p1, p2,
-            z: (p0[2] + p1[2] + p2[2]) / 3,
+            z: zAvg * 0.72 + zMax * 0.28,
             r: Math.min(255, Math.round(baseRgb[0] * shade)),
             g: Math.min(255, Math.round(baseRgb[1] * shade)),
             b: Math.min(255, Math.round(baseRgb[2] * shade)),
@@ -1782,6 +1794,87 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
       }
     }
     syncComposerTokenPill(s);
+  }
+
+  async function loadVaultStatus() {
+    try {
+      const res = await api("/api/vault/status");
+      if (!res || res.ok === false) return;
+      state.vaultPacks = Array.isArray(res.packs) ? res.packs : [];
+      if ($("#nav-vault-badge")) $("#nav-vault-badge").textContent = String(res.totalAssets || 0);
+      const row = $("#vault-packs-row");
+      if (row) {
+        if (!state.vaultPacks.length) {
+          row.innerHTML = `<div class="muted">No .rbxl packs indexed yet. Drop .rbxl files in <code>game_assets/</code> and click Re-index.</div>`;
+        } else {
+          const allActive = !state.vaultPack ? "active" : "";
+          row.innerHTML =
+            `<button type="button" class="vault-pack-card ${allActive}" data-vault-pack="">` +
+            `<span class="vault-pack-name">All Game Packs</span>` +
+            `<span class="vault-pack-stats">${res.totalAssets || 0} real assets</span></button>` +
+            state.vaultPacks.map((p) => {
+              const act = state.vaultPack === p.id ? "active" : "";
+              return `<button type="button" class="vault-pack-card ${act}" data-vault-pack="${esc(p.id)}">` +
+                `<span class="vault-pack-name">${esc(p.name)}</span>` +
+                `<span class="vault-pack-stats">${p.modelCount || 0} models · ${p.meshCount || 0} MeshParts</span></button>`;
+            }).join("");
+          row.querySelectorAll("[data-vault-pack]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              state.vaultPack = btn.dataset.vaultPack || "";
+              loadVaultStatus();
+              loadVaultAssets();
+            });
+          });
+        }
+      }
+    } catch {}
+  }
+
+  async function loadVaultAssets() {
+    const grid = $("#vault-grid");
+    if (!grid) return;
+    const q = (state.vaultQuery || state.vaultCat || "").trim();
+    try {
+      const res = await api("/api/vault/search", { query: q, pack: state.vaultPack || undefined, limit: 60 });
+      const items = (res && Array.isArray(res.assets)) ? res.assets : [];
+      if (!items.length) {
+        grid.innerHTML = `<div class="muted" style="grid-column:1 / -1;text-align:center;padding:30px;">No matching assets found. Try another keyword or click Re-index .rbxl.</div>`;
+        return;
+      }
+      grid.innerHTML = items.map((a) => {
+        const sz = Array.isArray(a.size) ? `${a.size[0]}×${a.size[1]}×${a.size[2]}` : "";
+        const tags = (a.tags || []).slice(0, 4).map((t) => `<span class="vault-tag">${esc(t)}</span>`).join("");
+        return `<div class="vault-card">` +
+          `<div class="vault-card-head"><div class="vault-card-title">${esc(a.name)}</div>` +
+          `<span class="vault-mesh-badge">${a.meshCount || 0} Mesh</span></div>` +
+          `<div class="vault-meta"><span>${esc(a.pack)}</span><span>${a.partCount || 0} parts</span>${sz ? `<span>${esc(sz)}</span>` : ""}</div>` +
+          `<div class="vault-tags">${tags}</div>` +
+          `<button type="button" class="btn primary small" data-vault-insert="${esc(a.id)}" style="margin-top:auto;">Insert in Studio</button>` +
+          `</div>`;
+      }).join("");
+      grid.querySelectorAll("[data-vault-insert]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const id = btn.dataset.vaultInsert;
+          btn.disabled = true;
+          btn.textContent = "Inserting…";
+          try {
+            const ins = await api("/api/vault/insert", { asset_id: id });
+            if (ins && ins.ok) {
+              toast(`Inserted real asset ${ins.name} (${ins.meshCount || 0} MeshParts) into Roblox Studio!`);
+            } else {
+              toast((ins && ins.error) || "Open Roblox Studio first to insert this asset.");
+            }
+          } catch {
+            toast("Could not insert vault asset.");
+          } finally {
+            btn.disabled = false;
+            btn.textContent = "Insert in Studio";
+          }
+        });
+      });
+    } catch {
+      grid.innerHTML = `<div class="muted" style="grid-column:1 / -1;">Failed to load Asset Vault.</div>`;
+    }
   }
 
   async function loadTokenUsage() {
@@ -2739,6 +2832,44 @@ icon.Parent = btn`;
       });
     });
     if ($("#btn-tok-refresh")) $("#btn-tok-refresh").addEventListener("click", loadTokenUsage);
+    let vaultDebounce = 0;
+    if ($("#vault-search")) {
+      $("#vault-search").addEventListener("input", () => {
+        state.vaultQuery = $("#vault-search").value.trim();
+        clearTimeout(vaultDebounce);
+        vaultDebounce = setTimeout(loadVaultAssets, 160);
+      });
+    }
+    $$("[data-vault-cat]").forEach((b) => {
+      b.addEventListener("click", () => {
+        state.vaultCat = b.dataset.vaultCat || "";
+        $$("[data-vault-cat]").forEach((x) => x.classList.toggle("active", x === b));
+        if ($("#vault-search")) $("#vault-search").value = state.vaultCat;
+        state.vaultQuery = state.vaultCat;
+        loadVaultAssets();
+      });
+    });
+    if ($("#btn-vault-open-dir")) {
+      $("#btn-vault-open-dir").addEventListener("click", () => api("/api/open_folder", { folder: "vault" }));
+    }
+    if ($("#btn-vault-reindex")) {
+      $("#btn-vault-reindex").addEventListener("click", async () => {
+        const btn = $("#btn-vault-reindex");
+        if (btn) { btn.disabled = true; btn.textContent = "Indexing…"; }
+        try {
+          const res = await api("/api/vault/reindex", {});
+          if (res && res.ok) {
+            toast(`Indexed ${res.totalAssets || 0} real assets from .rbxl files!`);
+            await loadVaultStatus();
+            await loadVaultAssets();
+          } else {
+            toast((res && res.error) || "Re-index failed.");
+          }
+        } finally {
+          if (btn) { btn.disabled = false; btn.textContent = "Re-index .rbxl"; }
+        }
+      });
+    }
     if ($("#btn-tok-save")) {
       $("#btn-tok-save").addEventListener("click", async () => {
         const res = await api("/api/tokens/config", {
@@ -3125,6 +3256,7 @@ icon.Parent = btn`;
   loadAuthStatus();
   loadChatProfiles();
   loadTokenUsage();
+  loadVaultStatus();
   loadAntigravityStatus();
   refreshStatus();
   setInterval(refreshStatus, 5000);

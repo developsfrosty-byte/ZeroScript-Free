@@ -26,6 +26,7 @@ Every built-in Blender build automatically streams live geometry to ZeroScript's
 - **NEVER** use `bsdf.inputs["Emission"]` directly. Use `bsdf.inputs["Emission Color"]` AND `bsdf.inputs["Emission Strength"]`.
 - **NEVER** call `bpy.ops.mesh.primitive_*` without `bpy.ops.object.mode_set(mode='OBJECT')` first if you were in Edit Mode.
 - Always use `try/except` around optional modifiers and ALWAYS create ALL major parts in one complete script so the model is 100% finished before exiting (never stop after just the base + two poles!).
+- **ZERO-OVERLAP / ANTI-Z-FIGHTING RULE:** Never place screens, trim, rails, rank bars, glow strips, or pillar caps coplanar with or clipping inside another part. Always offset layered surfaces outward by at least **0.06–0.12 studs** so there is zero z-fighting in Live 3D Build or Roblox Studio!
 - Finished models are **automatically pushed directly into the active Roblox Studio Workspace** as an anchored multi-part Model with colors, materials, and `SurfaceGui` displays on screen/leaderboard parts!
 
 ## High-Poly Custom Asset `bpy` Playbook (Claude-Level Quality)
