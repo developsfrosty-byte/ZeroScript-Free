@@ -122,7 +122,7 @@
     return typeof text === 'string' && text.trim() &&
       !text.includes(ZS.SYS_MARKER) && !text.includes(ZS.RESEND_MARKER) &&
       !ZSParse.isInjectedFeedback(text) && !ZSParse.hasCommandShape(text) &&
-      !/^(?:\(System note\b|You replied with plain text instead of printing the startup block|The previous response failed with a temporary site error|CONTEXT: ZeroScript Roblox)/i.test(text.trim());
+      !/^(?:\(System note\b|You replied with plain text instead of printing the startup block|The previous response failed with a temporary site error|CONTEXT: ZeroScript Roblox|I am working on a Roblox Studio project with a local companion app|Understood that you do not have direct local access)/i.test(text.trim());
   }
   function userTurn(item) {
     if (!ZSProvider.isUserItem(item) || item.matches('.zs-hidden,[data-zsig],[data-zphase],[data-zs]') ||

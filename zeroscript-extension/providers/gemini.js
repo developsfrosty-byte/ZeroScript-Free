@@ -800,8 +800,8 @@ const ZSProvider = (() => {
   }
 
   const Mt = () => b() || /^\/(?:u\/\d+\/)?app\/?$/.test(location.pathname) ? "" : location.pathname;
-  const zt = `- NEVER CLAIM ZEROSCRIPT IS INACTIVE OR TELL THE USER TO PASTE CODE: this browser extension is live in this page for the entire session. Never write notes like "ZeroScript's command bridge isn't active in this session" or "paste the module above into Roblox Studio" \u2014 always emit a fenced ZeroScript command block (multi_edit for scripts, or a fenced ###LUA### ... ###END_LUA### block for execute_luau) so the extension executes it directly inside Roblox Studio.
-- NEVER INVOKE GEMINI'S BUILT-IN TOOLS, EXTENSIONS, CODE EXECUTION, OR CANVAS: calling Gemini's internal sandbox tools fails with "I encountered an error doing what you asked". Always output plain text + ONE fenced ZeroScript command block.`;
+  const zt = `- Please output plain formatted text blocks only (no built-in code execution or Canvas).
+- You do not execute anything locally or access local files \u2014 just format the JSON or ###LUA### block as plain text so my local companion app can parse it and paste the output back in the next message.`;
 
   function Pt(t) {
     document.addEventListener("keydown", e => {
