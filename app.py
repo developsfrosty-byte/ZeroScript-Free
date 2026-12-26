@@ -1263,7 +1263,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 with urllib.request.urlopen(req, timeout=8) as resp:
                     rel = json.loads(resp.read().decode("utf-8", errors="replace"))
                 tag = str(rel.get("tag_name") or "")
-                cur = "2.3.0"
+                cur = "2.3.1"
                 def _sv(v):
                     p = v.lstrip("vV").split("-", 1)[0].split(".")
                     return tuple(int(x) if x.isdigit() else 0 for x in (p + ["0", "0", "0"])[:3])
@@ -1276,7 +1276,7 @@ class AppHandler(BaseHTTPRequestHandler):
                     "htmlUrl": rel.get("html_url") or "https://github.com/developsfrosty-byte/ZeroScript-Free/releases",
                 })
             except Exception as exc:
-                return self._send_json(200, {"ok": False, "currentVersion": "2.3.0", "updateAvailable": False, "error": str(exc)})
+                return self._send_json(200, {"ok": False, "currentVersion": "2.3.1", "updateAvailable": False, "error": str(exc)})
 
         if path == "/api/toolkit/summary":
             sg = zeroscript_kit.get_style_guide()
@@ -1708,6 +1708,29 @@ class AppHandler(BaseHTTPRequestHandler):
                 pid = str(body.get("profileId") or "zeroscript-free")
                 kind = str(body.get("kind") or "").lower()
                 base_url = str(body.get("baseUrl") or "").strip()
+                if pid not in ("zeroscript-free", "antigravity"):
+                    try:
+                        chat_cfg_path = os.path.join(HERE, "chat_config.json")
+                        if os.path.isfile(chat_cfg_path):
+                            with open(chat_cfg_path, "r", encoding="utf-8") as cf:
+                                chat_cfg = json.load(cf) or {}
+                            saved_prof = next(
+                                (p for p in (chat_cfg.get("profiles") or []) if isinstance(p, dict) and p.get("id") == pid),
+                                None,
+                            )
+                            if saved_prof:
+                                if not base_url:
+                                    base_url = str(saved_prof.get("baseUrl") or "").strip()
+                                if not kind:
+                                    kind = str(saved_prof.get("kind") or "openai").strip().lower()
+                                if not body.get("apiKey"):
+                                    body = dict(body)
+                                    body["apiKey"] = str(saved_prof.get("apiKey") or "").strip()
+                                if not body.get("model") and saved_prof.get("defaultModel"):
+                                    body = dict(body)
+                                    body["model"] = str(saved_prof.get("defaultModel")).strip()
+                    except Exception:
+                        pass
                 raw_msgs = [m for m in (body.get("messages") or []) if isinstance(m, dict)]
                 trimmed_msgs, saved_est = _trim_messages_for_token_saver(raw_msgs, token_saver)
                 concise_note = " Be concise. Avoid repeating unchanged code; use minimal targeted edits and brief explanations." if token_saver else ""

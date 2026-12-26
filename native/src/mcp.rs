@@ -206,7 +206,9 @@ fn find_studio() -> Result<String, String> {
                     let dir = e.path();
                     let mcp = dir.join("StudioMCP.exe");
                     if mcp.is_file() {
-                        if dir.join("RobloxStudioBeta.exe").is_file() {
+                        if dir.join("RobloxStudioBeta.exe").is_file()
+                            || dir.join("RobloxStudio.exe").is_file()
+                        {
                             paired.push(mcp);
                         } else {
                             fallback.push(mcp);

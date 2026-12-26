@@ -60,13 +60,15 @@
     const fn = function (el, html) {
       if (!el) return;
       const str = String(html == null ? '' : html);
+      if (globalThis.trustedTypes && typeof globalThis.trustedTypes.createPolicy === 'function') {
+        try {
+          if (!policy) policy = globalThis.trustedTypes.createPolicy('zeroscript', { createHTML: s => s });
+          if (policy) { el.innerHTML = policy.createHTML(str); return; }
+        } catch {}
+        setSafeDOM(el, str);
+        return;
+      }
       try { el.innerHTML = str; return; } catch {}
-      try {
-        if (!policy && globalThis.trustedTypes && typeof globalThis.trustedTypes.createPolicy === 'function') {
-          policy = globalThis.trustedTypes.createPolicy('zeroscript', { createHTML: s => s });
-        }
-        if (policy) { el.innerHTML = policy.createHTML(str); return; }
-      } catch {}
       setSafeDOM(el, str);
     };
     globalThis.__zsSetHTML = fn;

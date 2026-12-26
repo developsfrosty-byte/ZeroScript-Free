@@ -1488,3 +1488,111 @@ html[data-theme="light"] .tutorial-card kbd {
 @media (max-width: 620px) {
   .tut-hero-grid, .tut-hero-grid.two, .tut-kbd-grid { grid-template-columns: 1fr; }
 }
+
+/* ── Custom AI API Keys Manager ─────────────────────────────────────── */
+.api-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.api-preset-pill {
+  padding: 4px 10px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.api-preset-pill:hover,
+.api-preset-pill.active {
+  border-color: var(--accent);
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface-2));
+}
+.api-key-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.api-key-wrap .input {
+  flex: 1;
+  min-width: 0;
+}
+.api-key-toggle {
+  flex: none;
+  min-width: 52px;
+}
+.api-profile-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  margin-bottom: 6px;
+}
+.api-profile-row.active {
+  border-color: var(--green);
+  background: color-mix(in srgb, var(--green) 10%, var(--surface-2));
+}
+.api-profile-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.api-profile-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.api-profile-sub {
+  font-size: 11px;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.api-profile-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--text-2);
+  border: 1px solid var(--border);
+}
+.api-profile-badge.ok {
+  color: var(--green);
+  border-color: color-mix(in srgb, var(--green) 45%, transparent);
+}
+.api-profile-actions {
+  display: flex;
+  gap: 5px;
+  flex: none;
+}
+.qms-manage-btn {
+  width: 100%;
+  margin-top: 4px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px dashed var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+}
+.qms-manage-btn:hover {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}

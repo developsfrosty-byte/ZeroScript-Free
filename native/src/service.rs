@@ -328,6 +328,7 @@ impl Service {
         let service = self.clone();
         let tracking = server.clone();
         let worker = tokio::spawn(async move {
+            let mut empty_polls: u32 = 0;
             loop {
                 let dead = {
                     let mut client = server.client.lock().await;
@@ -337,6 +338,7 @@ impl Service {
                     }
                 };
                 if dead {
+                    empty_polls = 0;
                     *server.client.lock().await = None;
                     *server.tools.write().await = vec![];
                     match timeout(
@@ -359,6 +361,7 @@ impl Service {
                         }
                     }
                 }
+                let mut needs_relaunch = false;
                 if let Ok(mut holder) = server.client.try_lock() {
                     if let Some(client) = holder.as_mut() {
                         if client.tools.is_empty() {
@@ -369,8 +372,39 @@ impl Service {
                                 client.tools = result["tools"].as_array().cloned().unwrap_or_default();
                                 *server.tools.write().await = client.tools.clone();
                             }
+                            if client.tools.is_empty() {
+                                empty_polls = empty_polls.saturating_add(1);
+                                let is_roblox_srv = server.config["command"]
+                                    .as_str()
+                                    .map(|s| s == "roblox-studio" || s.ends_with("launch_studio_mcp.py"))
+                                    .unwrap_or(false)
+                                    || server.config["args"]
+                                        .as_array()
+                                        .map(|a| a.iter().any(|v| v.as_str().map(|s| s.ends_with("launch_studio_mcp.py")).unwrap_or(false)))
+                                        .unwrap_or(false);
+                                if is_roblox_srv && empty_polls >= 4 {
+                                    let proc_up = tokio::task::spawn_blocking(roblox_studio_process_running)
+                                        .await
+                                        .ok()
+                                        .flatten();
+                                    if proc_up == Some(true) {
+                                        empty_polls = 0;
+                                        if let Some(mut old) = holder.take() {
+                                            let _ = old.child.kill().await;
+                                        }
+                                        needs_relaunch = true;
+                                    }
+                                }
+                            } else {
+                                empty_polls = 0;
+                            }
+                        } else {
+                            empty_polls = 0;
                         }
                     }
+                }
+                if needs_relaunch {
+                    continue;
                 }
                 service.probe_studio().await;
                 let ready = service.studio.read().await["place"] == true;
@@ -460,6 +494,10 @@ impl Service {
         }
     }
     async fn probe_studio(&self) {
+        let proc_running = tokio::task::spawn_blocking(roblox_studio_process_running)
+            .await
+            .ok()
+            .flatten();
         let Some(server) = self.servers.read().await.get("roblox").cloned() else {
             return;
         };
@@ -467,10 +505,13 @@ impl Service {
             return;
         };
         let Some(client) = holder.as_mut() else {
+            *self.studio.write().await =
+                json!({"app":false,"place":false,"placeName":"","proc":proc_running});
             return;
         };
         if client.tools.is_empty() {
-            *self.studio.write().await = json!({"app":false,"place":false});
+            *self.studio.write().await =
+                json!({"app":false,"place":false,"placeName":"","proc":proc_running});
             return;
         }
         if !client
@@ -498,44 +539,84 @@ impl Service {
                         .join("\n")
                 })
                 .unwrap_or_default();
-            if let Ok(data) = serde_json::from_str::<Value>(&text) {
-                if data["studios"]
-                    .as_array()
-                    .map(|s| s.is_empty())
-                    .unwrap_or(true)
-                {
-                    *self.studio.write().await = json!({"app":false,"place":false});
+            if let Some(studios) = parse_studios_payload(&text) {
+                if studios.is_empty() {
+                    *self.studio.write().await =
+                        json!({"app":false,"place":false,"placeName":"","proc":proc_running});
                     return;
                 }
-                let first_place = data["studios"]
-                    .as_array()
-                    .and_then(|a| a.first())
-                    .and_then(|s| s["place_name"].as_str().or(s["placeName"].as_str()).or(s["name"].as_str()))
+                let Some(first) = pick_active_studio(&studios) else {
+                    *self.studio.write().await =
+                        json!({"app":false,"place":false,"placeName":"","proc":proc_running});
+                    return;
+                };
+                let studio_id = first["id"]
+                    .as_str()
+                    .or_else(|| first["studio_id"].as_str())
                     .unwrap_or("")
                     .to_string();
+                let first_place = first["name"]
+                    .as_str()
+                    .or_else(|| first["place_name"].as_str())
+                    .or_else(|| first["placeName"].as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let meta_has_place = studio_metadata_has_place(first);
                 let mut place = Value::Null;
                 if client.tools.iter().any(|t| t["name"] == "get_studio_state") {
-                    if let Ok(Ok(result)) = timeout(
-                        Duration::from_secs(3),
+                    let args_with_id = if !studio_id.is_empty() {
+                        json!({"studio_id": studio_id})
+                    } else {
+                        json!({})
+                    };
+                    let mut state_res = timeout(
+                        Duration::from_secs(4),
                         client.rpc(
                             "tools/call",
-                            json!({"name":"get_studio_state","arguments":{}}),
+                            json!({"name":"get_studio_state","arguments": args_with_id}),
                         ),
                     )
-                    .await
-                    {
-                        let text = result["content"].to_string().to_lowercase();
-                        place = json!(![
-                            "doesn't have a place opened",
-                            "does not have a place",
-                            "previously active studio has disconnected",
-                            "unable to find an active studio"
-                        ]
-                        .iter()
-                        .any(|m| text.contains(m)));
+                    .await;
+                    let needs_fallback = match &state_res {
+                        Ok(Ok(r)) => r["isError"] == true,
+                        _ => true,
+                    };
+                    if needs_fallback && !studio_id.is_empty() {
+                        state_res = timeout(
+                            Duration::from_secs(4),
+                            client.rpc(
+                                "tools/call",
+                                json!({"name":"get_studio_state","arguments":{}}),
+                            ),
+                        )
+                        .await;
+                    }
+                    if let Ok(Ok(r)) = state_res {
+                        if r["isError"] != true {
+                            let state_text = r["content"]
+                                .as_array()
+                                .map(|c| {
+                                    c.iter()
+                                        .filter_map(|v| v["text"].as_str())
+                                        .collect::<Vec<_>>()
+                                        .join("\n")
+                                })
+                                .unwrap_or_else(|| r["content"].to_string())
+                                .to_lowercase();
+                            place = json!(!is_no_place_text(&state_text));
+                        }
                     }
                 }
-                *self.studio.write().await = json!({"app":true,"place":place,"placeName":first_place});
+                if place.is_null() && meta_has_place {
+                    place = json!(true);
+                }
+                *self.studio.write().await = json!({
+                    "app": true,
+                    "place": place,
+                    "placeName": first_place,
+                    "studioId": studio_id,
+                    "proc": proc_running
+                });
             }
         }
     }
@@ -631,7 +712,7 @@ impl Service {
             (true, false) => reasoning_note.to_string(),
             (false, false) => format!("{base_prompt}\n\n{reasoning_note}"),
         };
-        json!({"type":kind,"id":id,"ok":true,"app":"zeroscript","port":self.port.load(Ordering::Relaxed),"mcp_alive":alive,"studio":studio["place"],"studio_app":studio["app"],"studio_proc":null,"servers":health,"tools":self.tools().await,"skills":self.skill_summary(),"globalPrompt":combined_prompt,"reasoningLevel":reasoning})
+        json!({"type":kind,"id":id,"ok":true,"app":"zeroscript","port":self.port.load(Ordering::Relaxed),"mcp_alive":alive,"studio":studio["place"],"studio_app":studio["app"],"studio_proc":studio["proc"],"placeName":studio["placeName"],"servers":health,"tools":self.tools().await,"skills":self.skill_summary(),"globalPrompt":combined_prompt,"reasoningLevel":reasoning})
     }
     async fn call(&self, name: &str, args: Value, millis: u64) -> Value {
         let tools = self.tools().await;
@@ -1374,22 +1455,32 @@ impl Service {
                             return Err("Add or fetch at least one model".into());
                         }
                         let raw_id = p["id"].as_str().unwrap_or("").trim();
+                        let clear_key = body["clearKey"].as_bool().unwrap_or(false)
+                            || p["clearKey"].as_bool().unwrap_or(false);
                         let id = if raw_id.is_empty() {
                             let slug: String = name.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
                             format!("{}-{}", slug.trim_matches('-'), UNIX_EPOCH.elapsed().map(|d| d.as_millis() % 100000).unwrap_or(1))
                         } else {
                             raw_id.to_string()
                         };
+                        let existing_pos = profiles.iter().position(|x| x["id"] == id);
+                        let final_key = if api_key.is_empty() && !clear_key {
+                            existing_pos
+                                .and_then(|pos| profiles[pos]["apiKey"].as_str())
+                                .unwrap_or("")
+                        } else {
+                            api_key
+                        };
                         let rec = json!({
                             "id": id,
                             "name": name,
                             "kind": kind,
                             "baseUrl": base_url,
-                            "apiKey": api_key,
+                            "apiKey": final_key,
                             "models": models,
                             "defaultModel": default_model
                         });
-                        if let Some(pos) = profiles.iter().position(|x| x["id"] == rec["id"]) {
+                        if let Some(pos) = existing_pos {
                             profiles[pos] = rec.clone();
                         } else {
                             profiles.push(rec.clone());
@@ -3202,9 +3293,144 @@ async fn run_antigravity_turn(
     })
 }
 
+fn roblox_studio_process_running() -> Option<bool> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = std::process::Command::new("tasklist");
+        cmd.args(["/NH"]);
+        cmd.creation_flags(0x08000000);
+        let out = cmd.output().ok()?;
+        let txt = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+        Some(txt.contains("robloxstudiobeta.exe") || txt.contains("robloxstudio.exe"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let beta = std::process::Command::new("pgrep")
+            .args(["-x", "RobloxStudioBeta"])
+            .output()
+            .ok()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        let main = std::process::Command::new("pgrep")
+            .args(["-x", "RobloxStudio"])
+            .output()
+            .ok()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        Some(beta || main)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        None
+    }
+}
+
+fn parse_studios_payload(text: &str) -> Option<Vec<Value>> {
+    let val: Value = serde_json::from_str(text.trim()).ok()?;
+    if let Some(arr) = val.as_array() {
+        return Some(arr.clone());
+    }
+    val["studios"].as_array().cloned()
+}
+
+fn studio_metadata_has_place(s: &Value) -> bool {
+    if let Some(mode) = s["mode"].as_str() {
+        if !mode.trim().is_empty() {
+            return true;
+        }
+    }
+    if let Some(pid) = s.get("placeId") {
+        if pid.as_u64().map(|n| n > 0).unwrap_or(false)
+            || pid.as_str().map(|t| !t.trim().is_empty() && t.trim() != "0").unwrap_or(false)
+            || pid.as_bool() == Some(true)
+        {
+            return true;
+        }
+    }
+    if let Some(file) = s["file"].as_str() {
+        if !file.trim().is_empty() {
+            return true;
+        }
+    }
+    for key in ["name", "place_name", "placeName"] {
+        if let Some(nm) = s[key].as_str() {
+            if !nm.trim().is_empty() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn pick_active_studio(studios: &[Value]) -> Option<&Value> {
+    if let Some(s) = studios.iter().find(|s| s["active"] == true) {
+        return Some(s);
+    }
+    if let Some(s) = studios.iter().find(|s| studio_metadata_has_place(s)) {
+        return Some(s);
+    }
+    studios.first()
+}
+
+fn is_no_place_text(text: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    [
+        "doesn't have a place",
+        "does not have a place",
+        "no place opened",
+        "previously active studio has disconnected",
+        "unable to find an active studio",
+        "no active studio",
+    ]
+    .iter()
+    .any(|m| low.contains(m))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_studios_payload_object_and_array() {
+        let obj = parse_studios_payload(r#"{"studios":[{"id":"s1","name":"MyPlace","mode":"Edit"}]}"#).unwrap();
+        assert_eq!(obj.len(), 1);
+        assert_eq!(obj[0]["id"], "s1");
+
+        let arr = parse_studios_payload(r#"[{"id":"s2","active":true,"placeId":123}]"#).unwrap();
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0]["id"], "s2");
+
+        assert!(parse_studios_payload("not json").is_none());
+    }
+
+    #[test]
+    fn picks_active_or_place_populated_studio() {
+        let list = vec![
+            json!({"id":"empty","active":false,"name":null}),
+            json!({"id":"open","active":false,"name":"ObbyGame","mode":"Edit"}),
+        ];
+        assert_eq!(pick_active_studio(&list).unwrap()["id"], "open");
+
+        let list2 = vec![
+            json!({"id":"open","active":false,"name":"ObbyGame"}),
+            json!({"id":"act","active":true,"name":"MainPlace"}),
+        ];
+        assert_eq!(pick_active_studio(&list2).unwrap()["id"], "act");
+    }
+
+    #[test]
+    fn detects_place_metadata_and_no_place_messages() {
+        assert!(studio_metadata_has_place(&json!({"mode":"Edit"})));
+        assert!(studio_metadata_has_place(&json!({"placeId":98765})));
+        assert!(studio_metadata_has_place(&json!({"file":"game.rbxl"})));
+        assert!(studio_metadata_has_place(&json!({"name":"Test Place"})));
+        assert!(!studio_metadata_has_place(&json!({"id":"x","name":null,"placeId":0})));
+
+        assert!(is_no_place_text("Studio doesn't have a place opened"));
+        assert!(is_no_place_text("Unable to find an active Studio"));
+        assert!(!is_no_place_text("Available DataModels: Edit\nCurrent studio mode: Edit"));
+    }
 
     #[test]
     fn maps_antigravity_ui_models_to_cli_flags() {

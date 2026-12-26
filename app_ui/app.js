@@ -376,7 +376,7 @@
     if (view === "activity") loadActivityAndLogs();
     if (view === "connections") { loadConnections(); loadAntigravityStatus(); }
     if (view === "chat") loadChatProfiles();
-    if (view === "settings") loadSettings();
+    if (view === "settings") { loadSettings(); renderSavedApiProfiles(); }
   }
 
   // ── Status & Overview ───────────────────────────────────────────────
@@ -387,7 +387,13 @@
       const dot = $("#header-dot");
       const txt = $("#header-pill-txt");
       const studioObj = data.studio && typeof data.studio === "object" ? data.studio : {};
-      const studioPlace = data.studio === true || studioObj.place === true || data.studioPlace === true;
+      const studioApp = studioObj.app === true;
+      const studioProc = studioObj.proc === true || data.studioProc === true;
+      const studioPlace =
+        data.studio === true ||
+        studioObj.place === true ||
+        data.studioPlace === true ||
+        (studioApp && studioObj.place !== false);
       const placeName = data.placeName || studioObj.placeName || "";
       const bridgeObj = data.bridge && typeof data.bridge === "object" ? data.bridge : {};
       const online = bridgeObj.online !== false && data.online !== false && data.bridgeOnline !== false;
@@ -395,17 +401,33 @@
       dot.className = "status-dot " + (studioPlace ? "on" : online ? "warn" : "off");
       txt.textContent = studioPlace
         ? `Roblox Studio ready${placeName ? " · " + placeName : ""}`
-        : online
-          ? "Bridge ready · Open Studio"
-          : "Bridge offline";
+        : studioApp
+          ? "Studio open · Open a place"
+          : studioProc
+            ? "Studio open · Enable MCP Server"
+            : online
+              ? "Bridge ready · Open Studio"
+              : "Bridge offline";
       if ($("#sb-dot")) $("#sb-dot").className = "status-dot " + (online ? "on" : "off");
       if ($("#sb-bridge-txt")) $("#sb-bridge-txt").textContent = online ? "Bridge ready" : "Bridge offline";
-      if ($("#sb-studio-txt")) $("#sb-studio-txt").textContent = studioPlace ? (placeName || "Roblox Studio ready") : "Waiting for Studio";
+      if ($("#sb-studio-txt")) {
+        $("#sb-studio-txt").textContent = studioPlace
+          ? (placeName || "Roblox Studio ready")
+          : studioApp
+            ? "Studio open · Open a place"
+            : studioProc
+              ? "Studio open · Enable MCP"
+              : "Waiting for Studio";
+      }
 
-      $("#kpi-studio").textContent = studioPlace ? "Connected" : "Waiting";
+      $("#kpi-studio").textContent = studioPlace ? "Connected" : (studioApp || studioProc ? "Enable MCP" : "Waiting");
       $("#kpi-studio-sub").textContent = studioPlace
         ? (placeName || "Active Place linked via MCP")
-        : "Open Studio & Enable MCP Server";
+        : studioApp
+          ? "Open a place in Roblox Studio"
+          : studioProc
+            ? "In Studio: Assistant Settings → MCP Servers → Studio as MCP Server"
+            : "Open Studio & Enable MCP Server";
 
       const toolsCount = Array.isArray(data.tools) ? data.tools.length : Number(data.toolsCount || data.tools || 0);
       const servers = Array.isArray(data.servers) ? data.servers : [];
@@ -1664,7 +1686,15 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
         `<span>${esc(wp.name)}</span><span class="qms-item-sub">Open ↗</span></button>`
       );
     }
+    parts.push(`<button type="button" class="qms-manage-btn" id="btn-qms-manage-keys">+ Add / Manage API Keys…</button>`);
     pop.innerHTML = parts.join("");
+    const mngBtn = $("#btn-qms-manage-keys", pop);
+    if (mngBtn) {
+      mngBtn.addEventListener("click", () => {
+        pop.classList.add("hidden");
+        openApiKeyEditor(null);
+      });
+    }
     pop.querySelectorAll("[data-qms-pid]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const pid = btn.dataset.qmsPid;
@@ -1676,6 +1706,7 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
         const mSel = $("#chat-model-select");
         if (mSel) mSel.value = mdl;
         syncQuickModelPill();
+        api("/api/chat/profiles", { action: "select", profileId: pid, model: mdl }).catch(() => {});
         pop.classList.add("hidden");
         toast(`Switched to ${shortModelLabel(mdl)}`);
       });
@@ -1902,14 +1933,162 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
     } catch {}
   }
 
+  const API_PRESETS = {
+    openai: { name: "OpenAI", kind: "openai", baseUrl: "https://api.openai.com/v1", models: "gpt-4.1, gpt-4o, gpt-4o-mini, o3-mini", keyPlaceholder: "sk-..." },
+    anthropic: { name: "Anthropic Claude", kind: "anthropic", baseUrl: "https://api.anthropic.com/v1", models: "claude-sonnet-4-20250514, claude-3-7-sonnet-latest, claude-3-5-haiku-latest", keyPlaceholder: "sk-ant-..." },
+    gemini: { name: "Google Gemini", kind: "gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta", models: "gemini-2.5-flash, gemini-2.5-pro", keyPlaceholder: "AIza..." },
+    deepseek: { name: "DeepSeek", kind: "openai", baseUrl: "https://api.deepseek.com/v1", models: "deepseek-chat, deepseek-reasoner", keyPlaceholder: "sk-..." },
+    openrouter: { name: "OpenRouter", kind: "openai", baseUrl: "https://openrouter.ai/api/v1", models: "openai/gpt-4o-mini, anthropic/claude-3.5-sonnet, deepseek/deepseek-chat, google/gemini-2.5-flash", keyPlaceholder: "sk-or-..." },
+    groq: { name: "Groq", kind: "openai", baseUrl: "https://api.groq.com/openai/v1", models: "llama-3.3-70b-versatile, llama-3.1-8b-instant, mixtral-8x7b-32768", keyPlaceholder: "gsk_..." },
+    xai: { name: "xAI Grok", kind: "openai", baseUrl: "https://api.x.ai/v1", models: "grok-3, grok-3-mini", keyPlaceholder: "xai-..." },
+    ollama: { name: "Ollama (Local)", kind: "openai", baseUrl: "http://127.0.0.1:11434/v1", models: "qwen2.5-coder:7b, llama3.2", keyPlaceholder: "Optional (not needed locally)" },
+    custom: { name: "", kind: "openai", baseUrl: "", models: "", keyPlaceholder: "Paste API key (optional for local)" },
+  };
+
+  function applyApiPreset(presetId) {
+    const p = API_PRESETS[presetId];
+    if (!p) return;
+    if ($("#cfg-chat-edit-id")) $("#cfg-chat-edit-id").value = "";
+    if ($("#cfg-chat-name")) $("#cfg-chat-name").value = p.name;
+    if ($("#cfg-chat-kind")) $("#cfg-chat-kind").value = p.kind;
+    if ($("#cfg-chat-url")) $("#cfg-chat-url").value = p.baseUrl;
+    if ($("#cfg-chat-models")) $("#cfg-chat-models").value = p.models;
+    if ($("#cfg-chat-key")) {
+      $("#cfg-chat-key").value = "";
+      $("#cfg-chat-key").placeholder = p.keyPlaceholder;
+    }
+    $$(".api-preset-pill").forEach((b) => b.classList.toggle("active", b.dataset.apiPreset === presetId));
+  }
+
+  function resetApiKeyForm() {
+    if ($("#cfg-chat-edit-id")) $("#cfg-chat-edit-id").value = "";
+    if ($("#cfg-chat-name")) $("#cfg-chat-name").value = "";
+    if ($("#cfg-chat-kind")) $("#cfg-chat-kind").value = "openai";
+    if ($("#cfg-chat-url")) $("#cfg-chat-url").value = "";
+    if ($("#cfg-chat-key")) {
+      $("#cfg-chat-key").value = "";
+      $("#cfg-chat-key").type = "password";
+      $("#cfg-chat-key").placeholder = "sk-... (optional for local)";
+    }
+    if ($("#btn-chat-toggle-key")) $("#btn-chat-toggle-key").textContent = "Show";
+    if ($("#cfg-chat-models")) $("#cfg-chat-models").value = "";
+    $$(".api-preset-pill").forEach((b) => b.classList.remove("active"));
+  }
+
+  function openApiKeyEditor(profileToEdit = null) {
+    if (state.view !== "chat") switchView("chat");
+    const panel = $("#chat-config-panel");
+    if (!panel) return;
+    panel.classList.remove("hidden");
+    if (profileToEdit) {
+      if ($("#cfg-chat-edit-id")) $("#cfg-chat-edit-id").value = profileToEdit.id || "";
+      if ($("#cfg-chat-name")) $("#cfg-chat-name").value = profileToEdit.name || "";
+      if ($("#cfg-chat-kind")) $("#cfg-chat-kind").value = profileToEdit.kind || "openai";
+      if ($("#cfg-chat-url")) $("#cfg-chat-url").value = profileToEdit.baseUrl || "";
+      if ($("#cfg-chat-models")) {
+        $("#cfg-chat-models").value = Array.isArray(profileToEdit.models) ? profileToEdit.models.join(", ") : "";
+      }
+      if ($("#cfg-chat-key")) {
+        $("#cfg-chat-key").value = "";
+        $("#cfg-chat-key").type = "password";
+        $("#cfg-chat-key").placeholder = profileToEdit.apiKey ? "Leave blank to keep saved key" : "Paste API key (optional for local)";
+      }
+      if ($("#btn-chat-toggle-key")) $("#btn-chat-toggle-key").textContent = "Show";
+      $$(".api-preset-pill").forEach((b) => b.classList.remove("active"));
+    } else {
+      resetApiKeyForm();
+    }
+    renderSavedApiProfiles();
+    panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  function renderSavedApiProfiles() {
+    const custom = state.chatProfiles.filter((p) => p.id !== "zeroscript-free" && p.id !== "antigravity");
+    const curPid = ($("#chat-profile-select") && $("#chat-profile-select").value) || state.chatSelectedProfile || "zeroscript-free";
+    const html = custom.length
+      ? custom
+          .map((p) => {
+            const active = p.id === curPid;
+            const hasKey = !!(p.apiKey && String(p.apiKey).trim());
+            const mCount = Array.isArray(p.models) ? p.models.length : 0;
+            const proto = String(p.kind || "openai").toUpperCase();
+            return `<div class="api-profile-row${active ? " active" : ""}">
+              <div class="api-profile-meta">
+                <div class="api-profile-name">
+                  <span>${esc(p.name || p.id)}</span>
+                  <span class="api-profile-badge">${esc(proto)}</span>
+                  <span class="api-profile-badge${hasKey ? " ok" : ""}">${hasKey ? "Key saved ✓" : "Local / No key"}</span>
+                </div>
+                <div class="api-profile-sub">${esc(p.baseUrl || "")} · ${mCount} model${mCount === 1 ? "" : "s"}</div>
+              </div>
+              <div class="api-profile-actions">
+                <button class="btn small" type="button" data-api-use="${esc(p.id)}">${active ? "Active" : "Use"}</button>
+                <button class="btn small" type="button" data-api-edit="${esc(p.id)}">Edit</button>
+                <button class="btn small danger" type="button" data-api-del="${esc(p.id)}">Delete</button>
+              </div>
+            </div>`;
+          })
+          .join("")
+      : `<div class="muted" style="font-size:11.5px;padding:6px 0;">No custom API profiles yet. Pick a preset above to add OpenAI, Claude, Gemini, DeepSeek, OpenRouter, Groq, or Ollama.</div>`;
+
+    for (const sel of ["#chat-saved-profiles", "#settings-api-profiles"]) {
+      const box = $(sel);
+      if (!box) continue;
+      box.innerHTML = html;
+      $$("[data-api-use]", box).forEach((btn) =>
+        btn.addEventListener("click", () => {
+          const prof = custom.find((x) => x.id === btn.dataset.apiUse);
+          if (!prof) return;
+          const defModel = prof.defaultModel || (prof.models && prof.models[0]) || "";
+          state.chatSelectedProfile = prof.id;
+          const pSel = $("#chat-profile-select");
+          if (pSel) pSel.value = prof.id;
+          syncChatModels();
+          const mSel = $("#chat-model-select");
+          if (mSel && defModel) mSel.value = defModel;
+          syncQuickModelPill();
+          api("/api/chat/profiles", { action: "select", profileId: prof.id, model: defModel }).catch(() => {});
+          renderSavedApiProfiles();
+          if (state.view !== "chat") switchView("chat");
+          toast(`Switched to ${prof.name}`);
+        })
+      );
+      $$("[data-api-edit]", box).forEach((btn) =>
+        btn.addEventListener("click", () => {
+          const prof = custom.find((x) => x.id === btn.dataset.apiEdit);
+          if (prof) openApiKeyEditor(prof);
+        })
+      );
+      $$("[data-api-del]", box).forEach((btn) =>
+        btn.addEventListener("click", async () => {
+          const id = btn.dataset.apiDel;
+          const r = await api("/api/chat/profiles", { action: "delete", id });
+          toast(r && r.ok ? "Removed API profile" : ((r && r.error) || "Delete failed"));
+          if (state.chatSelectedProfile === id) state.chatSelectedProfile = "zeroscript-free";
+          await loadChatProfiles();
+          loadAntigravityStatus();
+        })
+      );
+    }
+  }
+
   async function loadChatProfiles() {
     let custom = [];
+    let activeId = "";
+    let activeModel = "";
     try {
       const res = await api("/api/chat/profiles");
       custom = Array.isArray(res.profiles) ? res.profiles : [];
+      activeId = res.activeProfileId || "";
+      activeModel = res.activeModel || "";
     } catch {}
     state.chatProfiles = [FREE_PROFILE, ANTIGRAVITY_PROFILE, ...custom];
-    if (!state.chatSelectedProfile) state.chatSelectedProfile = "zeroscript-free";
+    const hasCurrent = state.chatSelectedProfile && state.chatProfiles.some((p) => p.id === state.chatSelectedProfile);
+    if (!hasCurrent) {
+      state.chatSelectedProfile = (activeId && state.chatProfiles.some((p) => p.id === activeId))
+        ? activeId
+        : "zeroscript-free";
+    }
     const sel = $("#chat-profile-select");
     if (sel) {
       sel.innerHTML = state.chatProfiles
@@ -1917,8 +2096,13 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
         .join("");
     }
     syncChatModels();
+    const mSel = $("#chat-model-select");
+    if (mSel && activeModel && state.chatSelectedProfile === activeId && [...mSel.options].some((o) => o.value === activeModel)) {
+      mSel.value = activeModel;
+    }
     syncQuickModelPill();
     renderQuickModelSwitcher();
+    renderSavedApiProfiles();
   }
 
   function syncChatModels() {
@@ -2401,13 +2585,23 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
       return;
     }
     const studioObj = data.studio && typeof data.studio === "object" ? data.studio : {};
-    const studioPlace = data.studio === true || studioObj.place === true || data.studioPlace === true;
+    const studioApp = studioObj.app === true;
+    const studioProc = studioObj.proc === true || data.studioProc === true;
+    const studioPlace =
+      data.studio === true ||
+      studioObj.place === true ||
+      data.studioPlace === true ||
+      (studioApp && studioObj.place !== false);
     const placeName = data.placeName || studioObj.placeName || "";
     const toolsCount = Array.isArray(data.tools) ? data.tools.length : Number(data.toolsCount || data.tools || 0);
     dot.className = "status-dot " + (studioPlace ? "on" : "warn");
     txt.textContent = studioPlace
       ? `Connected to ${placeName || "Roblox Studio"} (${toolsCount} tools ready)`
-      : `Waiting for Roblox Studio (${toolsCount} built-in tools ready)`;
+      : studioApp
+        ? `Studio open — open a place (${toolsCount} tools ready)`
+        : studioProc
+          ? "Studio open — enable 'Studio as MCP Server' in Assistant Settings"
+          : `Waiting for Roblox Studio (${toolsCount} built-in tools ready)`;
   }
 
   function renderTutorialStep() {
@@ -2486,7 +2680,7 @@ Debris:AddItem(root, ${life.toFixed(2)})`;
         }
       } else {
         $("#btn-tb-update").classList.add("hidden");
-        if (statusEl) statusEl.textContent = `v${info.currentVersion || "2.3.0"} · Up to date`;
+        if (statusEl) statusEl.textContent = `v${info.currentVersion || "2.3.1"} · Up to date`;
         if (manual) toast("ZeroScript is already up to date!");
       }
     } catch (e) {
@@ -3207,11 +3401,35 @@ icon.Parent = btn`;
     });
 
     // Direct / Native In-App Chat
-    $("#btn-chat-config").addEventListener("click", () => $("#chat-config-panel").classList.toggle("hidden"));
+    $("#btn-chat-config").addEventListener("click", () => {
+      const panel = $("#chat-config-panel");
+      if (!panel) return;
+      const opening = panel.classList.contains("hidden");
+      panel.classList.toggle("hidden");
+      if (opening) renderSavedApiProfiles();
+    });
+    if ($("#btn-settings-add-api")) {
+      $("#btn-settings-add-api").addEventListener("click", () => openApiKeyEditor(null));
+    }
     if ($("#btn-chat-close-cfg")) $("#btn-chat-close-cfg").addEventListener("click", () => $("#chat-config-panel").classList.add("hidden"));
+    if ($("#btn-chat-reset-profile")) $("#btn-chat-reset-profile").addEventListener("click", resetApiKeyForm);
+    if ($("#btn-chat-toggle-key") && $("#cfg-chat-key")) {
+      $("#btn-chat-toggle-key").addEventListener("click", () => {
+        const inp = $("#cfg-chat-key");
+        const show = inp.type === "password";
+        inp.type = show ? "text" : "password";
+        $("#btn-chat-toggle-key").textContent = show ? "Hide" : "Show";
+      });
+    }
+    $$(".api-preset-pill").forEach((btn) =>
+      btn.addEventListener("click", () => applyApiPreset(btn.dataset.apiPreset))
+    );
     $("#chat-profile-select").addEventListener("change", () => {
       state.chatSelectedProfile = $("#chat-profile-select").value;
       syncChatModels();
+      const mdl = ($("#chat-model-select") && $("#chat-model-select").value) || "";
+      api("/api/chat/profiles", { action: "select", profileId: state.chatSelectedProfile, model: mdl }).catch(() => {});
+      renderSavedApiProfiles();
     });
     $("#btn-chat-clear").addEventListener("click", () => { state.chatMessages = []; state.chatRefImages = []; renderRefStrip(); renderChatFeed(); toast("Started fresh chat"); });
     if ($("#btn-full-autonomy")) {
@@ -3307,27 +3525,38 @@ icon.Parent = btn`;
     }
     // Save/Fetch custom chat profile
     $("#btn-chat-save-profile").addEventListener("click", async () => {
+      const editId = ($("#cfg-chat-edit-id") && $("#cfg-chat-edit-id").value.trim()) || "";
       const name = $("#cfg-chat-name").value.trim();
       const kind = ($("#cfg-chat-kind") && $("#cfg-chat-kind").value) || "openai";
       const baseUrl = $("#cfg-chat-url").value.trim();
       const apiKey = $("#cfg-chat-key").value.trim();
       const models = $("#cfg-chat-models").value.split(",").map((s) => s.trim()).filter(Boolean);
-      const r = await api("/api/chat/profiles", { action: "save", profile: { name, kind, baseUrl, apiKey, models } });
-      toast(r.ok ? "API profile saved" : r.error || "Save failed");
-      if (r.ok) {
+      const profile = { name, kind, baseUrl, apiKey, models };
+      if (editId) profile.id = editId;
+      const r = await api("/api/chat/profiles", { action: "save", select: true, profile });
+      toast(r && r.ok ? `Saved & switched to ${name}` : ((r && r.error) || "Save failed"));
+      if (r && r.ok) {
+        state.chatSelectedProfile = r.activeProfileId || state.chatSelectedProfile;
+        resetApiKeyForm();
         $("#chat-config-panel").classList.add("hidden");
-        loadChatProfiles();
+        await loadChatProfiles();
         loadAntigravityStatus();
       }
     });
     $("#btn-chat-fetch-models").addEventListener("click", async () => {
+      const editId = ($("#cfg-chat-edit-id") && $("#cfg-chat-edit-id").value.trim()) || "";
       const kind = ($("#cfg-chat-kind") && $("#cfg-chat-kind").value) || "openai";
-      const r = await api("/api/chat/models", { kind, baseUrl: $("#cfg-chat-url").value.trim(), apiKey: $("#cfg-chat-key").value.trim() });
-      if (r.ok && Array.isArray(r.models)) {
+      const r = await api("/api/chat/models", {
+        profileId: editId || undefined,
+        kind,
+        baseUrl: $("#cfg-chat-url").value.trim(),
+        apiKey: $("#cfg-chat-key").value.trim(),
+      });
+      if (r && r.ok && Array.isArray(r.models)) {
         $("#cfg-chat-models").value = r.models.slice(0, 12).join(", ");
-        toast(`Fetched ${r.models.length} models`);
+        toast(`Connected! Fetched ${r.models.length} models`);
       } else {
-        toast(r.error || "Could not fetch models");
+        toast((r && r.error) || "Could not fetch models");
       }
     });
 

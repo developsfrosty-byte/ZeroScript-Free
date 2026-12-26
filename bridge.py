@@ -398,13 +398,13 @@ def _roblox_studio_app_running():
         return None
     try:
         out = subprocess.run(
-            ["tasklist", "/FI", "IMAGENAME eq RobloxStudioBeta.exe"],
+            ["tasklist", "/NH"],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=8, creationflags=_NO_WINDOW,
-        ).stdout
+        ).stdout.lower()
     except Exception:
         return None
-    return "RobloxStudioBeta.exe" in out
+    return "robloxstudiobeta.exe" in out or "robloxstudio.exe" in out
 
 
 def _kill_orphan_studio_mcp():
@@ -1456,8 +1456,8 @@ NO_PLACE_MARKERS = ("doesn't have a place", "no place opened", "place opened",
                     "has disconnected", "no active studio")
 
 
-def _probe_tool_text(tool):
-    """Call a side-effect-free probe tool with no args; return its text, or None if
+def _probe_tool_text(tool, arguments=None):
+    """Call a side-effect-free probe tool; return its text, or None if
     the tool is unavailable / the server is busy / it errored (best-effort)."""
     with mgr.index_lock:
         entry = mgr.index.get(tool)
@@ -1470,7 +1470,7 @@ def _probe_tool_text(tool):
     try:
         if not holder.is_alive():
             return None
-        msg = holder._request("tools/call", {"name": real_name, "arguments": {}}, timeout=8)
+        msg = holder._request("tools/call", {"name": real_name, "arguments": arguments or {}}, timeout=8)
         if not msg or msg.get("error") or msg.get("result", {}).get("isError"):
             return None
         content = msg.get("result", {}).get("content", [])
@@ -1575,19 +1575,36 @@ def probe_studio():
     if text is None:
         return {"app": None, "place": None}
     try:
-        studios = json.loads(text).get("studios") or []
+        parsed = json.loads(text)
+        studios = parsed if isinstance(parsed, list) else (parsed.get("studios") or [])
     except Exception:
         return {"app": None, "place": None}
     if not studios:
         return {"app": False, "place": False}
+    # Pick the active studio (or the first one with place metadata).
+    def _has_meta(s):
+        return isinstance(s, dict) and bool(
+            (s.get("mode") or "").strip()
+            or (s.get("name") or s.get("place_name") or s.get("placeName") or "").strip()
+            or (s.get("file") or "").strip()
+            or (s.get("placeId") and str(s.get("placeId")) != "0")
+        )
+    active = next((s for s in studios if isinstance(s, dict) and s.get("active") is True), None)
+    if active is None:
+        active = next((s for s in studios if _has_meta(s)), studios[0])
+    sid = str((active or {}).get("id") or (active or {}).get("studio_id") or "").strip()
     # A Studio app is connected - now check whether a place is actually open.
-    state = _probe_tool_text(STUDIO_STATE_TOOL)
+    state = _probe_tool_text(STUDIO_STATE_TOOL, {"studio_id": sid} if sid else {})
+    if state is None and sid:
+        state = _probe_tool_text(STUDIO_STATE_TOOL, {})
     if state is None:
+        if _has_meta(active):
+            return {"app": True, "place": True, "placeName": _studio_label((active or {}).get("name") or (active or {}).get("place_name") or (active or {}).get("placeName"))}
         return {"app": True, "place": None}
     low = state.lower()
     place = not any(m in low for m in NO_PLACE_MARKERS)
     return {"app": True, "place": place,
-            "placeName": _active_place_name(studios, state) if place else None}
+            "placeName": (_active_place_name(studios, state) or _studio_label((active or {}).get("name") or (active or {}).get("place_name") or (active or {}).get("placeName"))) if place else None}
 
 
 def safe_call(name, arguments, timeout):

@@ -294,13 +294,15 @@ fn build_init_script(root: &Path, spec: &ProviderSpec) -> String {
     globalThis.__zsSetHTML = function(el, html) {{
       if (!el) return;
       const str = String(html == null ? '' : html);
+      if (globalThis.trustedTypes && typeof globalThis.trustedTypes.createPolicy === 'function') {{
+        try {{
+          if (!policy) policy = globalThis.trustedTypes.createPolicy('zeroscript', {{ createHTML: s => s }});
+          if (policy) {{ el.innerHTML = policy.createHTML(str); return; }}
+        }} catch {{}}
+        setSafeDOM(el, str);
+        return;
+      }}
       try {{ el.innerHTML = str; return; }} catch {{}}
-      try {{
-        if (!policy && globalThis.trustedTypes && typeof globalThis.trustedTypes.createPolicy === 'function') {{
-          policy = globalThis.trustedTypes.createPolicy('zeroscript', {{ createHTML: s => s }});
-        }}
-        if (policy) {{ el.innerHTML = policy.createHTML(str); return; }}
-      }} catch {{}}
       setSafeDOM(el, str);
     }};
   }}
@@ -642,10 +644,17 @@ fn build_init_script(root: &Path, spec: &ProviderSpec) -> String {
   }};
 
   try {{
-    window.chrome = Object.assign(window.chrome || {{}}, {{
-      runtime: Object.assign((window.chrome && window.chrome.runtime) || {{}}, runtime),
-      storage: Object.assign((window.chrome && window.chrome.storage) || {{}}, {{ local: storageLocal, onChanged: storageOnChanged }})
-    }});
+    const prevChrome = window.chrome && typeof window.chrome === 'object' ? window.chrome : {{}};
+    const prevRt = prevChrome.runtime && typeof prevChrome.runtime === 'object' ? prevChrome.runtime : {{}};
+    const prevSt = prevChrome.storage && typeof prevChrome.storage === 'object' ? prevChrome.storage : {{}};
+    const newRuntime = Object.assign({{}}, prevRt, runtime);
+    const newStorage = Object.assign({{}}, prevSt, {{ local: storageLocal, onChanged: storageOnChanged }});
+    const newChrome = Object.assign({{}}, prevChrome, {{ runtime: newRuntime, storage: newStorage }});
+    try {{
+      Object.defineProperty(window, 'chrome', {{ value: newChrome, writable: true, configurable: true }});
+    }} catch {{
+      window.chrome = newChrome;
+    }}
   }} catch (e) {{}}
 
   if (hostAllowed()) {{
@@ -743,8 +752,10 @@ fn inject_into_webview(webview: &Webview, root: &Path, spec: &'static ProviderSp
     if !host_matches(spec, host) {
         return;
     }
+    let init_js = build_init_script(root, spec);
     let bundle = build_inject_bundle(root, spec);
-    let _ = webview.eval(&bundle);
+    let combined = format!("{init_js}\n;\n{bundle}");
+    let _ = webview.eval(&combined);
 }
 
 fn hide_all_providers(app: &AppHandle, state: &WorkspaceState) {
@@ -836,7 +847,7 @@ pub async fn workspace_open(
                                 let _ = target_wv.eval(&script);
                             }
                         }
-                        for delay_ms in [1800u64, 4500u64] {
+                        for delay_ms in [900u64, 2400u64, 5500u64, 10000u64] {
                             tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
                             let Some(target_wv) = status_app.get_webview(&status_label) else {
                                 break;

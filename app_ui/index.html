@@ -415,13 +415,26 @@
 
         <!-- VIEW 3: NATIVE IN-APP CHAT (DEFAULT — Astro-style, Zero Browser!) -->
         <section class="view active chat-view" id="view-chat">
-          <div class="card hidden" id="chat-config-panel" style="margin:12px auto 0;max-width:740px;width:calc(100% - 32px);">
+          <div class="card hidden" id="chat-config-panel" style="margin:12px auto 0;max-width:780px;width:calc(100% - 32px);max-height:70vh;overflow-y:auto;">
             <div class="card-head">
-              <h2>Custom API Profile (Optional)</h2>
+              <h2>Your AI API Keys &amp; Custom Providers</h2>
               <button class="btn small" id="btn-chat-close-cfg" type="button">Close</button>
             </div>
+            <p class="muted" style="margin:0 0 8px;">Add your own key (saved locally only on this PC) — full Roblox Studio &amp; Blender MCP tools work automatically.</p>
+            <div class="api-preset-row" id="api-preset-row">
+              <button class="api-preset-pill" data-api-preset="openai" type="button">OpenAI</button>
+              <button class="api-preset-pill" data-api-preset="anthropic" type="button">Claude</button>
+              <button class="api-preset-pill" data-api-preset="gemini" type="button">Gemini</button>
+              <button class="api-preset-pill" data-api-preset="deepseek" type="button">DeepSeek</button>
+              <button class="api-preset-pill" data-api-preset="openrouter" type="button">OpenRouter</button>
+              <button class="api-preset-pill" data-api-preset="groq" type="button">Groq</button>
+              <button class="api-preset-pill" data-api-preset="xai" type="button">xAI Grok</button>
+              <button class="api-preset-pill" data-api-preset="ollama" type="button">Ollama (Local)</button>
+              <button class="api-preset-pill" data-api-preset="custom" type="button">Custom</button>
+            </div>
+            <input type="hidden" id="cfg-chat-edit-id" value="" />
             <div class="form-grid">
-              <label>Profile Name<input class="input" id="cfg-chat-name" placeholder="OpenRouter / Ollama / OpenAI" /></label>
+              <label>Profile Name<input class="input" id="cfg-chat-name" placeholder="OpenAI / DeepSeek / Groq / Ollama" /></label>
               <label>Protocol
                 <select class="select" id="cfg-chat-kind" style="width:100%;">
                   <option value="openai">OpenAI-Compatible</option>
@@ -430,13 +443,22 @@
                 </select>
               </label>
               <label>Base URL<input class="input" id="cfg-chat-url" placeholder="https://api.openai.com/v1" /></label>
-              <label>API Key<input class="input" id="cfg-chat-key" type="password" placeholder="sk-... (optional for local)" /></label>
+              <label>API Key
+                <div class="api-key-wrap">
+                  <input class="input" id="cfg-chat-key" type="password" placeholder="sk-... (optional for local)" />
+                  <button class="btn small api-key-toggle" id="btn-chat-toggle-key" type="button" title="Show/hide API key">Show</button>
+                </div>
+              </label>
               <label style="grid-column:1 / -1;">Models (comma-separated)<input class="input" id="cfg-chat-models" placeholder="gpt-4o, deepseek-chat" /></label>
             </div>
             <div class="row-end">
-              <button class="btn small" id="btn-chat-fetch-models" type="button">Fetch Models</button>
-              <button class="btn primary small" id="btn-chat-save-profile" type="button">Save Profile</button>
+              <button class="btn small" id="btn-chat-fetch-models" type="button">Test &amp; Fetch Models</button>
+              <button class="btn small" id="btn-chat-reset-profile" type="button">New / Clear</button>
+              <button class="btn primary small" id="btn-chat-save-profile" type="button">Save &amp; Use</button>
             </div>
+            <div class="divider"></div>
+            <div class="field-label">Saved API Profiles</div>
+            <div id="chat-saved-profiles"></div>
           </div>
 
           <div class="chat-feed" id="chat-feed">
@@ -518,7 +540,7 @@
                   <span>Full Autonomy</span>
                 </button>
                 <button class="rail-ico" id="btn-chat-clear" type="button" title="New chat">↻</button>
-                <button class="rail-ico" id="btn-chat-config" type="button" title="Add custom API key / Ollama">✎</button>
+                <button class="astro-auto-btn" id="btn-chat-config" type="button" title="Add or manage your own AI API keys (OpenAI, Claude, Gemini, DeepSeek, OpenRouter, Groq, Ollama)"><span>🔑 API Keys</span></button>
               </div>
             </div>
           </div>
@@ -1044,7 +1066,7 @@
               <label class="toggle-row"><span>Discord Rich Presence</span><input type="checkbox" id="set-discord" checked /></label>
               <label class="toggle-row"><span>Auto-install updates on new release</span><input type="checkbox" id="set-autoupdate" checked /></label>
               <div class="inline-row" style="margin-top:8px;justify-content:space-between;">
-                <span class="muted" id="update-status-txt">v2.3.0 · Up to date</span>
+                <span class="muted" id="update-status-txt">v2.3.1 · Up to date</span>
                 <button class="btn small" id="btn-check-updates" type="button">Check for Updates</button>
               </div>
               <div class="inline-row" style="margin-top:8px;justify-content:space-between;">
@@ -1060,6 +1082,13 @@
                 <button class="btn" id="btn-open-root-dir" type="button">Open App Folder</button>
                 <button class="btn" id="btn-open-ext-dir" type="button">Open Extension Folder</button>
               </div>
+              <div class="divider"></div>
+              <div class="card-head" style="margin-bottom:6px;">
+                <h2>AI API Keys &amp; Custom Providers</h2>
+                <button class="btn primary small" id="btn-settings-add-api" type="button">+ Add API Key</button>
+              </div>
+              <p class="muted" style="margin:0 0 8px;">Keys are stored locally in <code>chat_config.json</code> and never uploaded.</p>
+              <div id="settings-api-profiles"></div>
             </div>
           </div>
         </section>
@@ -1077,8 +1106,8 @@
       <div class="sb-right">
         <span id="sb-counts">160 skills · 983 icons</span>
         <span class="sb-sep">·</span>
-        <span>core 2.3.0</span>
-        <span>v2.3.0</span>
+        <span>core 2.3.1</span>
+        <span>v2.3.1</span>
       </div>
     </footer>
   </div>

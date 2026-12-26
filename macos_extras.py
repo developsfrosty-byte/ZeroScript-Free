@@ -449,11 +449,14 @@ def handle_chat_profiles(root: str, body: dict) -> dict:
         if not models:
             raise ValueError("Add or fetch at least one model")
         pid = (p.get("id") or "").strip()
+        clear_key = bool(body.get("clearKey") or p.get("clearKey"))
         if not pid:
             slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "custom"
             pid = f"{slug}-{int(time.time() * 1000) % 100000}"
-        rec = {"id": pid, "name": name, "kind": kind, "baseUrl": base_url, "apiKey": api_key, "models": models, "defaultModel": default_model}
         idx = next((i for i, x in enumerate(profiles) if x.get("id") == pid), None)
+        if not api_key and not clear_key and idx is not None:
+            api_key = str(profiles[idx].get("apiKey") or "").strip()
+        rec = {"id": pid, "name": name, "kind": kind, "baseUrl": base_url, "apiKey": api_key, "models": models, "defaultModel": default_model}
         if idx is not None:
             profiles[idx] = rec
         else:

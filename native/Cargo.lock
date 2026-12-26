@@ -4752,7 +4752,7 @@ dependencies = [
 
 [[package]]
 name = "zeroscript"
-version = "2.3.0"
+version = "2.3.1"
 dependencies = [
  "futures-util",
  "serde",
