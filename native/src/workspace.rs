@@ -1,8 +1,10 @@
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
+    collections::{hash_map::DefaultHasher, HashMap},
+    hash::{Hash, Hasher},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 use tauri::{
     webview::{PageLoadEvent, WebviewBuilder},
@@ -356,13 +358,32 @@ fn build_init_script(root: &Path, spec: &ProviderSpec) -> String {
     return !!(window.__zsLatestStatus && Date.now() - window.__zsLatestStatusAt < 15000);
   }}
 
-  function tauriInvoke(cmd, args) {{
+  function tauriInvoke(cmd, args, timeoutMs) {{
     const t = window.__TAURI_INTERNALS__ || (window.__TAURI__ && window.__TAURI__.core);
     if (t && typeof t.invoke === 'function') {{
-      return t.invoke(cmd, args || {{}}).then(res => {{
-        window.__zsBridgeInfo.mode = 'tauri-ipc';
-        window.__zsBridgeInfo.lastError = '';
-        return res;
+      const ms = timeoutMs || 6000;
+      return new Promise((resolve, reject) => {{
+        let settled = false;
+        const timer = setTimeout(() => {{
+          if (settled) return;
+          settled = true;
+          reject(new Error('tauriInvoke timeout after ' + ms + 'ms for ' + cmd));
+        }}, ms);
+        Promise.resolve()
+          .then(() => t.invoke(cmd, args || {{}}))
+          .then(res => {{
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            window.__zsBridgeInfo.mode = 'tauri-ipc';
+            window.__zsBridgeInfo.lastError = '';
+            resolve(res);
+          }}, err => {{
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            reject(err);
+          }});
       }});
     }}
     return Promise.reject(new Error('TAURI_INTERNALS unavailable on remote webview'));
@@ -408,7 +429,7 @@ fn build_init_script(root: &Path, spec: &ProviderSpec) -> String {
         tried++;
         let sock;
         let settled = false;
-        const waitMs = port === 17613 ? 4500 : 1500;
+        const waitMs = port === 17613 ? 2000 : 500;
         let timer = setTimeout(() => {{
           if (!settled) {{
             settled = true;
@@ -420,7 +441,8 @@ fn build_init_script(root: &Path, spec: &ProviderSpec) -> String {
           sock = new WebSocket('ws://127.0.0.1:' + port);
         }} catch (e) {{
           clearTimeout(timer);
-          tryNext();
+          wsConnectPromise = null;
+          resolve(false);
           return;
         }}
         sock.onmessage = ev => {{
@@ -572,19 +594,19 @@ fn build_init_script(root: &Path, spec: &ProviderSpec) -> String {
 
   const storageLocal = {{
     get(keys, cb) {{
-      const p = tauriInvoke('provider_storage', {{ op: 'get', keys: keys == null ? null : keys }}).catch(() => lsGet(keys));
+      const p = tauriInvoke('provider_storage', {{ op: 'get', keys: keys == null ? null : keys }}, 4000).catch(() => lsGet(keys));
       if (typeof cb === 'function') p.then(res => {{ try {{ cb(res || {{}}); }} catch (e) {{}} }});
       return p;
     }},
     set(items, cb) {{
       lsSet(items);
-      const p = tauriInvoke('provider_storage', {{ op: 'set', items: items || {{}} }}).catch(() => ({{ ok: true }}));
+      const p = tauriInvoke('provider_storage', {{ op: 'set', items: items || {{}} }}, 4000).catch(() => ({{ ok: true }}));
       if (typeof cb === 'function') p.then(() => {{ try {{ cb(); }} catch (e) {{}} }});
       return p;
     }},
     remove(keys, cb) {{
       lsRemove(keys);
-      const p = tauriInvoke('provider_storage', {{ op: 'remove', keys: keys }}).catch(() => ({{ ok: true }}));
+      const p = tauriInvoke('provider_storage', {{ op: 'remove', keys: keys }}, 4000).catch(() => ({{ ok: true }}));
       if (typeof cb === 'function') p.then(() => {{ try {{ cb(); }} catch (e) {{}} }});
       return p;
     }}
@@ -607,7 +629,8 @@ fn build_init_script(root: &Path, spec: &ProviderSpec) -> String {
     }},
     sendMessage(msg, cb) {{
       const payload = msg || {{}};
-      const p = tauriInvoke('provider_bridge', {{ payload }})
+      const invokeTimeout = payload.type === 'call_tool' ? ((payload.timeout || 120000) + 15000) : 5000;
+      const p = tauriInvoke('provider_bridge', {{ payload }}, invokeTimeout)
         .catch(err => {{
           window.__zsBridgeInfo.lastError = String(err);
           return wsSend(payload);
@@ -644,16 +667,36 @@ fn build_init_script(root: &Path, spec: &ProviderSpec) -> String {
   }};
 
   try {{
-    const prevChrome = window.chrome && typeof window.chrome === 'object' ? window.chrome : {{}};
-    const prevRt = prevChrome.runtime && typeof prevChrome.runtime === 'object' ? prevChrome.runtime : {{}};
-    const prevSt = prevChrome.storage && typeof prevChrome.storage === 'object' ? prevChrome.storage : {{}};
+    const existingChrome = window.chrome && typeof window.chrome === 'object' ? window.chrome : null;
+    const nativeWebview = existingChrome ? existingChrome.webview : undefined;
+    const prevRt = existingChrome && existingChrome.runtime && typeof existingChrome.runtime === 'object' ? existingChrome.runtime : {{}};
+    const prevSt = existingChrome && existingChrome.storage && typeof existingChrome.storage === 'object' ? existingChrome.storage : {{}};
     const newRuntime = Object.assign({{}}, prevRt, runtime);
     const newStorage = Object.assign({{}}, prevSt, {{ local: storageLocal, onChanged: storageOnChanged }});
-    const newChrome = Object.assign({{}}, prevChrome, {{ runtime: newRuntime, storage: newStorage }});
-    try {{
-      Object.defineProperty(window, 'chrome', {{ value: newChrome, writable: true, configurable: true }});
-    }} catch {{
-      window.chrome = newChrome;
+    let installedInPlace = false;
+    if (existingChrome && Object.isExtensible(existingChrome)) {{
+      try {{
+        Object.defineProperty(existingChrome, 'runtime', {{ value: newRuntime, writable: true, configurable: true }});
+        Object.defineProperty(existingChrome, 'storage', {{ value: newStorage, writable: true, configurable: true }});
+        installedInPlace = true;
+      }} catch {{}}
+    }}
+    if (!installedInPlace) {{
+      const newChrome = existingChrome ? Object.create(existingChrome) : {{}};
+      if (nativeWebview !== undefined) {{
+        try {{
+          Object.defineProperty(newChrome, 'webview', {{ value: nativeWebview, writable: true, configurable: true }});
+        }} catch {{
+          try {{ newChrome.webview = nativeWebview; }} catch {{}}
+        }}
+      }}
+      Object.defineProperty(newChrome, 'runtime', {{ value: newRuntime, writable: true, configurable: true }});
+      Object.defineProperty(newChrome, 'storage', {{ value: newStorage, writable: true, configurable: true }});
+      try {{
+        Object.defineProperty(window, 'chrome', {{ value: newChrome, writable: true, configurable: true }});
+      }} catch {{
+        window.chrome = newChrome;
+      }}
     }}
   }} catch (e) {{}}
 
@@ -773,12 +816,27 @@ fn hide_all_providers(app: &AppHandle, state: &WorkspaceState) {
 }
 
 pub fn broadcast_status_to_providers(app: &AppHandle, status: &Value) {
+    static LAST_SENT: OnceLock<Mutex<HashMap<String, (u64, Instant)>>> = OnceLock::new();
     let Ok(json_str) = serde_json::to_string(status) else {
         return;
     };
+    let mut hasher = DefaultHasher::new();
+    json_str.hash(&mut hasher);
+    let digest = hasher.finish();
+    let now = Instant::now();
     let script = format!("window.__zsDispatchBg && window.__zsDispatchBg({json_str});");
-    for (label, wv) in app.webviews() {
+    let cache = LAST_SENT.get_or_init(|| Mutex::new(HashMap::new()));
+    let webviews = app.webviews();
+    let mut map = cache.lock().expect("broadcast cache lock poisoned");
+    map.retain(|label, _| webviews.contains_key(label));
+    for (label, wv) in webviews {
         if label.starts_with("ai-") {
+            if let Some((prev_digest, prev_at)) = map.get(&label) {
+                if *prev_digest == digest && now.duration_since(*prev_at) < Duration::from_secs(12) {
+                    continue;
+                }
+            }
+            map.insert(label, (digest, now));
             let _ = wv.eval(&script);
         }
     }
@@ -1107,6 +1165,8 @@ mod tests {
             assert!(init_js.contains("globalThis.__zsSetHTML"), "Missing __zsSetHTML for {}", spec.id);
             assert!(init_js.contains("__zsDiagBridge"), "Missing __zsDiagBridge for {}", spec.id);
             assert!(init_js.contains("LS_PREFIX"), "Missing localStorage fallback for {}", spec.id);
+            assert!(init_js.contains("nativeWebview"), "Missing window.chrome.webview preservation for {}", spec.id);
+            assert!(init_js.contains("tauriInvoke timeout after"), "Missing tauriInvoke timeout guard for {}", spec.id);
 
             let bundle = build_inject_bundle(&root, spec);
             assert!(!bundle.is_empty(), "Empty inject bundle for {}", spec.id);
