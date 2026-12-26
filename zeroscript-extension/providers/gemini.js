@@ -50,7 +50,7 @@ const ZSProvider = (() => {
   const z = {
     GEN_IDLE_MS: 550,
     REASON_IDLE_MS: 12e3,
-    WARMUP_MS: 45e3,
+    WARMUP_MS: 9e4,
     REASON_NOREPLY_MS: 9e4,
     STABLE_MS: 4e3,
     RESPONSE_TIMEOUT_MS: 3e5
@@ -172,14 +172,20 @@ const ZSProvider = (() => {
     return e;
   }
 
+  function isReadyAltAssistant(el) {
+    if (!el || el.closest && el.closest("model-response")) return !1;
+    if (readAssistantNodes(el, ".zs-chip").length > 0) return !0;
+    return hasVisibleMessageActions(el);
+  }
+
   const P = () => {
     const direct = document.querySelectorAll(c.anyItem);
     if (direct.length) return [...direct];
     const shadow = qa(c.anyItem);
     if (shadow.length) return filterTopLevel(shadow);
     const alt = document.querySelectorAll(c.anyItemAlt);
-    if (alt.length) return filterTopLevel([...alt]);
-    return filterTopLevel(qa(c.anyItemAlt));
+    if (alt.length) return filterTopLevel([...alt].filter(el => J(el) || isReadyAltAssistant(el)));
+    return filterTopLevel(qa(c.anyItemAlt).filter(el => J(el) || isReadyAltAssistant(el)));
   };
 
   const $ = () => {
@@ -188,8 +194,8 @@ const ZSProvider = (() => {
     const shadow = qa(c.assistantItem);
     if (shadow.length) return filterTopLevel(shadow);
     const alt = document.querySelectorAll(c.assistantItemAlt);
-    if (alt.length) return filterTopLevel([...alt]);
-    return filterTopLevel(qa(c.assistantItemAlt));
+    if (alt.length) return filterTopLevel([...alt].filter(isReadyAltAssistant));
+    return filterTopLevel(qa(c.assistantItemAlt).filter(isReadyAltAssistant));
   };
 
   const L = () => $().length;
@@ -414,8 +420,9 @@ const ZSProvider = (() => {
   function X(t) {
     if (!t) return "";
     const e = t.querySelector(c.thinking);
+    const th = e && e.textContent || "";
     const rp = readAssistantNodes(t, ".zs-chip");
-    return (e && e.textContent || "") + "\n" + rp;
+    return th && rp ? th + "\n" + rp : th || rp;
   }
 
   const st = t => X(t === void 0 ? y() : t).length;
@@ -454,13 +461,16 @@ const ZSProvider = (() => {
     ct();
     const t = !!T();
     const e = Date.now();
+    const latest = y();
     if (t) {
       x || (x = e);
-      return e - N < ut || e - x < 1500;
+      const hasReply = !!(latest && readAssistantNodes(latest, ".zs-chip").trim().length);
+      if (!hasReply) return e - x < 12e4;
+      if (hasVisibleMessageActions(latest) && e - N >= 1500) return !1;
+      return e - N < 15000 || e - x < 2000;
     }
     x = 0;
-    const latest = y();
-    if (latest && hasVisibleMessageActions(latest) && e - N >= 400) return !1;
+    if (latest && hasVisibleMessageActions(latest) && e - N >= 350) return !1;
     return at(z.GEN_IDLE_MS);
   }
 
