@@ -1,11 +1,6 @@
 ---
-id: roblox-ui-implementation
-name: "Roblox Ui Implementation"
-category: "UI & UX"
-tagline: "Implement Roblox UI in Studio. Use for ScreenGui, HUDs, menus, mobile-safe layouts, UI state controllers, touch controls, buttons, progress bars, shop panels, reward surfaces, and "
-mode: auto
-builtin: true
-enabled: true
+name: roblox-ui-implementation
+description: Implement Roblox UI in Studio. Use for ScreenGui, HUDs, menus, mobile-safe layouts, UI state controllers, touch controls, buttons, progress bars, shop panels, reward surfaces, and verifying UI through Roblox Studio MCP.
 ---
 
 # Roblox UI Implementation
@@ -70,3 +65,4 @@ Confirm:
 ## Next
 
 Verify the surface with `roblox-mobile-playtest` and `roblox-playtest-qa`. If the UI drove new server actions, review the trust boundary with `roblox-security-economy`. Return to `roblox-to-issues` / `roblox-game-development-lifecycle` for the next slice.
+

@@ -1,11 +1,6 @@
 ---
-id: roblox-economy-balancing
-name: "Roblox Economy Balancing"
-category: "LiveOps"
-tagline: "Balance Roblox economies and progression math. Use for currency sources and sinks, pricing, reward curves, upgrade costs, inflation control, event economies, progression pacing, pr"
-mode: auto
-builtin: true
-enabled: true
+name: roblox-economy-balancing
+description: Balance Roblox economies and progression math. Use for currency sources and sinks, pricing, reward curves, upgrade costs, inflation control, event economies, progression pacing, premium offers, and profitability without pay-to-win pressure.
 ---
 
 # Roblox Economy Balancing
@@ -55,3 +50,4 @@ Return:
 ## Next
 
 Protect the tuned economy from exploits with `roblox-security-economy`, and instrument sources and sinks with `roblox-analytics-instrumentation` to watch for inflation live.
+

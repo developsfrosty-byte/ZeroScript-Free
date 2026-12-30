@@ -1,11 +1,6 @@
 ---
-id: roblox-debugging-bugfix
-name: "Roblox Debugging Bugfix"
-category: "Engineering"
-tagline: "Debug and fix Roblox bugs through Studio MCP. Use for repro steps, console errors, script search/read/edit flow, broken UI, failed gameplay systems, data issues, remotes, regressio"
-mode: auto
-builtin: true
-enabled: true
+name: roblox-debugging-bugfix
+description: Debug and fix Roblox bugs through Studio MCP. Use for repro steps, console errors, script search/read/edit flow, broken UI, failed gameplay systems, data issues, remotes, regressions, root-cause reports, and post-fix verification.
 ---
 
 # Roblox Debugging Bugfix
@@ -92,3 +87,4 @@ Return:
 ## Next
 
 Verify the fix holds with `roblox-playtest-qa` (and `roblox-mobile-playtest` if it touched UI/mobile). If the post-mortem surfaced architectural debt, hand off to `roblox-luau-architecture` or `roblox-code-maintenance-refactor`. Return to `roblox-game-development-lifecycle` to resume the roadmap.
+

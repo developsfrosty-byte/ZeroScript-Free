@@ -5,19 +5,27 @@ ExtensionPresentation/
 presentation/
 docs/
 
-# Zip files
+# Zip & compiler temp files
 *.zip
+*.py[cod]
+*.rcgu.o
+*.pdb
+*.tmp
 
 # Local dev / diagnostic tools & user app state
 probe.py
 .env
+.env.*
 app_settings.json
 chat_config.json
 auth_profile.json
+project_memory.json
 provider_storage.json
 webview_profile/
 .update_tmp/
 audiolab/
+exports/
+sessions/
 logs/
 devtools/
 runtime/

@@ -1,11 +1,6 @@
 ---
-id: roblox-growth-marketing
-name: "Roblox Growth Marketing"
-category: "LiveOps"
-tagline: "Plan Roblox growth marketing and user acquisition. Use for launch campaigns, Roblox sponsored ads, trailers, TikTok/YouTube/influencer outreach, social promotion, creative testing,"
-mode: auto
-builtin: true
-enabled: true
+name: roblox-growth-marketing
+description: Plan Roblox growth marketing and user acquisition. Use for launch campaigns, Roblox sponsored ads, trailers, TikTok/YouTube/influencer outreach, social promotion, creative testing, update promotion, acquisition funnels, retention-aware growth loops, and launch-day push planning.
 ---
 
 # Roblox Growth Marketing

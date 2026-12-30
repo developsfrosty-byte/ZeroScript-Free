@@ -129,15 +129,35 @@ class DiscordRpcWorker:
                 except Exception:
                     pass
 
+    def _open_windows_pipe(self, client_id: str):
+        class _PipeWrapper:
+            def __init__(self, f):
+                self._f = f
+            def sendall(self, data: bytes):
+                self._f.write(data)
+                self._f.flush()
+            def recv(self, n: int) -> bytes:
+                return self._f.read(n)
+            def close(self):
+                self._f.close()
+        for slot in range(10):
+            pipe_path = rf"\\.\pipe\discord-ipc-{slot}"
+            try:
+                f = open(pipe_path, "r+b", buffering=0)
+                w = _PipeWrapper(f)
+                w.sendall(_encode_frame(0, {"v": 1, "client_id": client_id}))
+                _decode_frame(w)
+                return w
+            except Exception:
+                continue
+        return None
+
     def _sync(self, client_id: str, activity: dict) -> bool:
-        if sys.platform == "win32":
-            # Native Rust ZeroScript.exe handles Windows RPC; keep Python portable on Unix.
-            return False
         with self._lock:
             if self._sock is not None and self._client_id != client_id:
                 self._clear()
             if self._sock is None:
-                sock = self._open_unix_socket(client_id)
+                sock = self._open_windows_pipe(client_id) if sys.platform == "win32" else self._open_unix_socket(client_id)
                 if sock is None:
                     self.connected = False
                     return False
@@ -161,8 +181,6 @@ class DiscordRpcWorker:
                 return False
 
     def run_forever(self) -> None:
-        if sys.platform == "win32":
-            return
         last_sig = ""
         last_push = 0.0
         while not self._stop.is_set():
@@ -449,14 +467,11 @@ def handle_chat_profiles(root: str, body: dict) -> dict:
         if not models:
             raise ValueError("Add or fetch at least one model")
         pid = (p.get("id") or "").strip()
-        clear_key = bool(body.get("clearKey") or p.get("clearKey"))
         if not pid:
             slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "custom"
             pid = f"{slug}-{int(time.time() * 1000) % 100000}"
-        idx = next((i for i, x in enumerate(profiles) if x.get("id") == pid), None)
-        if not api_key and not clear_key and idx is not None:
-            api_key = str(profiles[idx].get("apiKey") or "").strip()
         rec = {"id": pid, "name": name, "kind": kind, "baseUrl": base_url, "apiKey": api_key, "models": models, "defaultModel": default_model}
+        idx = next((i for i, x in enumerate(profiles) if x.get("id") == pid), None)
         if idx is not None:
             profiles[idx] = rec
         else:

@@ -1,11 +1,6 @@
 ---
-id: roblox-code-maintenance-refactor
-name: "Roblox Code Maintenance Refactor"
-category: "Engineering"
-tagline: "Maintain and refactor Roblox Luau code safely. Use for technical debt, dead code removal, module boundaries, naming cleanup, duplicate logic, dependency review, regression preventi"
-mode: auto
-builtin: true
-enabled: true
+name: roblox-code-maintenance-refactor
+description: Maintain and refactor Roblox Luau code safely. Use for technical debt, dead code removal, module boundaries, naming cleanup, duplicate logic, dependency review, regression prevention, and long-term codebase health.
 ---
 
 # Roblox Code Maintenance Refactor
@@ -64,3 +59,4 @@ Return:
 ## Next
 
 Verify no behavior changed with `roblox-playtest-qa`. For larger structural changes, design them in `roblox-luau-architecture` and slice them with `roblox-to-issues` so they land one safe step at a time.
+

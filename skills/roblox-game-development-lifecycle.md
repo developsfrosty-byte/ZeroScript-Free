@@ -1,11 +1,6 @@
 ---
-id: roblox-game-development-lifecycle
-name: "Roblox Game Development Lifecycle"
-category: "Roblox Studio"
-tagline: "Orchestrate the full Roblox game development lifecycle. Use as the umbrella entrypoint for broad requests like create a Roblox game, build a new game, continue development, what sh"
-mode: auto
-builtin: true
-enabled: true
+name: roblox-game-development-lifecycle
+description: Orchestrate the full Roblox game development lifecycle. Use as the umbrella entrypoint for broad requests like create a Roblox game, build a new game, continue development, what should we do next, take this from idea to launch, make this game profitable, plan the roadmap, manage production, or maintain a live Roblox game. Routes to the right Roblox specialist skills by GDLC phase.
 ---
 
 # Roblox Game Development Lifecycle
@@ -99,3 +94,4 @@ For implementation requests, act on the current phase instead of only describing
 ## Next
 
 Route to the specialist skills for the current phase (listed above). For anything you are about to build, pass it through `roblox-to-prd` → `roblox-to-issues` → `roblox-triage` first so it lands one playtestable slice at a time instead of all at once.
+

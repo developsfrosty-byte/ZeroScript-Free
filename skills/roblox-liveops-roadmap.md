@@ -1,11 +1,6 @@
 ---
-id: roblox-liveops-roadmap
-name: "Roblox Liveops Roadmap"
-category: "LiveOps"
-tagline: "Plan Roblox live ops, update cadence, event systems, retention milestones, roadmap checkboxes, approval gates, content pacing, Day-1/Day-3/Day-7 hooks, quests, rewards, and release"
-mode: auto
-builtin: true
-enabled: true
+name: roblox-liveops-roadmap
+description: Plan Roblox live ops, update cadence, event systems, retention milestones, roadmap checkboxes, approval gates, content pacing, Day-1/Day-3/Day-7 hooks, quests, rewards, and release-ready task sequencing.
 ---
 
 # Roblox Live Ops Roadmap
@@ -64,3 +59,4 @@ For roadmap work, provide:
 ## Next
 
 Break the roadmap into playtestable slices with `roblox-to-issues`, and ship each update through `roblox-release-operations`.
+

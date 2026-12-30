@@ -1,11 +1,6 @@
 ---
-id: roblox-luau-architecture
-name: "Roblox Luau Architecture"
-category: "Engineering"
-tagline: "Design, inspect, and refactor Roblox Luau game architecture. Use for ModuleScript/service boundaries, client-server flow, RemoteEvents/RemoteFunctions, ReplicatedStorage organizati"
-mode: auto
-builtin: true
-enabled: true
+name: roblox-luau-architecture
+description: Design, inspect, and refactor Roblox Luau game architecture. Use for ModuleScript/service boundaries, client-server flow, RemoteEvents/RemoteFunctions, ReplicatedStorage organization, reusable systems, script placement, and safe Studio MCP code-edit workflows.
 ---
 
 # Roblox Luau Architecture
@@ -76,3 +71,4 @@ When proposing or making architecture changes, include:
 ## Next
 
 Slice the architecture work with `roblox-to-issues` so it lands one safe change at a time, and verify each with `roblox-playtest-qa`. For valuable-state modules, review the trust boundary with `roblox-security-economy`; for cleanup of existing debt, use `roblox-code-maintenance-refactor`.
+

@@ -1,11 +1,7 @@
 ---
-id: handoff
-name: "Handoff"
-category: "Roblox Studio"
-tagline: "Compact the current conversation into a durable handoff document for another agent or future session to pick up. Use when the user says 'handoff', 'handoff to /prototype', 'summari"
-mode: auto
-builtin: true
-enabled: true
+name: handoff
+description: Compact the current conversation into a durable handoff document for another agent or future session to pick up. Use when the user says "handoff", "handoff to /prototype", "summarize for next session", "another agent should continue", or when switching skills/sessions after substantial context has accumulated.
+argument-hint: "What will the next session be used for?"
 ---
 
 # Handoff

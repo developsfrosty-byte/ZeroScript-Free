@@ -1,11 +1,6 @@
 ---
-id: roblox-performance-optimization
-name: "Roblox Performance Optimization"
-category: "Engineering"
-tagline: "Analyze and optimize Roblox scene and script performance. Use for mobile frame rate, memory, instance count, rendering cost, physics, particles, lighting, asset budgets, streaming,"
-mode: auto
-builtin: true
-enabled: true
+name: roblox-performance-optimization
+description: Analyze and optimize Roblox scene and script performance. Use for mobile frame rate, memory, instance count, rendering cost, physics, particles, lighting, asset budgets, streaming, leaks, and using the rbx-scene-analysis workflow.
 ---
 
 # Roblox Performance Optimization
@@ -57,3 +52,4 @@ Return:
 ## Next
 
 Confirm the gains on-device with `roblox-mobile-playtest`, and re-run `roblox-playtest-qa` to make sure nothing regressed.
+

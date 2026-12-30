@@ -1,11 +1,6 @@
 ---
-id: roblox-analytics-instrumentation
-name: "Roblox Analytics Instrumentation"
-category: "Security & Data"
-tagline: "Plan Roblox analytics instrumentation and event logging. Use for retention funnels, first-action timing, tutorial drop-off, economy events, monetization conversion, session milesto"
-mode: auto
-builtin: true
-enabled: true
+name: roblox-analytics-instrumentation
+description: Plan Roblox analytics instrumentation and event logging. Use for retention funnels, first-action timing, tutorial drop-off, economy events, monetization conversion, session milestones, progression analytics, A/B test planning, and live game KPI review.
 ---
 
 # Roblox Analytics Instrumentation
@@ -59,3 +54,4 @@ Return:
 ## Next
 
 Act on what the data shows: tune with `roblox-economy-balancing` or `roblox-retention-monetization`, and schedule the follow-up work with `roblox-liveops-roadmap`.
+

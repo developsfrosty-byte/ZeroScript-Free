@@ -1,11 +1,6 @@
 ---
-id: roblox-publishing-discovery
-name: "Roblox Publishing Discovery"
-category: "LiveOps"
-tagline: "Prepare Roblox games for publishing and discovery. Use for icon, thumbnail, name, description, store copy, launch positioning, genre fit, CTR improvement, first impression review, "
-mode: auto
-builtin: true
-enabled: true
+name: roblox-publishing-discovery
+description: Prepare Roblox games for publishing and discovery. Use for icon, thumbnail, name, description, store copy, launch positioning, genre fit, CTR improvement, first impression review, and pre-launch page readiness.
 ---
 
 # Roblox Publishing Discovery
@@ -54,3 +49,4 @@ Return:
 ## Next
 
 Drive traffic to the finished page with `roblox-growth-marketing`, and gate the launch on `roblox-release-operations`.
+

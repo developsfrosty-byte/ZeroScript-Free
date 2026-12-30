@@ -1,11 +1,7 @@
 ---
-id: rsk-setup-roblox-skills
-name: "Setup Roblox Skills"
-category: "Custom"
-tagline: "Bootstrap the Roblox skill pack in a game project by injecting a `## Roblox Skills` block into CLAUDE.md — the full game-development lifecycle map, every skill's purpose, use case, and trigger words, and the next-skil..."
-mode: auto
-builtin: true
-enabled: true
+name: setup-roblox-skills
+description: Bootstrap the Roblox skill pack in a game project by injecting a `## Roblox Skills` block into CLAUDE.md — the full game-development lifecycle map, every skill's purpose, use case, and trigger words, and the next-skill routing so each skill ends by telling the user what to run next. Also records the project's tracker (GitHub issues or local roadmap), triage labels, and UI design artifact layout. Run once when setting up a Roblox project, or if the skills seem to be missing lifecycle, tracker, label, or routing context.
+disable-model-invocation: true
 ---
 
 # Setup Roblox Skills

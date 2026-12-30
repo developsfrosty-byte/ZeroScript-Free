@@ -1,11 +1,6 @@
 ---
-id: roblox-release-operations
-name: "Roblox Release Operations"
-category: "Engineering"
-tagline: "Run Roblox release operations. Use for pre-publish checklists, smoke tests, release notes, staged rollout thinking, rollback plans, live issue response, release gates, version read"
-mode: auto
-builtin: true
-enabled: true
+name: roblox-release-operations
+description: Run Roblox release operations. Use for pre-publish checklists, smoke tests, release notes, staged rollout thinking, rollback plans, live issue response, release gates, version readiness, and post-release monitoring.
 ---
 
 # Roblox Release Operations
@@ -67,3 +62,4 @@ Return:
 ## Next
 
 After release, watch metrics with `roblox-analytics-instrumentation` and player sentiment with `roblox-community-ops`; hand any live bug to `roblox-debugging-bugfix`.
+

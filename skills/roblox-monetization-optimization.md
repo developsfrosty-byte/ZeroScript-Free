@@ -1,11 +1,6 @@
 ---
-id: roblox-monetization-optimization
-name: "Roblox Monetization Optimization"
-category: "LiveOps"
-tagline: "Optimize Roblox monetization strategy. Use for game passes, developer products, bundles, store UX, pricing ladders, premium anchors, cosmetics, conversion experiments, offer placem"
-mode: auto
-builtin: true
-enabled: true
+name: roblox-monetization-optimization
+description: Optimize Roblox monetization strategy. Use for game passes, developer products, bundles, store UX, pricing ladders, premium anchors, cosmetics, conversion experiments, offer placement, revenue analysis, and fair non-pay-to-win monetization.
 ---
 
 # Roblox Monetization Optimization
@@ -51,3 +46,4 @@ Return:
 ## Next
 
 Check offers against platform rules with `roblox-policy-compliance`, and measure conversion with `roblox-analytics-instrumentation`.
+

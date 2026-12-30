@@ -4,7 +4,6 @@ import asyncio
 import json
 import mimetypes
 import os
-import re
 import shlex
 import shutil
 import subprocess
@@ -32,18 +31,176 @@ if sys.stderr is None:
     except Exception:
         sys.stderr = open(os.devnull, "w", encoding="utf-8", errors="replace")
 
+import ai_router  # noqa: E402
+import animation_engine  # noqa: E402
+import asset_vault  # noqa: E402
+import audiolab_synth  # noqa: E402
 import bridge  # noqa: E402
 import blender_mcp  # noqa: E402
-import asset_vault  # noqa: E402
 import macos_extras  # noqa: E402
+import opus_fable_engine  # noqa: E402
+import sculta_engine  # noqa: E402
 import skills_manager  # noqa: E402
+import swarm_engine  # noqa: E402
 import zeroscript_kit  # noqa: E402
 
+APP_VERSION = "3.0.0"
 bridge.EMBEDDED_MODE = True
 
 UI_DIR = os.path.join(HERE, "app_ui")
 EXT_DIR = os.path.join(HERE, "zeroscript-extension")
-ICON_PATH = os.path.join(HERE, "assets", "brand.png")
+ICON_PATH = os.path.join(UI_DIR, "brand.png")
+_CHECKPOINTS = []
+_CHECKPOINTS_LOCK = threading.Lock()
+_LATEST_TODOS = []
+
+
+def _record_checkpoint(label, target, code):
+    with _CHECKPOINTS_LOCK:
+        cid = f"cp_{int(time.time() * 1000)}_{len(_CHECKPOINTS)}"
+        rec = {
+            "id": cid,
+            "ts": time.strftime("%H:%M:%S"),
+            "label": str(label or "Snapshot")[:80],
+            "target": str(target or "")[:160],
+            "code": str(code or ""),
+            "chars": len(str(code or "")),
+        }
+        _CHECKPOINTS.insert(0, rec)
+        if len(_CHECKPOINTS) > 40:
+            del _CHECKPOINTS[40:]
+        return rec
+
+
+def _dispatch_unified_tool(name, args):
+    """Unified tool execution dispatcher for Claude Code Chat, Swarm workers & API."""
+    global _LATEST_TODOS
+    t0 = time.time()
+    name = str(name or "").strip()
+    args = args if isinstance(args, dict) else {}
+    try:
+        if name == "todo_write":
+            todos = args.get("todos") if isinstance(args.get("todos"), list) else []
+            _LATEST_TODOS = [
+                {"title": str(t.get("title") or t.get("content") or ""), "status": str(t.get("status") or "pending")}
+                for t in todos if isinstance(t, dict)
+            ]
+            return {"ok": True, "text": json.dumps({"todos": _LATEST_TODOS}), "todos": _LATEST_TODOS}
+        if name == "checkpoint_create":
+            cp = _record_checkpoint(args.get("label") or "Pre-edit snapshot", args.get("target") or "", args.get("code") or "")
+            return {"ok": True, "text": json.dumps({k: v for k, v in cp.items() if k != "code"}), "checkpoint": cp}
+        if name == "checkpoint_list":
+            with _CHECKPOINTS_LOCK:
+                rows = [{k: v for k, v in c.items() if k != "code"} for c in _CHECKPOINTS]
+            return {"ok": True, "text": json.dumps(rows)}
+        if name == "sculta_list_templates":
+            return {"ok": True, "text": json.dumps(sculta_engine.list_templates())[:18000]}
+        if name == "sculta_eval":
+            res = sculta_engine.evaluate_sculta(
+                args.get("code") or "",
+                name=args.get("name") or "sculta_model",
+                strict=bool(args.get("strict", True)),
+                formats=args.get("formats") or ["glb", "obj", "stl", "svg"],
+            )
+            compact = {k: v for k, v in res.items() if k not in ("preview", "svg")}
+            out = {"ok": bool(res.get("ok")), "text": json.dumps(compact)[:18000], "elapsedMs": int((time.time() - t0) * 1000)}
+            bridge.record_activity(name, args, out, time.time() - t0, server_override="sculta")
+            return out
+        if name == "sculta_push_studio":
+            ev = sculta_engine.evaluate_sculta(args.get("code") or "", name=args.get("name") or "sculta_model", strict=False, formats=["glb", "obj", "svg"])
+            if not ev.get("ok"):
+                return {"ok": False, "text": "", "error": ev.get("error") or "Sculta eval failed"}
+            luau_code = ev.get("luau") or ""
+            res = bridge.mgr.call("execute_luau", {"code": luau_code, "datamodel_type": "Edit"}, 60)
+            out = {"ok": True, "text": str((res or {}).get("text") or "Spawned in Studio")[:12000], "exports": ev.get("exports"), "metrics": ev.get("metrics")}
+            bridge.record_activity(name, args, out, time.time() - t0, server_override="sculta")
+            return out
+        if name == "anim_list_presets":
+            return {"ok": True, "text": json.dumps({"presets": animation_engine.list_presets(), "rigs": list(animation_engine.RIG_SCHEMAS.keys())})[:18000]}
+        if name == "anim_generate_procedural":
+            clip = animation_engine.generate_procedural_clip(args.get("preset_id") or "heroic_idle", args)
+            out = {"ok": True, "text": json.dumps(clip)[:18000], "clip": clip}
+            bridge.record_activity(name, args, out, time.time() - t0, server_override="animation")
+            return out
+        if name == "anim_compile_luau":
+            clip = args.get("clip") or {}
+            mode = str(args.get("mode") or "motor6d_module").lower()
+            code = animation_engine.compile_keyframe_sequence_luau(clip, spawn_preview=bool(args.get("spawn_preview", False))) if mode == "keyframe_sequence" else animation_engine.compile_procedural_motor6d_luau(clip)
+            return {"ok": True, "text": code[:18000], "luau": code}
+        if name == "anim_push_to_studio":
+            clip = args.get("clip") or {}
+            mode = str(args.get("mode") or "keyframe_sequence").lower()
+            code = animation_engine.compile_keyframe_sequence_luau(clip, spawn_preview=True) if mode == "keyframe_sequence" else animation_engine.compile_procedural_motor6d_luau(clip)
+            res = bridge.mgr.call("execute_luau", {"code": code, "datamodel_type": "Edit"}, 60)
+            out = {"ok": True, "text": str((res or {}).get("text") or "Pushed animation to Studio")[:12000]}
+            bridge.record_activity(name, args, out, time.time() - t0, server_override="animation")
+            return out
+        if name == "audiolab_synth_sfx":
+            res = audiolab_synth.generate_sfx(args.get("preset") or "sword_slash", duration=args.get("duration"), pitch=args.get("pitch") or 1.0, name=args.get("name"))
+            out = {"ok": bool(res.get("ok")), "text": json.dumps(res.get("item") or {})[:4000]}
+            bridge.record_activity(name, args, out, time.time() - t0, server_override="audiolab")
+            return out
+        if name.startswith("blender_"):
+            ok, res = blender_mcp._dispatch(name, args)
+            out = {"ok": ok, "text": json.dumps(res)[:18000], "elapsedMs": int((time.time() - t0) * 1000)}
+            bridge.record_activity(name, args, out, time.time() - t0, server_override="blender")
+            return out
+        if name.startswith("vault_"):
+            ok, res = asset_vault._dispatch(name, args)
+            if ok and name == "vault_insert_asset" and isinstance(res, dict) and res.get("luau"):
+                if getattr(bridge, "mgr", None):
+                    try:
+                        bridge.mgr.call("execute_luau", {"code": res["luau"], "datamodel_type": "Edit"}, 60)
+                    except Exception:
+                        pass
+            out = {"ok": bool(ok), "text": json.dumps(res)[:18000], "elapsedMs": int((time.time() - t0) * 1000)}
+            bridge.record_activity(name, args, out, time.time() - t0, server_override="vault")
+            return out
+        if name in ("list_commands", "list_tools"):
+            items = [{"name": t.get("name"), "description": t.get("description")} for t in bridge.mgr.list_tools()]
+            return {"ok": True, "text": json.dumps(items)[:18000]}
+        if name == "list_skills":
+            return {"ok": True, "text": json.dumps(skills_manager.list_summary())[:18000]}
+        if name == "list_mcp_servers":
+            return {"ok": True, "text": json.dumps(bridge.mgr.health())[:18000]}
+        if name in ("audit_luau", "analyze_luau"):
+            res = zeroscript_kit.audit_code(args.get("code") or "", filename=args.get("filename") or "Script.luau", context=args.get("context") or "unknown")
+            out = {"ok": bool(res.get("ok", True)), "text": json.dumps(res)[:18000]}
+            bridge.record_activity(name, args, out, time.time() - t0, server_override="toolkit")
+            return out
+        if name == "route_skills":
+            res = opus_fable_engine.route_and_load_skills(args.get("query") or "", limit=int(args.get("limit") or 5))
+            return {"ok": True, "text": json.dumps([{k: v for k, v in s.items() if k != "content"} for s in res])[:18000]}
+        if name == "get_style_guide":
+            res = zeroscript_kit.get_style_guide(args.get("genre"))
+            return {"ok": bool(res.get("ok", True)), "text": json.dumps(res)[:18000]}
+        if name == "diagnose_bug":
+            res = zeroscript_kit.diagnose_bug(args.get("query") or "")
+            return {"ok": bool(res.get("ok", True)), "text": json.dumps(res)[:18000]}
+        if name == "read_skill":
+            sk = skills_manager.get_skill(args.get("skill_id") or args.get("name") or "")
+            return {"ok": bool(sk), "text": json.dumps(sk or {})[:18000], "error": None if sk else "Skill not found"}
+        if name == "list_luau_modules":
+            return {"ok": True, "text": json.dumps(zeroscript_kit.list_modules(include_code=False))[:18000]}
+        if name == "get_luau_module":
+            mod = zeroscript_kit.get_module(args.get("module_id") or args.get("id") or "")
+            return {"ok": bool(mod), "text": json.dumps(mod or {})[:18000], "error": None if mod else "Module not found"}
+        if name == "memory_read":
+            return {"ok": True, "text": json.dumps(zeroscript_kit.memory_list())[:18000]}
+        if name == "memory_write":
+            ok, entry = zeroscript_kit.memory_put(key=args.get("key"), value=args.get("value"))
+            return {"ok": ok, "text": json.dumps(entry)[:18000]}
+        res = bridge.mgr.call(name, args, 120)
+        if _discord_rpc is not None:
+            _discord_rpc.notify(name)
+        text = (res or {}).get("text") or ""
+        out = {"ok": True, "text": str(text)[:18000], "change": (res or {}).get("change"), "elapsedMs": int((time.time() - t0) * 1000)}
+        bridge.record_activity(name, args, out, time.time() - t0)
+        return out
+    except Exception as e:
+        out = {"ok": False, "text": "", "error": str(e)}
+        bridge.record_activity(name, args, out, time.time() - t0)
+        return out
 
 AI_PROVIDERS = [
     {"id": "claude", "name": "Claude", "url": "https://claude.ai/new", "tag": "New · Coding", "category": "Coding", "vision": True, "badge": "CL", "color": "#d97757", "desc": "Anthropic Claude for ultra-clean Luau architecture and multi-step UI edits."},
@@ -272,658 +429,38 @@ def _build_diagnostics_payload():
         ),
     })
 
+    # 9. Sculta 3D CAD Engine
+    sc = sculta_engine.get_sculta_status()
+    checks.append({
+        "id": "sculta",
+        "title": "Sculta 3D CAD Engine & MCP",
+        "status": "ok",
+        "detail": f"{sc.get('engine')} ready · {sc.get('templatesCount')} templates · exports GLB/OBJ/STL/SVG (budget {sc.get('robloxTriBudget')} tris).",
+    })
+
+    # 10. Animation Studio Engine
+    checks.append({
+        "id": "animation",
+        "title": "Animation Studio Engine & MCP",
+        "status": "ok",
+        "detail": f"{len(animation_engine.ANIMATION_PRESETS)} procedural presets across R15/R6/Viewmodel/Quadruped · KeyframeSequence & zero-ID Motor6D compilers ready.",
+    })
+
+    # 11. Unlimited In-App AI Hub
+    p_info = ai_router.get_providers_payload()
+    ready_p = sum(1 for p in (p_info.get("providers") or []) if p.get("ready"))
+    checks.append({
+        "id": "ai_hub",
+        "title": "Unlimited In-App AI Router",
+        "status": "ok" if ready_p > 0 else "warn",
+        "detail": f"{ready_p}/{len(p_info.get('providers') or [])} in-app AI providers ready (zero external browser required).",
+    })
+
     return {
         "ok": True,
+        "version": APP_VERSION,
         "ts": time.strftime("%H:%M:%S"),
         "checks": checks,
-    }
-
-
-_MODEL_3D_RE = re.compile(
-    r"\b(3d|model|mesh|prop|weapon|sword|crate|pillar|turret|statue|vehicle|car|gun|armor|helmet|shield|house|castle|tree|character|rig|blender|glb|obj|fbx|sculpt|asset|leaderboard|trophy|high[\s-]?poly|low[\s-]?poly|board|sign|booth|portal|pedestal|chest|furniture|chair|table|lamp|dragon|monster|boss|pet|npc|map|arena|lobby|island|shop|stand|kiosk|throne|arcade|machine)\b",
-    re.I,
-)
-
-
-_SKILL_STOPWORDS = {
-    "the", "and", "for", "with", "that", "this", "from", "into", "your", "have",
-    "make", "create", "build", "use", "using", "need", "want", "please", "help",
-    "roblox", "studio", "game", "new", "can", "will", "like", "just", "all",
-    "high", "low", "very", "best", "good", "very", "give", "show", "some",
-}
-
-
-_ANIM_RE = re.compile(
-    r"\b(anim|animate|animation|animations|animforge|slash|punch|kick|walk|run|idle|emote|rig|r6|r15|motor6d|keyframe|keyframesequence|moveset|combo|swing|attack|dash|flip|jump)\b",
-    re.I,
-)
-
-_REASONING_PROFILES = {
-    "instant": {
-        "max_tokens": 2048,
-        "temperature": 0.40,
-        "effort": None,
-        "max_skills": 2,
-        "max_chars": 2400,
-        "blender_goal": "FAST crisp build (prefer blender_create_preset if matching any AAA blueprint).",
-    },
-    "low": {
-        "max_tokens": 3072,
-        "temperature": 0.32,
-        "effort": None,
-        "max_skills": 3,
-        "max_chars": 3400,
-        "blender_goal": "Clean beveled multi-part build with PBR colors (use blender_create_preset when matching).",
-    },
-    "medium": {
-        "max_tokens": 4096,
-        "temperature": 0.28,
-        "effort": "low",
-        "max_skills": 4,
-        "max_chars": 4800,
-        "blender_goal": "Detailed hero build (12+ beveled parts, PBR materials, emissive trims — prefer blender_create_preset for instant AAA quality).",
-    },
-    "high": {
-        "max_tokens": 6144,
-        "temperature": 0.22,
-        "effort": "medium",
-        "max_skills": 5,
-        "max_chars": 6800,
-        "blender_goal": "HIGH-POLY AAA BUILD (16-30+ named parts, Bevel + smooth shading, recessed panels, metallic & emissive trims — use blender_create_preset(detail='high') when matching!).",
-    },
-    "max": {
-        "max_tokens": 8192,
-        "temperature": 0.18,
-        "effort": "high",
-        "max_skills": 6,
-        "max_chars": 8800,
-        "blender_goal": "MASTER-TIER AAA SHOWCASE BUILD (20-35+ layered named parts, Bevel + smooth shading, rich PBR + glowing accents — use blender_create_preset(detail='max') when matching!).",
-    },
-}
-
-
-def _prompt_wants_animation(messages):
-    for m in reversed(messages or []):
-        if isinstance(m, dict) and m.get("role") == "user":
-            txt = str(m.get("content") or "")
-            return bool(_ANIM_RE.search(txt))
-    return False
-
-
-def _select_relevant_skills(user_text, skills_list, use_blender=False, max_skills=4, max_chars=4500):
-    """Route the top relevant enabled skill playbooks into the AI prompt."""
-    enabled = [s for s in (skills_list or []) if isinstance(s, dict) and s.get("enabled", True)]
-    if not enabled:
-        return "", []
-    low_u = str(user_text or "").lower()
-    wants_anim = bool(_ANIM_RE.search(low_u))
-    wants_high = any(k in low_u for k in ("high poly", "high-poly", "detailed", "aaa", "pro ", "master", "leaderboard", "trophy"))
-    tokens = {
-        tok for tok in re.findall(r"[a-z0-9]{3,}", low_u)
-        if tok not in _SKILL_STOPWORDS
-    }
-    scored = []
-    for s in enabled:
-        sid = str(s.get("id") or "")
-        name = str(s.get("name") or "")
-        tagline = str(s.get("tagline") or "")
-        cat = str(s.get("category") or "")
-        content = str(s.get("content") or "")
-        hay = f"{sid} {name} {tagline} {cat}".lower()
-        score = 0
-        if sid == "game-asset-vault":
-            if use_blender or any(k in low_u for k in ("asset", "model", "booth", "stand", "pet", "tree", "rock", "sign", "billboard", "portal", "pillar", "lamp", "prop", "map", "vault", "rbxl", "donate", "stone")):
-                score += 130
-        elif sid == "blender-3d-roblox-builds":
-            if use_blender:
-                score += 120
-            else:
-                continue
-        elif sid == "animforge" and wants_anim:
-            score += 120
-        elif sid == "roblox-studio-master" and (use_blender or wants_anim or wants_high):
-            score += 80
-        elif s.get("mode") == "always":
-            score += 6
-        for tok in tokens:
-            if tok in hay:
-                score += 14 if tok in sid.lower() or tok in name.lower() else 6
-            elif tok in content[:1200].lower():
-                score += 2
-        if use_blender and any(k in hay for k in ("blender", "3d", "mesh", "asset-pipeline", "world", "building")):
-            score += 8
-        if any(k in tokens for k in ("leaderboard", "gui", "hud", "menu", "ui")) and "ui" in hay:
-            score += 10
-        if score > 0 and content.strip():
-            scored.append((score, s))
-    scored.sort(key=lambda x: (-x[0], str(x[1].get("id") or "")))
-    chosen = []
-    seen_base = set()
-    for _, s in scored:
-        base = re.sub(r"^rsk-", "", str(s.get("id") or "").lower())
-        if base in seen_base:
-            continue
-        seen_base.add(base)
-        chosen.append(s)
-        if len(chosen) >= max_skills:
-            break
-    if not chosen and use_blender:
-        bl = [s for s in enabled if s.get("id") == "blender-3d-roblox-builds" and s.get("content")]
-        chosen = bl[:1]
-    blocks = []
-    used_ids = []
-    budget = max_chars
-    for s in chosen:
-        if budget < 300:
-            break
-        per_cap = min(budget, 1800 if s.get("id") == "blender-3d-roblox-builds" else 1100)
-        body = str(s.get("content") or "").strip()[:per_cap]
-        blocks.append(f"[Skill Playbook: {s.get('name') or s.get('id')}]\n{body}")
-        used_ids.append(str(s.get("id") or ""))
-        budget -= len(body)
-    return "\n\n".join(blocks), used_ids
-
-
-def _prompt_wants_3d_model(messages):
-    for m in reversed(messages or []):
-        if isinstance(m, dict) and m.get("role") == "user":
-            txt = str(m.get("content") or "")
-            return bool(_MODEL_3D_RE.search(txt))
-    return False
-
-
-# ── Token Usage Tracking & Token Saver (persistent token_usage.json) ────────
-_token_lock = threading.Lock()
-_TOKEN_USAGE_PATH = os.path.join(HERE, "token_usage.json")
-_DEFAULT_TOKEN_CONFIG = {
-    "tokenSaver": True,
-    "dailyLimit": 250000,
-    "weeklyLimit": 1500000,
-    "monthlyLimit": 5000000,
-    "enforceLimit": False,
-}
-
-
-def _estimate_tokens(text):
-    if not text:
-        return 0
-    return max(1, (len(str(text)) + 3) // 4)
-
-
-def _load_token_store():
-    try:
-        if os.path.isfile(_TOKEN_USAGE_PATH):
-            with open(_TOKEN_USAGE_PATH, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if isinstance(data, dict):
-                cfg = dict(_DEFAULT_TOKEN_CONFIG)
-                if isinstance(data.get("config"), dict):
-                    cfg.update(data["config"])
-                entries = data.get("entries") if isinstance(data.get("entries"), list) else []
-                return {"config": cfg, "entries": entries}
-    except Exception:
-        pass
-    return {"config": dict(_DEFAULT_TOKEN_CONFIG), "entries": []}
-
-
-def _save_token_store(store):
-    store["entries"] = (store.get("entries") or [])[-5000:]
-    tmp = _TOKEN_USAGE_PATH + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(store, f, indent=2)
-    os.replace(tmp, _TOKEN_USAGE_PATH)
-
-
-def _get_token_summary(store=None):
-    import datetime
-    if store is None:
-        with _token_lock:
-            store = _load_token_store()
-    cfg = dict(_DEFAULT_TOKEN_CONFIG)
-    cfg.update(store.get("config") or {})
-    entries = store.get("entries") or []
-    now_dt = datetime.datetime.now()
-    today_str = now_dt.strftime("%Y-%m-%d")
-    today_date = now_dt.date()
-
-    today_tokens = 0
-    week_tokens = 0
-    month_tokens = 0
-    saved_total = 0
-
-    daily_map = {}
-    monthly_map = {}
-    by_model = {}
-
-    for e in entries:
-        if not isinstance(e, dict):
-            continue
-        ds = str(e.get("date") or "")
-        tot = int(e.get("totalTokens") or 0)
-        pt = int(e.get("promptTokens") or 0)
-        ct = int(e.get("completionTokens") or 0)
-        sv = int(e.get("savedEstimate") or 0)
-        saved_total += sv
-        try:
-            ed = datetime.date.fromisoformat(ds)
-        except Exception:
-            ed = None
-        if ds == today_str:
-            today_tokens += tot
-        if ed is not None:
-            delta = (today_date - ed).days
-            if 0 <= delta < 7:
-                week_tokens += tot
-            if 0 <= delta < 30:
-                month_tokens += tot
-        if ds:
-            d_b = daily_map.setdefault(ds, {"tokens": 0, "saved": 0})
-            d_b["tokens"] += tot
-            d_b["saved"] += sv
-            ym = ds[:7]
-            m_b = monthly_map.setdefault(ym, {"tokens": 0, "saved": 0})
-            m_b["tokens"] += tot
-            m_b["saved"] += sv
-        prov = str(e.get("provider") or "unknown")
-        mdl = str(e.get("model") or "default")
-        mk = (prov, mdl)
-        mb = by_model.setdefault(mk, {
-            "provider": prov,
-            "model": mdl,
-            "requests": 0,
-            "promptTokens": 0,
-            "completionTokens": 0,
-            "totalTokens": 0,
-            "savedEstimate": 0,
-        })
-        mb["requests"] += 1
-        mb["promptTokens"] += pt
-        mb["completionTokens"] += ct
-        mb["totalTokens"] += tot
-        mb["savedEstimate"] += sv
-
-    daily_series = []
-    for i in range(13, -1, -1):
-        d = today_date - datetime.timedelta(days=i)
-        ds = d.isoformat()
-        b = daily_map.get(ds, {"tokens": 0, "saved": 0})
-        daily_series.append({"date": ds, "label": d.strftime("%b %d"), "tokens": b["tokens"], "saved": b["saved"]})
-
-    weekly_series = []
-    for w in range(7, -1, -1):
-        end_d = today_date - datetime.timedelta(days=w * 7)
-        start_d = end_d - datetime.timedelta(days=6)
-        w_tok = 0
-        w_sav = 0
-        for cur_i in range(7):
-            cds = (start_d + datetime.timedelta(days=cur_i)).isoformat()
-            cb = daily_map.get(cds)
-            if cb:
-                w_tok += cb["tokens"]
-                w_sav += cb["saved"]
-        weekly_series.append({
-            "label": f"{start_d.strftime('%b %d')}",
-            "date": start_d.isoformat(),
-            "tokens": w_tok,
-            "saved": w_sav,
-        })
-
-    monthly_series = []
-    cur_y, cur_m = today_date.year, today_date.month
-    for off in range(5, -1, -1):
-        m_total = (cur_y * 12 + (cur_m - 1)) - off
-        yy, mm = divmod(m_total, 12)
-        mm += 1
-        ym = f"{yy:04d}-{mm:02d}"
-        lbl = datetime.date(yy, mm, 1).strftime("%b %y")
-        mb = monthly_map.get(ym, {"tokens": 0, "saved": 0})
-        monthly_series.append({"month": ym, "label": lbl, "tokens": mb["tokens"], "saved": mb["saved"]})
-
-    model_rows = sorted(by_model.values(), key=lambda x: x["totalTokens"], reverse=True)
-    return {
-        "ok": True,
-        "config": cfg,
-        "today": today_tokens,
-        "week": week_tokens,
-        "month": month_tokens,
-        "savedTotal": saved_total,
-        "totalRequests": len(entries),
-        "dailySeries": daily_series,
-        "weeklySeries": weekly_series,
-        "monthlySeries": monthly_series,
-        "byModel": model_rows,
-    }
-
-
-def _record_token_usage(provider, model, prompt_tokens, completion_tokens, total_tokens=0, saved_estimate=0):
-    import datetime
-    pt = max(0, int(prompt_tokens or 0))
-    ct = max(0, int(completion_tokens or 0))
-    tt = max(0, int(total_tokens or (pt + ct)))
-    if tt == 0 and (pt or ct):
-        tt = pt + ct
-    sv = max(0, int(saved_estimate or 0))
-    with _token_lock:
-        store = _load_token_store()
-        store["entries"].append({
-            "ts": int(time.time()),
-            "date": datetime.datetime.now().strftime("%Y-%m-%d"),
-            "provider": str(provider or "unknown"),
-            "model": str(model or "default"),
-            "promptTokens": pt,
-            "completionTokens": ct,
-            "totalTokens": tt,
-            "savedEstimate": sv,
-        })
-        _save_token_store(store)
-        return _get_token_summary(store)
-
-
-def _trim_messages_for_token_saver(raw_msgs, enabled=True):
-    """Trim old turns & clip huge historical tool outputs. Returns (trimmed, saved_tokens_est)."""
-    if not enabled:
-        return list(raw_msgs), 0
-    raw_chars = sum(len(str(m.get("content") or "")) for m in raw_msgs if isinstance(m, dict))
-    # Keep last 10 messages (always preserve the latest user prompt)
-    trimmed = [dict(m) for m in raw_msgs[-10:] if isinstance(m, dict)]
-    for i, m in enumerate(trimmed):
-        if m.get("role") == "tool" and i < len(trimmed) - 1:
-            txt = str(m.get("content") or "")
-            if len(txt) > 2500:
-                m["content"] = txt[:1800] + "\n...[truncated for token savings]...\n" + txt[-500:]
-    new_chars = sum(len(str(m.get("content") or "")) for m in trimmed)
-    saved = max(0, (raw_chars - new_chars) // 4)
-    return trimmed, saved
-
-
-# ── Google Antigravity (`agy` CLI & MCP config) ─────────────────────────────
-_ANTIGRAVITY_MODELS = [
-    "Gemini Helium (High)",
-    "Gemini Helium (Medium)",
-    "Gemini Neon (High)",
-    "Gemini Carbon (High)",
-    "Gemini Hydrogen (High)",
-    "Orchestrator (Neon)",
-]
-
-
-def _find_agy_binary():
-    for name in ("agy", "agy.cmd", "agy.exe"):
-        found = shutil.which(name)
-        if found:
-            return found
-    home = os.path.expanduser("~")
-    local = os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local")
-    appdata = os.environ.get("APPDATA") or os.path.join(home, "AppData", "Roaming")
-    candidates = [
-        os.path.join(local, "agy", "bin", "agy.exe"),
-        os.path.join(local, "agy", "bin", "agy.cmd"),
-        os.path.join(home, ".agy", "bin", "agy.exe"),
-        os.path.join(home, ".agy", "bin", "agy"),
-        os.path.join(local, "Programs", "Antigravity", "agy.exe"),
-        os.path.join(local, "Programs", "Antigravity", "resources", "bin", "agy.exe"),
-        os.path.join(home, ".local", "bin", "agy.exe"),
-        os.path.join(home, ".local", "bin", "agy"),
-        os.path.join(appdata, "npm", "agy.cmd"),
-        os.path.join(home, ".gemini", "antigravity", "bin", "agy.exe"),
-        os.path.join(home, ".gemini", "antigravity", "bin", "agy"),
-        "/opt/homebrew/bin/agy",
-        "/usr/local/bin/agy",
-        "/Applications/Antigravity.app/Contents/MacOS/agy",
-        "/Applications/Antigravity.app/Contents/Resources/bin/agy",
-    ]
-    for c in candidates:
-        if os.path.isfile(c):
-            return c
-    return None
-
-
-def _map_antigravity_cli_flags(model_name):
-    trimmed = str(model_name or "").strip()
-    if not trimmed:
-        return None, None
-    low = trimmed.lower()
-    mapping = {
-        "gemini helium (high)": ("gemini-helium", "high"),
-        "gemini helium (medium)": ("gemini-helium", "medium"),
-        "gemini helium (low)": ("gemini-helium", "low"),
-        "gemini neon (high)": ("gemini-4-neon", "high"),
-        "gemini carbon (high)": ("gemini-4-carbon", "high"),
-        "gemini hydrogen (high)": ("gemini-4-hydrogen", "high"),
-    }
-    if low in mapping:
-        return mapping[low]
-    if "orchestrator" in low:
-        return None, None
-    if " " not in trimmed and "(" not in trimmed and ")" not in trimmed:
-        return trimmed, None
-    return None, None
-
-
-def _agy_install_command():
-    return (
-        "irm https://antigravity.google/cli/install.ps1 | iex"
-        if os.name == "nt"
-        else "curl -fsSL https://antigravity.google/cli/install.sh | bash"
-    )
-
-
-def _resolve_gemini_fallback_key(explicit_key=""):
-    ek = str(explicit_key or "").strip()
-    if ek:
-        return ek
-    cfg_path = os.path.join(HERE, "chat_config.json")
-    if os.path.isfile(cfg_path):
-        try:
-            with open(cfg_path, "r", encoding="utf-8") as f:
-                cfg = json.load(f) or {}
-            for p in (cfg.get("profiles") or []):
-                if not isinstance(p, dict):
-                    continue
-                if str(p.get("kind") or "").strip().lower() in ("gemini", "google"):
-                    ak = str(p.get("apiKey") or "").strip()
-                    if ak:
-                        return ak
-        except Exception:
-            pass
-    for env_name in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
-        val = str(os.environ.get(env_name) or "").strip()
-        if val:
-            return val
-    return ""
-
-
-def _antigravity_mcp_config_path():
-    return os.path.join(os.path.expanduser("~"), ".gemini", "antigravity", "mcp_config.json")
-
-
-def _get_antigravity_status():
-    bin_path = _find_agy_binary()
-    cfg_path = _antigravity_mcp_config_path()
-    configured = False
-    if os.path.isfile(cfg_path):
-        try:
-            with open(cfg_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            srvs = (data or {}).get("mcpServers") or {}
-            configured = bool("zeroscript-blender" in srvs or "zeroscript-roblox" in srvs)
-        except Exception:
-            configured = False
-    return {
-        "ok": True,
-        "installed": bool(bin_path),
-        "binaryPath": bin_path or "",
-        "mcpConfigured": configured,
-        "mcpConfigPath": cfg_path,
-        "hasGeminiKey": bool(_resolve_gemini_fallback_key("")),
-        "installCommand": _agy_install_command(),
-        "models": list(_ANTIGRAVITY_MODELS),
-    }
-
-
-def _install_antigravity_mcp():
-    cfg_path = _antigravity_mcp_config_path()
-    os.makedirs(os.path.dirname(cfg_path), exist_ok=True)
-    data = {}
-    if os.path.isfile(cfg_path):
-        try:
-            with open(cfg_path, "r", encoding="utf-8") as f:
-                loaded = json.load(f)
-            if isinstance(loaded, dict):
-                data = loaded
-        except Exception:
-            data = {}
-    servers = data.setdefault("mcpServers", {})
-    if not isinstance(servers, dict):
-        servers = {}
-        data["mcpServers"] = servers
-    py_exe = sys.executable or "python"
-    blender_script = os.path.join(HERE, "blender_mcp.py")
-    servers["zeroscript-blender"] = {
-        "command": py_exe,
-        "args": [blender_script],
-    }
-    bridge_script = os.path.join(HERE, "bridge.py")
-    if os.path.isfile(bridge_script):
-        servers["zeroscript-roblox"] = {
-            "command": py_exe,
-            "args": [bridge_script],
-        }
-    tmp = cfg_path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-    os.replace(tmp, cfg_path)
-    return _get_antigravity_status()
-
-
-def _parse_agy_json_error(rc, out, err):
-    try:
-        parsed = json.loads(out)
-        if isinstance(parsed, dict):
-            if str(parsed.get("status") or "").lower() == "error" or str(parsed.get("error") or "").strip():
-                return str(parsed.get("error") or err or "unknown error").strip()
-    except Exception:
-        pass
-    if rc != 0 and not out:
-        return err or f"exit code {rc}"
-    return None
-
-
-def _run_antigravity_turn(prompt_text, model_name, gemini_api_key="", max_tokens=2048):
-    agy_bin = _find_agy_binary()
-    if agy_bin:
-        cli_model, cli_effort = _map_antigravity_cli_flags(model_name)
-        def _exec(m, ef):
-            cmd = [agy_bin, "-p", prompt_text, "--output-format", "json"]
-            if m:
-                cmd.extend(["--model", m])
-            if ef:
-                cmd.extend(["--effort", ef])
-            kw = {
-                "capture_output": True,
-                "text": True,
-                "timeout": 120,
-                "encoding": "utf-8",
-                "errors": "replace",
-            }
-            if os.name == "nt":
-                kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            return subprocess.run(cmd, **kw)
-        proc = _exec(cli_model, cli_effort)
-        out = (proc.stdout or "").strip()
-        err = (proc.stderr or "").strip()
-        err_msg = _parse_agy_json_error(proc.returncode, out, err)
-        if err_msg and cli_model and any(k in err_msg.lower() for k in ("model", "invalid", "unknown", "unavailable", "plan")):
-            proc = _exec(None, None)
-            out = (proc.stdout or "").strip()
-            err = (proc.stderr or "").strip()
-            err_msg = _parse_agy_json_error(proc.returncode, out, err)
-        if err_msg:
-            if any(k in err_msg.lower() for k in ("auth", "sign in", "login", "credential")):
-                return {"ok": False, "error": "Antigravity CLI needs sign-in. Open a terminal, run `agy`, sign in with Google once, then retry."}
-            return {"ok": False, "error": f"Antigravity CLI error: {err_msg}"}
-        text_out = out
-        usage = {}
-        try:
-            parsed = json.loads(out)
-            if isinstance(parsed, dict):
-                text_out = str(
-                    parsed.get("result")
-                    or parsed.get("response")
-                    or parsed.get("text")
-                    or parsed.get("content")
-                    or parsed.get("message")
-                    or out
-                )
-                u = parsed.get("usage")
-                if isinstance(u, dict):
-                    pt = int(u.get("prompt_tokens") or u.get("input_tokens") or 0)
-                    ct = int(u.get("completion_tokens") or u.get("output_tokens") or 0)
-                    usage = {"prompt_tokens": pt, "completion_tokens": ct, "total_tokens": int(u.get("total_tokens") or (pt + ct))}
-        except Exception:
-            pass
-        if not usage:
-            pt = _estimate_tokens(prompt_text)
-            ct = _estimate_tokens(text_out)
-            usage = {"prompt_tokens": pt, "completion_tokens": ct, "total_tokens": pt + ct}
-        clean_text, fb_calls = macos_extras._extract_fallback_commands(text_out)
-        return {
-            "ok": True,
-            "content": clean_text,
-            "toolCalls": fb_calls,
-            "model": model_name or "Gemini Helium (High)",
-            "usage": usage,
-        }
-    resolved_key = _resolve_gemini_fallback_key(gemini_api_key)
-    if resolved_key:
-        gem_model = "gemini-2.5-pro" if any(k in (model_name or "").lower() for k in ("neon", "carbon", "orchestrator")) else "gemini-2.5-flash"
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{gem_model}:generateContent"
-        payload = {
-            "contents": [{"role": "user", "parts": [{"text": prompt_text}]}],
-            "generationConfig": {"maxOutputTokens": int(max_tokens or 2048)},
-        }
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json", "x-goog-api-key": resolved_key},
-        )
-        with urllib.request.urlopen(req, timeout=90) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="replace"))
-        parts = (((data.get("candidates") or [{}])[0]).get("content") or {}).get("parts") or []
-        raw_text = "\n".join(str(p.get("text") or "") for p in parts if isinstance(p, dict) and p.get("text"))
-        meta = data.get("usageMetadata") or {}
-        pt = int(meta.get("promptTokenCount") or _estimate_tokens(prompt_text))
-        ct = int(meta.get("candidatesTokenCount") or _estimate_tokens(raw_text))
-        clean_text, fb_calls = macos_extras._extract_fallback_commands(raw_text)
-        return {
-            "ok": True,
-            "content": clean_text,
-            "toolCalls": fb_calls,
-            "model": gem_model,
-            "usage": {"prompt_tokens": pt, "completion_tokens": ct, "total_tokens": int(meta.get("totalTokenCount") or (pt + ct))},
-        }
-    install_cmd = _agy_install_command()
-    shell_name = "PowerShell" if os.name == "nt" else "your terminal"
-    return {
-        "ok": False,
-        "error": (
-            f"Antigravity CLI (agy) isn't installed yet (the Antigravity Desktop App does not include the standalone agy CLI).\n\n"
-            f"3 quick ways to fix:\n"
-            f"1. Instant (zero setup): Click the model pill below and switch to ZeroScript · Free Auto — works with Roblox Studio & Blender immediately.\n"
-            f"2. Use Antigravity CLI: Run `{install_cmd}` in {shell_name}, run `agy` once to sign in with Google, then retry.\n"
-            f"3. Use a free Gemini API key: Click ✎ below, pick Google Gemini, paste your key from aistudio.google.com, and Save."
-        ),
-    }
-
-
-def _blender_live_summary():
-    st = blender_mcp._read_live_state()
-    return {
-        "status": st.get("status") or "idle",
-        "step": st.get("step") or "",
-        "preset": st.get("preset") or "",
-        "updatedAt": st.get("updatedAt") or 0,
-        "triangles": st.get("triangles") or 0,
     }
 
 
@@ -987,7 +524,6 @@ def _build_status_payload(force_probe=False):
         "presets": skills_manager.list_presets(),
         "starterPrompts": skills_manager.BUILTIN_STARTER_PROMPTS,
         "activityStats": bridge.get_activity().get("stats", {}),
-        "blenderLive": _blender_live_summary(),
         "toolkit": {
             "gates": len(zeroscript_kit.GATES),
             "modules": len(zeroscript_kit.list_modules()),
@@ -1079,6 +615,9 @@ def _open_folder(which):
         "blender": blender_mcp.EXPORTS_DIR,
         "vault": asset_vault.GAME_ASSETS_DIR,
         "game_assets": asset_vault.GAME_ASSETS_DIR,
+        "sculta": sculta_engine.EXPORTS_DIR,
+        "animations": animation_engine.EXPORTS_DIR,
+        "sessions": ai_router.SESSIONS_DIR,
         "root": HERE,
     }
     target = mapping.get(which)
@@ -1136,7 +675,7 @@ class AppHandler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or "0")
         except ValueError:
             length = 0
-        if length <= 0 or length > 2 * 1024 * 1024:
+        if length <= 0 or length > 16 * 1024 * 1024:
             return {}
         raw = self.rfile.read(length)
         try:
@@ -1171,14 +710,19 @@ class AppHandler(BaseHTTPRequestHandler):
             return self._serve_file(os.path.join(UI_DIR, "index.html"))
         if path == "/styles.css":
             return self._serve_file(os.path.join(UI_DIR, "styles.css"))
-        ui_assets = {"/workspace.js": "workspace.js", "/workspace.css": "workspace.css",
-                     "/logos.js": "logos.js",
-                     "/brand.png": "brand.png", "/ui-font.woff2": "ui-font.woff2",
-                     "/doomsday-background.webp": "doomsday-background.webp",
-                     "/tour.js": "tour.js", "/tour.css": "tour.css",
-                     "/prompt-search.js": "prompt-search.js", "/prompt-search.css": "prompt-search.css"}
+        ui_assets = {"/logos.js": "logos.js",
+                     "/sculta-studio.js": "sculta-studio.js",
+                     "/animation-studio.js": "animation-studio.js",
+                     "/brand.png": "brand.png", "/brand.svg": "brand.svg",
+                     "/ui-font.woff2": "ui-font.woff2",
+                     "/doomsday-background.webp": "doomsday-background.webp"}
         if path in ui_assets:
             return self._serve_file(os.path.join(UI_DIR, ui_assets[path]))
+        if path.startswith("/exports/sculta/") or path.startswith("/exports/animations/"):
+            rel = path.lstrip("/")
+            if ".." in rel:
+                return self._send_json(400, {"ok": False, "error": "invalid path"})
+            return self._serve_file(os.path.join(HERE, *rel.split("/")))
         if path == "/app.js":
             return self._serve_file(os.path.join(UI_DIR, "app.js"))
         if path == "/vfx.js":
@@ -1200,29 +744,44 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/blender/status":
             return self._send_json(200, blender_mcp.get_status())
 
-        if path == "/api/blender/live":
-            return self._send_json(200, blender_mcp.get_live_state())
+        if path == "/api/blender/install/status":
+            fn = getattr(blender_mcp, "get_install_state", None)
+            return self._send_json(200, fn() if callable(fn) else blender_mcp.get_status())
 
         if path == "/api/vault/status":
             return self._send_json(200, asset_vault.list_packs())
 
-        if path == "/api/blender/install/status":
-            return self._send_json(200, blender_mcp.get_install_state())
+        if path == "/api/sculta/status":
+            return self._send_json(200, sculta_engine.get_sculta_status())
 
-        if path == "/api/antigravity/status":
-            return self._send_json(200, _get_antigravity_status())
+        if path == "/api/sculta/templates":
+            return self._send_json(200, {"ok": True, "templates": sculta_engine.list_templates()})
 
-        if path == "/api/tokens/usage":
-            return self._send_json(200, _get_token_summary())
+        if path == "/api/anim/presets":
+            return self._send_json(200, {"ok": True, "presets": animation_engine.list_presets(), "rigs": animation_engine.list_rig_schemas()})
+
+        if path == "/api/anim/clips":
+            return self._send_json(200, {"ok": True, "clips": animation_engine.list_clips()})
+
+        if path == "/api/chat/providers":
+            return self._send_json(200, ai_router.get_providers_payload())
+
+        if path == "/api/chat/sessions":
+            return self._send_json(200, ai_router.handle_sessions_action({"action": "list"}))
+
+        if path == "/api/chat/checkpoints":
+            with _CHECKPOINTS_LOCK:
+                rows = [{k: v for k, v in c.items() if k != "code"} for c in _CHECKPOINTS]
+            return self._send_json(200, {"ok": True, "checkpoints": rows, "todos": _LATEST_TODOS})
+
+        if path == "/api/audiolab/synth/presets":
+            return self._send_json(200, {"ok": True, "presets": audiolab_synth.list_presets()})
+
+        if path == "/api/swarm/status":
+            return self._send_json(200, swarm_engine.get_status())
 
         if path == "/api/settings":
             return self._send_json(200, {"ok": True, "settings": skills_manager.load_settings()})
-
-        if path == "/api/chat/profiles":
-            try:
-                return self._send_json(200, macos_extras.handle_chat_profiles(HERE, {"action": "get"}))
-            except Exception as e:
-                return self._send_json(400, {"ok": False, "error": str(e)})
 
         if path == "/api/activity":
             return self._send_json(200, {"ok": True, **bridge.get_activity()})
@@ -1255,28 +814,15 @@ class AppHandler(BaseHTTPRequestHandler):
             return self._serve_file(os.path.join(HERE, "ui_icons", *rel.split("/")))
 
         if path == "/api/updater/check":
-            try:
-                req = urllib.request.Request(
-                    "https://api.github.com/repos/developsfrosty-byte/ZeroScript-Free/releases/latest",
-                    headers={"Accept": "application/vnd.github+json", "User-Agent": "ZeroScript-Updater/2.0"},
-                )
-                with urllib.request.urlopen(req, timeout=8) as resp:
-                    rel = json.loads(resp.read().decode("utf-8", errors="replace"))
-                tag = str(rel.get("tag_name") or "")
-                cur = "2.3.1"
-                def _sv(v):
-                    p = v.lstrip("vV").split("-", 1)[0].split(".")
-                    return tuple(int(x) if x.isdigit() else 0 for x in (p + ["0", "0", "0"])[:3])
-                return self._send_json(200, {
-                    "ok": True,
-                    "currentVersion": cur,
-                    "latestVersion": tag,
-                    "updateAvailable": bool(tag) and _sv(tag) > _sv(cur),
-                    "releaseName": rel.get("name") or tag,
-                    "htmlUrl": rel.get("html_url") or "https://github.com/developsfrosty-byte/ZeroScript-Free/releases",
-                })
-            except Exception as exc:
-                return self._send_json(200, {"ok": False, "currentVersion": "2.3.1", "updateAvailable": False, "error": str(exc)})
+            # Self-contained v3.0 build: never auto-overwrite local modifications.
+            return self._send_json(200, {
+                "ok": True,
+                "currentVersion": APP_VERSION,
+                "latestVersion": APP_VERSION,
+                "updateAvailable": False,
+                "releaseName": f"ZeroScript Code v{APP_VERSION} (Opus 5.6 & Fable 5.2 Edition)",
+                "htmlUrl": "",
+            })
 
         if path == "/api/toolkit/summary":
             sg = zeroscript_kit.get_style_guide()
@@ -1469,6 +1015,25 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/blender/status":
             return self._send_json(200, blender_mcp.get_status(body.get("path")))
 
+        if path == "/api/blender/install/status":
+            fn = getattr(blender_mcp, "get_install_state", None)
+            return self._send_json(200, fn() if callable(fn) else blender_mcp.get_status())
+
+        if path == "/api/vault/status":
+            return self._send_json(200, asset_vault.list_packs())
+
+        if path == "/api/vault/search":
+            return self._send_json(200, asset_vault.search_assets(body.get("query", ""), body.get("pack"), body.get("limit", 48)))
+
+        if path == "/api/vault/reindex":
+            try:
+                return self._send_json(200, asset_vault.rebuild_catalog())
+            except Exception as e:
+                return self._send_json(500, {"ok": False, "error": str(e)})
+
+        if path == "/api/vault/insert":
+            return self._send_json(200, _dispatch_unified_tool("vault_insert_asset", body))
+
         if path == "/api/blender/set_path":
             raw_path = str(body.get("path") or "").strip().strip('"')
             if raw_path and not os.path.isfile(raw_path):
@@ -1483,139 +1048,6 @@ class AppHandler(BaseHTTPRequestHandler):
                 fmt=str(body.get("format") or "glb"),
             )
             return self._send_json(200 if res.get("ok") else 400, res)
-
-        if path == "/api/blender/live":
-            return self._send_json(200, blender_mcp.get_live_state())
-
-        if path == "/api/vault/status":
-            return self._send_json(200, asset_vault.list_packs())
-
-        if path == "/api/blender/install/status":
-            return self._send_json(200, blender_mcp.get_install_state())
-
-        if path == "/api/antigravity/status":
-            return self._send_json(200, _get_antigravity_status())
-
-        if path == "/api/tokens/usage":
-            return self._send_json(200, _get_token_summary())
-
-        if path == "/api/blender/live/clear":
-            return self._send_json(200, blender_mcp.clear_live_state())
-
-        if path == "/api/vault/search":
-            return self._send_json(200, asset_vault.search_assets(body.get("query", ""), body.get("pack"), body.get("limit", 48)))
-
-        if path == "/api/vault/reindex":
-            try:
-                return self._send_json(200, asset_vault.rebuild_catalog())
-            except Exception as e:
-                return self._send_json(500, {"ok": False, "error": str(e)})
-
-        if path == "/api/vault/insert":
-            try:
-                info = asset_vault.build_insert_luau(str(body.get("asset_id") or ""), body.get("name"))
-                if not info.get("ok"):
-                    return self._send_json(200, info)
-                if getattr(bridge, "mgr", None):
-                    exec_args = {"code": info["luau"]}
-                    try:
-                        ok_s, s_raw = bridge.mgr.call_tool("list_roblox_studios", {})
-                        if ok_s:
-                            s_obj = json.loads(s_raw) if isinstance(s_raw, str) else s_raw
-                            studios = (s_obj or {}).get("studios") or []
-                            if studios and studios[0].get("id"):
-                                exec_args = {"studio_id": str(studios[0]["id"]), "datamodel_type": "Edit", "code": info["luau"]}
-                    except Exception:
-                        pass
-                    ok_call, res_call = bridge.mgr.call_tool("execute_luau", exec_args)
-                    return self._send_json(200, {
-                        "ok": bool(ok_call),
-                        "assetId": info["assetId"],
-                        "name": info["name"],
-                        "pack": info["pack"],
-                        "partCount": info["partCount"],
-                        "meshCount": info["meshCount"],
-                        "result": str(res_call)[:400],
-                        "error": "" if ok_call else (str(res_call)[:300] or "Open a place in Roblox Studio first."),
-                    })
-                return self._send_json(200, {"ok": False, "error": "Open Roblox Studio first to insert this asset."})
-            except Exception as e:
-                return self._send_json(500, {"ok": False, "error": str(e)})
-
-        if path == "/api/blender/push_studio":
-            try:
-                info = blender_mcp.get_live_push_luau(body.get("modelName"))
-                if not info.get("ok"):
-                    return self._send_json(200, info)
-                if getattr(bridge, "mgr", None):
-                    exec_args = {"code": info["luau"]}
-                    try:
-                        ok_s, s_raw = bridge.mgr.call_tool("list_roblox_studios", {})
-                        if ok_s:
-                            s_obj = json.loads(s_raw) if isinstance(s_raw, str) else s_raw
-                            studios = (s_obj or {}).get("studios") or []
-                            if studios and studios[0].get("id"):
-                                exec_args = {
-                                    "studio_id": str(studios[0]["id"]),
-                                    "datamodel_type": "Edit",
-                                    "code": info["luau"],
-                                }
-                    except Exception:
-                        pass
-                    ok_call, res_call = bridge.mgr.call_tool("execute_luau", exec_args)
-                    return self._send_json(200, {
-                        "ok": bool(ok_call),
-                        "modelName": info["modelName"],
-                        "partCount": info["partCount"],
-                        "triangles": info["triangles"],
-                        "exportPath": info["exportPath"],
-                        "result": str(res_call)[:600],
-                        "error": "" if ok_call else (str(res_call)[:300] or "Open a place in Roblox Studio first."),
-                    })
-                return self._send_json(200, {"ok": False, "error": "Open Roblox Studio first so ZeroScript can push the model.", "luau": info["luau"]})
-            except Exception as e:
-                return self._send_json(500, {"ok": False, "error": str(e)})
-
-        if path == "/api/blender/install":
-            try:
-                return self._send_json(200, blender_mcp.install_portable_blender(blocking=False))
-            except Exception as e:
-                return self._send_json(500, {"ok": False, "error": str(e)})
-
-        if path == "/api/antigravity/install-mcp":
-            try:
-                return self._send_json(200, _install_antigravity_mcp())
-            except Exception as e:
-                return self._send_json(500, {"ok": False, "error": str(e)})
-
-        if path == "/api/tokens/config":
-            try:
-                with _token_lock:
-                    store = _load_token_store()
-                    cfg = store["config"]
-                    for k in ("tokenSaver", "enforceLimit"):
-                        if k in body:
-                            cfg[k] = bool(body[k])
-                    for k in ("dailyLimit", "weeklyLimit", "monthlyLimit"):
-                        if k in body:
-                            try:
-                                cfg[k] = max(1000, int(body[k]))
-                            except Exception:
-                                pass
-                    _save_token_store(store)
-                    return self._send_json(200, _get_token_summary(store))
-            except Exception as e:
-                return self._send_json(400, {"ok": False, "error": str(e)})
-
-        if path == "/api/tokens/reset":
-            try:
-                with _token_lock:
-                    store = _load_token_store()
-                    store["entries"] = []
-                    _save_token_store(store)
-                    return self._send_json(200, _get_token_summary(store))
-            except Exception as e:
-                return self._send_json(400, {"ok": False, "error": str(e)})
 
         if path == "/api/icons/data":
             import base64
@@ -1681,428 +1113,216 @@ class AppHandler(BaseHTTPRequestHandler):
 
         if path == "/api/chat/profiles":
             try:
-                return self._send_json(200, macos_extras.handle_chat_profiles(HERE, body))
+                return self._send_json(200, ai_router.handle_providers_action(body))
+            except Exception as e:
+                return self._send_json(400, {"ok": False, "error": str(e)})
+
+        if path == "/api/chat/providers":
+            try:
+                return self._send_json(200, ai_router.handle_providers_action(body))
+            except Exception as e:
+                return self._send_json(400, {"ok": False, "error": str(e)})
+
+        if path == "/api/chat/sessions":
+            try:
+                return self._send_json(200, ai_router.handle_sessions_action(body))
             except Exception as e:
                 return self._send_json(400, {"ok": False, "error": str(e)})
 
         if path == "/api/chat/models":
             try:
-                return self._send_json(200, macos_extras.fetch_models(HERE, body))
+                return self._send_json(200, ai_router.discover_models(body))
             except Exception as e:
                 return self._send_json(400, {"ok": False, "error": str(e)})
 
         if path == "/api/chat/turn":
             try:
                 with _studio_lock:
-                    st = {"place": _studio_cache["place"], "app": _studio_cache["app"]}
-                settings_obj = skills_manager.load_settings()
-                tok_summary = _get_token_summary()
-                tok_cfg = tok_summary.get("config") or _DEFAULT_TOKEN_CONFIG
-                token_saver = bool(tok_cfg.get("tokenSaver", True))
-                if tok_cfg.get("enforceLimit") and int(tok_summary.get("today") or 0) >= int(tok_cfg.get("dailyLimit") or 250000):
-                    return self._send_json(200, {
-                        "ok": False,
-                        "error": f"Daily token limit reached ({tok_summary['today']:,} / {tok_cfg['dailyLimit']:,}). Adjust your limit in the Token Usage tab.",
-                        "tokenSummary": tok_summary,
-                    })
-                pid = str(body.get("profileId") or "zeroscript-free")
-                kind = str(body.get("kind") or "").lower()
-                base_url = str(body.get("baseUrl") or "").strip()
-                if pid not in ("zeroscript-free", "antigravity"):
-                    try:
-                        chat_cfg_path = os.path.join(HERE, "chat_config.json")
-                        if os.path.isfile(chat_cfg_path):
-                            with open(chat_cfg_path, "r", encoding="utf-8") as cf:
-                                chat_cfg = json.load(cf) or {}
-                            saved_prof = next(
-                                (p for p in (chat_cfg.get("profiles") or []) if isinstance(p, dict) and p.get("id") == pid),
-                                None,
-                            )
-                            if saved_prof:
-                                if not base_url:
-                                    base_url = str(saved_prof.get("baseUrl") or "").strip()
-                                if not kind:
-                                    kind = str(saved_prof.get("kind") or "openai").strip().lower()
-                                if not body.get("apiKey"):
-                                    body = dict(body)
-                                    body["apiKey"] = str(saved_prof.get("apiKey") or "").strip()
-                                if not body.get("model") and saved_prof.get("defaultModel"):
-                                    body = dict(body)
-                                    body["model"] = str(saved_prof.get("defaultModel")).strip()
-                    except Exception:
-                        pass
-                raw_msgs = [m for m in (body.get("messages") or []) if isinstance(m, dict)]
-                trimmed_msgs, saved_est = _trim_messages_for_token_saver(raw_msgs, token_saver)
-                concise_note = " Be concise. Avoid repeating unchanged code; use minimal targeted edits and brief explanations." if token_saver else ""
-
-                if pid == "antigravity" or kind == "antigravity":
-                    req_model = str(body.get("model") or "Gemini Helium (High)").strip()
-                    has_images = any(bool(m.get("images")) for m in trimmed_msgs)
-                    use_blender = bool(body.get("useBlender") or body.get("useSculta")) or has_images or _prompt_wants_3d_model(trimmed_msgs)
-                    b_note = (
-                        " MANDATORY BUILT-IN BLENDER 3D MODE: Use blender_create_preset / blender_create_primitive / blender_run_python / blender_export_mesh."
-                        if use_blender else ""
-                    )
-                    prompt_lines = [
-                        f"You are ZeroScript powered by Google Antigravity. Roblox Studio connected: {bool(st.get('place'))}.{concise_note}{b_note}",
-                        "To run Luau in Studio emit ###LUA###\\n...\\n###END_LUA###. To invoke a Studio or Blender tool emit {\"command\":\"tool_name\",\"params\":{...}}.",
-                    ]
-                    if settings_obj.get("globalPrompt"):
-                        prompt_lines.append(str(settings_obj.get("globalPrompt")))
-                    for m in trimmed_msgs:
-                        r_lbl = str(m.get("role") or "user").upper()
-                        prompt_lines.append(f"[{r_lbl}]: {str(m.get('content') or '')}")
-                    full_p = "\n\n".join(prompt_lines)
-                    ag_key = _resolve_gemini_fallback_key(str(body.get("apiKey") or ""))
-                    ag_res = _run_antigravity_turn(full_p, req_model, ag_key, 2048 if token_saver else 4096)
-                    if ag_res.get("ok"):
-                        u = ag_res.get("usage") or {}
-                        ag_res["tokenSummary"] = _record_token_usage(
-                            "antigravity",
-                            ag_res.get("model") or req_model,
-                            u.get("prompt_tokens") or 0,
-                            u.get("completion_tokens") or 0,
-                            u.get("total_tokens") or 0,
-                            saved_est,
-                        )
-                    else:
-                        ag_res["tokenSummary"] = tok_summary
-                    return self._send_json(200, ag_res)
-
-                if pid == "zeroscript-free" or not base_url:
-                    tools_list = list(bridge.mgr.list_tools()) if getattr(bridge, "mgr", None) else []
-                    existing_names = {str(t.get("name", "")) for t in tools_list}
-                    for bt in blender_mcp.TOOLS:
-                        if bt.get("name") not in existing_names:
-                            bc = dict(bt)
-                            bc["server"] = "blender"
-                            tools_list.append(bc)
-                    for vt in asset_vault.TOOLS:
-                        if vt.get("name") not in existing_names:
-                            vc = dict(vt)
-                            vc["server"] = "vault"
-                            tools_list.append(vc)
-                    def _tool_rank(t):
-                        nm = str(t.get("name", "")).lower()
-                        if nm in ("vault_search_assets", "vault_insert_asset"):
-                            return -4
-                        if nm == "blender_create_preset":
-                            return -3
-                        if nm == "blender_run_python":
-                            return -2
-                        if nm == "vault_list_packs":
-                            return -1
-                        if nm in ("blender_create_preset", "blender_create_primitive", "blender_export_mesh", "blender_inspect_blend", "blender_status"):
-                            return -1
-                        if nm.startswith("blender_"):
-                            return 0
-                        if nm in ("execute_luau", "multi_edit", "search_game_tree", "inspect_instance", "script_read", "script_search", "script_grep", "get_console_output", "screen_capture", "start_stop_play", "list_place"):
-                            return 1
-                        return 2
-                    tools_list = sorted(tools_list, key=_tool_rank)
-                    if token_saver and len(tools_list) > 24:
-                        saved_est += max(0, (len(tools_list) - 24) * 55)
-                    raw_msgs = trimmed_msgs
-                    has_images = any(bool(m.get("images")) for m in raw_msgs)
-                    use_blender = bool(body.get("useBlender") or body.get("useSculta")) or has_images or _prompt_wants_3d_model(raw_msgs)
-                    has_blender_result = any(
-                        m.get("role") == "tool" and (
-                            str(m.get("name") or "").startswith("blender_")
-                            or str(m.get("name") or "") in ("vault_insert_asset", "vault_search_assets")
-                        )
-                        for m in raw_msgs
-                    )
-                    last_user_text = next(
-                        (str(m.get("content") or "") for m in reversed(raw_msgs) if m.get("role") == "user"),
-                        "",
-                    )
-                    r_lvl = str(body.get("reasoningLevel") or settings_obj.get("reasoningLevel") or "medium").lower()
-                    rp = _REASONING_PROFILES.get(r_lvl) or _REASONING_PROFILES["medium"]
-                    wants_anim = _prompt_wants_animation(raw_msgs)
-                    all_skills_full = skills_manager.list_skills(include_content=True)
-                    routed_text, routed_ids = _select_relevant_skills(last_user_text, all_skills_full, use_blender=use_blender, max_skills=rp["max_skills"], max_chars=rp["max_chars"])
-                    mode = str(body.get("mode") or "agent").strip().lower()
-                    skill_note = f" Routed active playbooks: {', '.join(routed_ids)}." if routed_ids else ""
-                    plan_note = " PLAN MODE: Outline a concise, step-by-step plan first and avoid destructive edits until asked to execute." if mode == "plan" else ""
-                    anim_note = (
-                        " MANDATORY ANIMFORGE ANIMATION MODE: Follow the `animforge` & `roblox-studio-master` playbooks strictly — build complete R6/R15 KeyframeSequence/Motor6D animations with anticipation, follow-through, synced VFX (trails/sparks/shockwave/camera shake), and sound hooks."
-                        if wants_anim else ""
-                    )
-                    blender_note = (
-                        f"GAME ASSET VAULT FIRST: ZeroScript has 505 real high-poly Models & 7,830 real MeshParts installed from the user's game files (+1_stone_skipping.rbxl, Please_Donate_Fully_Scripted.rbxl). "
-                        f"BEFORE building any booth, stand, pet, tree, rock, sign, billboard, pillar, portal, lamp, or prop, ALWAYS call `vault_search_assets(query=...)` first and `vault_insert_asset(asset_id=...)` if a real match exists! "
-                        f"Only use `blender_create_preset` / `blender_run_python` for custom assets NOT in the vault (e.g., gun, sniper, car, sword, custom leaderboard). "
-                        f"MANDATORY BUILT-IN BLENDER 4.2 LTS MODE: Real headless Blender 4.2 LTS is installed inside ZeroScript (`runtime/blender/blender.exe`). "
-                        f"REASONING QUALITY TARGET ({r_lvl.upper()}): {rp['blender_goal']} "
-                        f"FASTEST AAA PATH: If the user wants a gun/rifle/ak/m4/blaster, pistol/handgun, sniper, leaderboard, car/supercar, chest, portal, throne, trophy, sword/katana, crate, wall, pillar, or turret, "
-                        f"call `blender_create_preset(preset='<name>', detail='{r_lvl if r_lvl in ('low','medium','high','max') else 'high'}', format='glb')` FIRST — it builds a 20-35+ part beveled PBR model in ~2 seconds! "
-                        f"For any OTHER custom object, call `blender_run_python` using the pre-imported Blender 4.2 helpers (`make_mat`, `add_box`, `add_cyl`, `add_sphere`, `add_cone`, `add_torus`) and `export_filename=\"<slug>.glb\"`. "
-                        f"NEVER use deprecated `mesh.use_auto_smooth`, `inputs['Specular']`, or `inputs['Emission']`. Finished models auto-stream to Live 3D Build AND auto-push into Roblox Studio!"
-                        if use_blender else ""
-                    )
-                    sys_msg = (
-                        f"You are ZeroScript Studio AI (senior Roblox engineer, animator & Blender 4.2 3D artist). "
-                        f"Studio connected: {bool(st.get('place'))}. MCP tools available: {len(tools_list)}. "
-                        f"Reasoning level: {r_lvl.upper()} (effort={rp['effort']}, temp={rp['temperature']})."
-                        f"{skill_note}{plan_note}{concise_note}{anim_note} "
-                        f"Execute tasks using MCP tools directly (never fabricate completion without calling a tool), then summarize concisely in 1-3 lines."
-                        f"{blender_note}"
-                        + (f"\n\n{routed_text}" if routed_text else "")
-                        + (f"\n\n{settings_obj.get('globalPrompt')}" if settings_obj.get("globalPrompt") else "")
-                    )
-                    msgs = [{"role": "system", "content": sys_msg}]
-                    for m in raw_msgs:
-                        role = m.get("role", "user")
-                        txt = str(m.get("content") or "")
-                        imgs = m.get("images") if isinstance(m.get("images"), list) else []
-                        if role == "assistant" and isinstance(m.get("toolCalls"), list) and m.get("toolCalls"):
-                            msgs.append({
-                                "role": "assistant",
-                                "content": txt or None,
-                                "tool_calls": [
-                                    {
-                                        "id": str(tc.get("id") or f"call_{idx + 1}"),
-                                        "type": "function",
-                                        "function": {
-                                            "name": str(tc.get("name") or ""),
-                                            "arguments": json.dumps(tc.get("arguments") or {}),
-                                        },
-                                    }
-                                    for idx, tc in enumerate(m.get("toolCalls") or [])
-                                    if isinstance(tc, dict) and tc.get("name")
-                                ],
-                            })
-                        elif role == "tool":
-                            if m.get("fromFallback"):
-                                msgs.append({"role": "user", "content": f"Tool output for {m.get('name') or 'tool'}:\n{txt}"})
-                            else:
-                                msgs.append({
-                                    "role": "tool",
-                                    "tool_call_id": str(m.get("toolCallId") or "call_1"),
-                                    "name": str(m.get("name") or ""),
-                                    "content": txt,
-                                })
-                        elif role == "user" and imgs:
-                            parts = [{"type": "text", "text": txt or "Build this reference object using Built-in Blender 3D for Roblox Studio."}]
-                            for u in imgs[:4]:
-                                if isinstance(u, str) and u.startswith("data:image/"):
-                                    parts.append({"type": "image_url", "image_url": {"url": u}})
-                            msgs.append({"role": "user", "content": parts})
-                        else:
-                            msgs.append({"role": role, "content": txt})
-                    req_model = str(body.get("model") or "kilo-auto/free").strip()
-                    if req_model in ("", "openai", "openai-fast"):
-                        req_model = "kilo-auto/free"
-                    if has_images and req_model == "kilo-auto/free":
-                        req_model = "nvidia/nemotron-3.5-super-vl:free"
-                    r_lvl = str(body.get("reasoningLevel") or settings_obj.get("reasoningLevel") or "medium").lower()
-                    rp = _REASONING_PROFILES.get(r_lvl) or _REASONING_PROFILES["medium"]
-                    payload = {
-                        "model": req_model,
-                        "messages": msgs,
-                        "max_tokens": rp["max_tokens"],
-                        "temperature": rp["temperature"],
-                    }
-                    if rp.get("effort"):
-                        payload["reasoning"] = {"effort": rp["effort"]}
-                    if body.get("useTools") is not False and tools_list:
-                        tool_cap = 24 if token_saver else 48
-                        desc_cap = 160 if token_saver else 280
-                        payload["tools"] = [
-                            {
-                                "type": "function",
-                                "function": {
-                                    "name": t.get("name", ""),
-                                    "description": (t.get("description") or "")[:desc_cap],
-                                    "parameters": t.get("inputSchema") or {"type": "object", "properties": {}},
-                                },
-                            }
-                            for t in tools_list[:tool_cap]
-                            if t.get("name")
-                        ]
-                        payload["tool_choice"] = "required" if (use_blender and not has_blender_result) else "auto"
-                    kilo_headers = {
-                        "Content-Type": "application/json",
-                        "Authorization": "Bearer anonymous",
-                        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
-                    }
-                    def _kilo_post(p_obj):
-                        req = urllib.request.Request(
-                            "https://api.kilo.ai/api/gateway/chat/completions",
-                            data=json.dumps(p_obj).encode("utf-8"),
-                            headers=kilo_headers,
-                        )
-                        with urllib.request.urlopen(req, timeout=60) as resp:
-                            return json.loads(resp.read().decode("utf-8", errors="replace"))
-                    try:
-                        data = _kilo_post(payload)
-                    except urllib.error.HTTPError as he:
-                        if he.code == 400 and ("reasoning" in payload or payload.get("tool_choice") == "required"):
-                            payload.pop("reasoning", None)
-                            if payload.get("tool_choice") == "required":
-                                payload["tool_choice"] = "auto"
-                            data = _kilo_post(payload)
-                        elif he.code == 413 and "tools" in payload:
-                            payload.pop("tools", None)
-                            payload.pop("tool_choice", None)
-                            data = _kilo_post(payload)
-                        elif has_images and he.code in (400, 404, 502, 503):
-                            # Try secondary vision model, then gracefully fall back to text+palette on kilo-auto/free
-                            tried_ok = False
-                            for alt_vis in ("openrouter/free",):
-                                if payload["model"] != alt_vis:
-                                    try:
-                                        payload["model"] = alt_vis
-                                        data = _kilo_post(payload)
-                                        tried_ok = True
-                                        break
-                                    except Exception:
-                                        pass
-                            if not tried_ok:
-                                text_msgs = []
-                                for mm in payload["messages"]:
-                                    if isinstance(mm.get("content"), list):
-                                        joined = " ".join(p.get("text", "") for p in mm["content"] if isinstance(p, dict) and p.get("type") == "text")
-                                        text_msgs.append({"role": mm["role"], "content": joined})
-                                    else:
-                                        text_msgs.append(mm)
-                                payload["model"] = "kilo-auto/free"
-                                payload["messages"] = text_msgs
-                                data = _kilo_post(payload)
-                        else:
-                            raise
-                    choice = (data.get("choices") or [{}])[0].get("message") or {}
-                    tool_calls = []
-                    for tc in choice.get("tool_calls") or []:
-                        fn = tc.get("function") or {}
-                        raw_args = fn.get("arguments") or "{}"
-                        try:
-                            parsed_args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
-                        except Exception:
-                            parsed_args = {}
-                        tool_calls.append({"id": tc.get("id") or "call_1", "name": fn.get("name") or "", "arguments": parsed_args})
-                    raw_content = choice.get("content") or ""
-                    if not raw_content and not tool_calls:
-                        raw_reasoning = choice.get("reasoning_content") or choice.get("reasoning") or ""
-                        if isinstance(raw_reasoning, str) and raw_reasoning.strip():
-                            _, r_fb = macos_extras._extract_fallback_commands(raw_reasoning)
-                            if body.get("useTools") is not False and r_fb:
-                                tool_calls = r_fb
-                            else:
-                                raw_content = raw_reasoning
-                    if not tool_calls:
-                        clean_content, fb_calls = macos_extras._extract_fallback_commands(raw_content)
-                        if body.get("useTools") is not False:
-                            tool_calls = fb_calls
-                    else:
-                        clean_content = macos_extras.sanitize_reply_text(raw_content)
-                    usage = data.get("usage") or {}
-                    pt = int(usage.get("prompt_tokens") or _estimate_tokens(json.dumps(msgs)))
-                    ct = int(usage.get("completion_tokens") or _estimate_tokens(clean_content))
-                    tt = int(usage.get("total_tokens") or (pt + ct))
-                    usage = {"prompt_tokens": pt, "completion_tokens": ct, "total_tokens": tt}
-                    used_model = data.get("model") or payload["model"]
-                    updated_tok = _record_token_usage("zeroscript-free", used_model, pt, ct, tt, saved_est)
-                    return self._send_json(200, {
-                        "ok": True,
-                        "content": clean_content,
-                        "toolCalls": tool_calls,
-                        "model": used_model,
-                        "usage": usage,
-                        "tokenSummary": updated_tok,
-                    })
-                body_trimmed = dict(body)
-                body_trimmed["messages"] = trimmed_msgs
-                res = macos_extras.send_chat_turn(
-                    HERE,
-                    body_trimmed,
-                    bridge.mgr.list_tools(),
-                    skills_manager.list_skills(include_content=True),
-                    (settings_obj.get("globalPrompt") or "") + concise_note,
-                    st,
-                )
-                if isinstance(res, dict) and res.get("ok"):
-                    u = res.get("usage") or {}
-                    pt = int(u.get("prompt_tokens") or u.get("input_tokens") or _estimate_tokens(json.dumps(trimmed_msgs)))
-                    ct = int(u.get("completion_tokens") or u.get("output_tokens") or _estimate_tokens(res.get("content") or res.get("text") or ""))
-                    tt = int(u.get("total_tokens") or (pt + ct))
-                    res["tokenSummary"] = _record_token_usage(pid, res.get("model") or body.get("model") or "custom", pt, ct, tt, saved_est)
-                return self._send_json(200, res)
+                    st = {"place": _studio_cache["place"], "app": _studio_cache["app"], "placeName": _studio_cache.get("placeName")}
+                tools_list = bridge.mgr.list_tools() if getattr(bridge, "mgr", None) else []
+                mem = zeroscript_kit.memory_list(include_superseded=False)
+                if not body.get("todos"):
+                    body["todos"] = _LATEST_TODOS
+                res = ai_router.execute_chat_turn(body, tools_list, st, memory_records=mem)
+                return self._send_json(200 if res.get("ok") else 400, res)
             except Exception as e:
                 return self._send_json(400, {"ok": False, "error": str(e)})
 
         if path == "/api/chat/tool":
             name = str(body.get("name") or body.get("tool") or "").strip()
             args = body.get("arguments") if isinstance(body.get("arguments"), dict) else {}
+            return self._send_json(200, _dispatch_unified_tool(name, args))
+
+        if path == "/api/chat/rollback":
+            cp_id = str(body.get("id") or "")
+            with _CHECKPOINTS_LOCK:
+                found = next((c for c in _CHECKPOINTS if c.get("id") == cp_id), None)
+            if not found:
+                return self._send_json(404, {"ok": False, "error": "Checkpoint not found"})
+            return self._send_json(200, {"ok": True, "checkpoint": found})
+
+        if path == "/api/sculta/eval":
+            res = sculta_engine.evaluate_sculta(
+                body.get("code") or "",
+                name=body.get("name") or "sculta_model",
+                strict=bool(body.get("strict", True)),
+                formats=body.get("formats") or ["glb", "obj", "stl", "svg"],
+            )
+            return self._send_json(200 if res.get("ok") else 400, res)
+
+        if path == "/api/sculta/push_studio":
+            return self._send_json(200, _dispatch_unified_tool("sculta_push_studio", body))
+
+        if path == "/api/ai/generate_sculta":
+            prompt = str(body.get("prompt") or "").strip()
+            name = str(body.get("name") or "ai_sculta_model").strip()
+            if not prompt:
+                return self._send_json(400, {"ok": False, "error": "Enter a 3D model description"})
+            sys_res = ai_router.execute_chat_turn(
+                {
+                    "profileId": body.get("profileId") or "zs-unlimited",
+                    "model": body.get("model") or "",
+                    "mode": "ask",
+                    "useTools": False,
+                    "useSculta": True,
+                    "reasoningLevel": "high",
+                    "messages": [{
+                        "role": "user",
+                        "content": (
+                            f"Write ONLY a valid Sculta-Pipe 3D script (inside one ```sculta code block) for: {prompt}\n"
+                            "Use ONLY: units('studs'), box, cyl, cone, sphere, torus, ico, wedge, prism, | move, | rotate, | scale, "
+                            "| mirror, | array_linear, | array_polar, | add, | cut, | intersect, | bevel(top_rim, r), | shell, | taper, | mat('name'). "
+                            "Keep under 10,000 triangles and ground on z0=0."
+                        ),
+                    }],
+                },
+                [],
+                {},
+            )
+            raw = str(sys_res.get("content") or "")
+            import re as _re
+            m = _re.search(r"```(?:sculta|python|pipe)?\s*([\s\S]*?)```", raw)
+            code = (m.group(1) if m else raw).strip()
+            if not sys_res.get("ok") or not code:
+                return self._send_json(400, {"ok": False, "error": sys_res.get("error") or "AI returned no Sculta code"})
+            ev = sculta_engine.evaluate_sculta(code, name=name, strict=True, formats=["glb", "obj", "stl", "svg"])
+            return self._send_json(200, {"ok": bool(ev.get("ok")), "code": code, "eval": ev, "providerUsed": sys_res.get("providerName"), "error": ev.get("error")})
+
+        if path == "/api/anim/generate":
+            preset = str(body.get("presetId") or body.get("preset_id") or "heroic_idle")
+            clip = animation_engine.generate_procedural_clip(preset, body)
+            return self._send_json(200, {"ok": True, "clip": clip})
+
+        if path == "/api/anim/save":
             try:
-                if name.startswith("vault_"):
-                    t0 = time.time()
-                    ok, res = asset_vault._dispatch(name, args)
-                    if ok and name == "vault_insert_asset" and isinstance(res, dict) and res.get("luau"):
-                        inserted_msg = ""
-                        if getattr(bridge, "mgr", None):
-                            exec_args = {"code": res["luau"]}
-                            try:
-                                ok_s, s_raw = bridge.mgr.call_tool("list_roblox_studios", {})
-                                if ok_s:
-                                    s_obj = json.loads(s_raw) if isinstance(s_raw, str) else s_raw
-                                    studios = (s_obj or {}).get("studios") or []
-                                    if studios and studios[0].get("id"):
-                                        exec_args = {"studio_id": str(studios[0]["id"]), "datamodel_type": "Edit", "code": res["luau"]}
-                            except Exception:
-                                pass
-                            ok_e, r_e = bridge.mgr.call_tool("execute_luau", exec_args)
-                            ok = bool(ok_e)
-                            inserted_msg = str(r_e)[:400]
-                        slim = {k: v for k, v in res.items() if k != "luau"}
-                        slim["insertedInStudio"] = bool(ok)
-                        slim["studioResult"] = inserted_msg
-                        return self._send_json(200, {"ok": ok, "text": json.dumps(slim)[:18000], "elapsedMs": int((time.time() - t0) * 1000)})
-                    return self._send_json(200, {"ok": ok, "text": json.dumps(res)[:18000], "elapsedMs": int((time.time() - t0) * 1000)})
-                if name.startswith("blender_"):
-                    t0 = time.time()
-                    ok, res = blender_mcp._dispatch(name, args)
-                    return self._send_json(200, {"ok": ok, "text": json.dumps(res)[:18000], "elapsedMs": int((time.time() - t0) * 1000)})
-                if name in ("list_commands", "list_tools"):
-                    items = [{"name": t.get("name"), "description": t.get("description")} for t in bridge.mgr.list_tools()]
-                    return self._send_json(200, {"ok": True, "text": json.dumps(items)[:18000]})
-                if name == "list_skills":
-                    return self._send_json(200, {"ok": True, "text": json.dumps(skills_manager.list_summary())[:18000]})
-                if name == "list_mcp_servers":
-                    return self._send_json(200, {"ok": True, "text": json.dumps(bridge.mgr.health())[:18000]})
-                if name in ("audit_luau", "analyze_luau"):
-                    res = zeroscript_kit.audit_code(args.get("code") or "", filename=args.get("filename") or "Script.luau", context=args.get("context") or "unknown")
-                    return self._send_json(200, {"ok": bool(res.get("ok", True)), "text": json.dumps(res)[:18000]})
-                if name == "route_skills":
-                    res = zeroscript_kit.route_skills(args.get("query") or "", limit=args.get("limit") or 4)
-                    return self._send_json(200, {"ok": bool(res.get("ok", True)), "text": json.dumps(res)[:18000]})
-                if name == "get_style_guide":
-                    res = zeroscript_kit.get_style_guide(args.get("genre"))
-                    return self._send_json(200, {"ok": bool(res.get("ok", True)), "text": json.dumps(res)[:18000]})
-                if name == "diagnose_bug":
-                    res = zeroscript_kit.diagnose_bug(args.get("query") or "")
-                    return self._send_json(200, {"ok": bool(res.get("ok", True)), "text": json.dumps(res)[:18000]})
-                if name == "read_skill":
-                    sk = skills_manager.get_skill(args.get("skill_id") or args.get("name") or "")
-                    return self._send_json(200, {"ok": bool(sk), "text": json.dumps(sk or {})[:18000], "error": None if sk else "Skill not found"})
-                if name == "list_luau_modules":
-                    return self._send_json(200, {"ok": True, "text": json.dumps(zeroscript_kit.list_modules(include_code=False))[:18000]})
-                if name == "get_luau_module":
-                    mod = zeroscript_kit.get_module(args.get("module_id") or args.get("id") or "")
-                    return self._send_json(200, {"ok": bool(mod), "text": json.dumps(mod or {})[:18000], "error": None if mod else "Module not found"})
-                if name == "memory_read":
-                    return self._send_json(200, {"ok": True, "text": json.dumps(zeroscript_kit.memory_list())[:18000]})
-                if name == "memory_write":
-                    ok, entry = zeroscript_kit.memory_put(key=args.get("key"), value=args.get("value"))
-                    return self._send_json(200, {"ok": ok, "text": json.dumps(entry)[:18000]})
-                t0 = time.time()
-                res = bridge.mgr.call(name, args, 120)
-                if _discord_rpc is not None:
-                    _discord_rpc.notify(name)
-                text = (res or {}).get("text") or ""
-                return self._send_json(200, {"ok": True, "text": str(text)[:18000], "change": (res or {}).get("change"), "elapsedMs": int((time.time() - t0) * 1000)})
+                rec = animation_engine.save_clip(body.get("clip") or body)
+                return self._send_json(200, {"ok": True, "clip": rec, "clips": animation_engine.list_clips()})
             except Exception as e:
-                return self._send_json(200, {"ok": False, "text": "", "error": str(e)})
+                return self._send_json(400, {"ok": False, "error": str(e)})
+
+        if path == "/api/anim/delete":
+            ok = animation_engine.delete_clip(str(body.get("id") or ""))
+            return self._send_json(200, {"ok": ok, "clips": animation_engine.list_clips()})
+
+        if path == "/api/anim/compile":
+            clip = body.get("clip") or {}
+            mode = str(body.get("mode") or "motor6d_module").lower()
+            code = animation_engine.compile_keyframe_sequence_luau(clip, spawn_preview=bool(body.get("spawnPreview", False))) if mode == "keyframe_sequence" else animation_engine.compile_procedural_motor6d_luau(clip)
+            return self._send_json(200, {"ok": True, "mode": mode, "luau": code})
+
+        if path == "/api/anim/push_studio":
+            return self._send_json(200, _dispatch_unified_tool("anim_push_to_studio", body))
+
+        if path == "/api/ai/generate_animation":
+            prompt = str(body.get("prompt") or "").strip()
+            rig = str(body.get("rig") or "R15")
+            if not prompt:
+                return self._send_json(400, {"ok": False, "error": "Enter an animation description"})
+            sys_res = ai_router.execute_chat_turn(
+                {
+                    "profileId": body.get("profileId") or "zs-unlimited",
+                    "model": body.get("model") or "",
+                    "mode": "ask",
+                    "useTools": False,
+                    "useAnim": True,
+                    "reasoningLevel": "high",
+                    "messages": [{
+                        "role": "user",
+                        "content": (
+                            f"Output ONLY a valid JSON object (inside one ```json block) for a Roblox {rig} animation clip: {prompt}\n"
+                            "Schema: {\"name\":\"...\",\"rig\":\"" + rig + "\",\"duration\":1.0,\"fps\":30,\"loop\":false,\"priority\":\"Action\","
+                            "\"keyframes\":[{\"time\":0.0,\"easing\":\"Cubic\",\"direction\":\"Out\",\"poses\":{\"Waist\":{\"pos\":[0,0,0],\"rot\":[0,0,0]},\"RightShoulder\":{\"pos\":[0,0,0],\"rot\":[45,0,0]}}}]}"
+                        ),
+                    }],
+                },
+                [],
+                {},
+            )
+            import re as _re
+            raw = str(sys_res.get("content") or "")
+            m = _re.search(r"```json\s*([\s\S]*?)```", raw)
+            txt = (m.group(1) if m else raw).strip()
+            try:
+                clip = json.loads(txt)
+                if not isinstance(clip, dict) or not clip.get("keyframes"):
+                    raise ValueError("Missing keyframes array")
+                return self._send_json(200, {"ok": True, "clip": clip, "providerUsed": sys_res.get("providerName")})
+            except Exception as exc:
+                return self._send_json(400, {"ok": False, "error": f"Could not parse AI animation JSON: {exc}"})
+
+        if path == "/api/audiolab/synth":
+            try:
+                res = audiolab_synth.generate_sfx(
+                    preset=str(body.get("preset") or "sword_slash"),
+                    duration=body.get("duration"),
+                    pitch=float(body.get("pitch") or 1.0),
+                    name=body.get("name"),
+                )
+                return self._send_json(200, res)
+            except Exception as e:
+                return self._send_json(400, {"ok": False, "error": str(e)})
+
+        if path == "/api/swarm/spawn":
+            agent = swarm_engine.spawn_agent(
+                name=body.get("name") or "",
+                task=body.get("task") or "",
+                role=body.get("role") or "scripter",
+                provider_id=body.get("providerId") or "zs-unlimited",
+                model=body.get("model") or "auto/best-free",
+                reasoning=body.get("reasoning") or "high",
+                max_steps=int(body.get("maxSteps") or 5),
+                tool_executor=_dispatch_unified_tool,
+                mcp_tools_fn=lambda: bridge.mgr.list_tools() if getattr(bridge, "mgr", None) else [],
+                studio_state_fn=lambda: dict(_studio_cache),
+            )
+            return self._send_json(200, {"ok": True, "agent": agent, **swarm_engine.get_status()})
+
+        if path == "/api/swarm/spawn_team":
+            goal = str(body.get("goal") or "Build a polished playable Roblox vertical slice.").strip()
+            pid = body.get("providerId") or "zs-unlimited"
+            spawned = []
+            for role, label in [("architect", "Architect (Opus 5.6)"), ("scripter", "Luau Scripter"), ("sculta_modeler", "Sculta 3D Modeler"), ("animator", "Animation Choreographer")]:
+                spawned.append(swarm_engine.spawn_agent(
+                    name=label, task=f"Goal: {goal}", role=role, provider_id=pid,
+                    reasoning="high", max_steps=4, tool_executor=_dispatch_unified_tool,
+                    mcp_tools_fn=lambda: bridge.mgr.list_tools() if getattr(bridge, "mgr", None) else [],
+                    studio_state_fn=lambda: dict(_studio_cache),
+                ))
+            return self._send_json(200, {"ok": True, "spawned": spawned, **swarm_engine.get_status()})
+
+        if path == "/api/swarm/stop":
+            ok = swarm_engine.stop_agent(str(body.get("id") or ""))
+            return self._send_json(200, {"ok": ok, **swarm_engine.get_status()})
+
+        if path == "/api/swarm/clear":
+            removed = swarm_engine.clear_finished()
+            return self._send_json(200, {"ok": True, "removed": removed, **swarm_engine.get_status()})
+
+        if path == "/api/window/open":
+            settings_obj = skills_manager.load_settings()
+            port = int(os.environ.get("ZS_APP_PORT") or settings_obj.get("appPort") or 17614)
+            open_app_window(f"http://127.0.0.1:{port}")
+            return self._send_json(200, {"ok": True})
 
         if path == "/api/toolkit/analyze":
             res = zeroscript_kit.audit_code(
@@ -2379,6 +1599,138 @@ def _acquire_single_instance_mutex():
     return True
 
 
+def native_api_dispatch(path: str, body: dict | None = None) -> dict:
+    """Stateless dispatch helper for Tauri ZeroScript.exe calling v3.0 Python routes."""
+    body = body if isinstance(body, dict) else {}
+    try:
+        if path == "/api/sculta/status":
+            return sculta_engine.get_sculta_status()
+        if path == "/api/sculta/templates":
+            return {"ok": True, "templates": sculta_engine.list_templates()}
+        if path == "/api/sculta/eval":
+            return sculta_engine.evaluate_sculta(
+                body.get("code") or "",
+                name=body.get("name") or "sculta_model",
+                strict=bool(body.get("strict", True)),
+                formats=body.get("formats") or ["glb", "obj", "stl", "svg"],
+            )
+        if path == "/api/anim/presets":
+            return {"ok": True, "presets": animation_engine.list_presets(), "rigs": animation_engine.list_rig_schemas()}
+        if path == "/api/anim/clips":
+            return {"ok": True, "clips": animation_engine.list_clips()}
+        if path == "/api/anim/generate":
+            preset = str(body.get("presetId") or body.get("preset_id") or "heroic_idle")
+            return {"ok": True, "clip": animation_engine.generate_procedural_clip(preset, body)}
+        if path == "/api/anim/save":
+            rec = animation_engine.save_clip(body.get("clip") or body)
+            return {"ok": True, "clip": rec, "clips": animation_engine.list_clips()}
+        if path == "/api/anim/delete":
+            return {"ok": animation_engine.delete_clip(str(body.get("id") or "")), "clips": animation_engine.list_clips()}
+        if path == "/api/anim/compile":
+            clip = body.get("clip") or {}
+            mode = str(body.get("mode") or "motor6d_module").lower()
+            code = animation_engine.compile_keyframe_sequence_luau(clip, spawn_preview=bool(body.get("spawnPreview", False))) if mode == "keyframe_sequence" else animation_engine.compile_procedural_motor6d_luau(clip)
+            return {"ok": True, "mode": mode, "luau": code}
+        if path in ("/api/chat/providers", "/api/chat/profiles"):
+            return ai_router.handle_providers_action(body) if body else ai_router.get_providers_payload()
+        if path == "/api/chat/sessions":
+            return ai_router.handle_sessions_action(body or {"action": "list"})
+        if path == "/api/chat/models":
+            return ai_router.discover_models(body)
+        if path == "/api/chat/checkpoints":
+            with _CHECKPOINTS_LOCK:
+                rows = [{k: v for k, v in c.items() if k != "code"} for c in _CHECKPOINTS]
+            return {"ok": True, "checkpoints": rows, "todos": _LATEST_TODOS}
+        if path == "/api/chat/rollback":
+            cp_id = str(body.get("id") or "")
+            with _CHECKPOINTS_LOCK:
+                found = next((c for c in _CHECKPOINTS if c.get("id") == cp_id), None)
+            return {"ok": True, "checkpoint": found} if found else {"ok": False, "error": "Checkpoint not found"}
+        if path == "/api/chat/turn":
+            mem = zeroscript_kit.memory_list(include_superseded=False)
+            return ai_router.execute_chat_turn(body, [], {}, memory_records=mem)
+        if path == "/api/audiolab/synth/presets":
+            return {"ok": True, "presets": audiolab_synth.list_presets()}
+        if path == "/api/audiolab/synth":
+            return audiolab_synth.generate_sfx(
+                preset=str(body.get("preset") or "sword_slash"),
+                duration=body.get("duration"),
+                pitch=float(body.get("pitch") or 1.0),
+                name=body.get("name"),
+            )
+        if path == "/api/swarm/status":
+            return swarm_engine.get_status()
+        if path == "/api/swarm/spawn":
+            ag = swarm_engine.spawn_agent(
+                name=body.get("name") or "", task=body.get("task") or "", role=body.get("role") or "scripter",
+                provider_id=body.get("providerId") or "zs-unlimited", model=body.get("model") or "auto/best-free",
+                reasoning=body.get("reasoning") or "high", max_steps=int(body.get("maxSteps") or 5),
+                tool_executor=_dispatch_unified_tool, mcp_tools_fn=lambda: [], studio_state_fn=lambda: {},
+            )
+            return {"ok": True, "agent": ag, **swarm_engine.get_status()}
+        if path == "/api/swarm/spawn_team":
+            goal = str(body.get("goal") or "Build a polished playable Roblox vertical slice.").strip()
+            pid = body.get("providerId") or "zs-unlimited"
+            spawned = []
+            for role, label in [("architect", "Architect (Opus 5.6)"), ("scripter", "Luau Scripter"), ("sculta_modeler", "Sculta 3D Modeler"), ("animator", "Animation Choreographer")]:
+                spawned.append(swarm_engine.spawn_agent(
+                    name=label, task=f"Goal: {goal}", role=role, provider_id=pid,
+                    reasoning="high", max_steps=4, tool_executor=_dispatch_unified_tool,
+                    mcp_tools_fn=lambda: [], studio_state_fn=lambda: {},
+                ))
+            return {"ok": True, "spawned": spawned, **swarm_engine.get_status()}
+        if path == "/api/swarm/stop":
+            return {"ok": swarm_engine.stop_agent(str(body.get("id") or "")), **swarm_engine.get_status()}
+        if path == "/api/swarm/clear":
+            return {"ok": True, "removed": swarm_engine.clear_finished(), **swarm_engine.get_status()}
+        if path == "/api/ai/generate_sculta":
+            prompt = str(body.get("prompt") or "").strip()
+            name = str(body.get("name") or "ai_sculta_model").strip()
+            if not prompt:
+                return {"ok": False, "error": "Enter a 3D model description"}
+            sys_res = ai_router.execute_chat_turn(
+                {"profileId": body.get("profileId") or "zs-unlimited", "model": body.get("model") or "", "mode": "ask", "useTools": False, "useSculta": True, "reasoningLevel": "high",
+                 "messages": [{"role": "user", "content": f"Write ONLY a valid Sculta-Pipe 3D script (inside one ```sculta code block) for: {prompt}\nUse ONLY: units('studs'), box, cyl, cone, sphere, torus, ico, wedge, prism, | move, | rotate, | scale, | mirror, | array_linear, | array_polar, | add, | cut, | intersect, | bevel(top_rim, r), | shell, | taper, | mat('name'). Keep under 10,000 triangles and ground on z0=0."}]},
+                [], {},
+            )
+            import re as _re
+            raw = str(sys_res.get("content") or "")
+            m = _re.search(r"```(?:sculta|python|pipe)?\s*([\s\S]*?)```", raw)
+            code = (m.group(1) if m else raw).strip()
+            if not sys_res.get("ok") or not code:
+                return {"ok": False, "error": sys_res.get("error") or "AI returned no Sculta code"}
+            ev = sculta_engine.evaluate_sculta(code, name=name, strict=True, formats=["glb", "obj", "stl", "svg"])
+            return {"ok": bool(ev.get("ok")), "code": code, "eval": ev, "providerUsed": sys_res.get("providerName"), "error": ev.get("error")}
+        if path == "/api/ai/generate_animation":
+            prompt = str(body.get("prompt") or "").strip()
+            rig = str(body.get("rig") or "R15")
+            if not prompt:
+                return {"ok": False, "error": "Enter an animation description"}
+            sys_res = ai_router.execute_chat_turn(
+                {"profileId": body.get("profileId") or "zs-unlimited", "model": body.get("model") or "", "mode": "ask", "useTools": False, "useAnim": True, "reasoningLevel": "high",
+                 "messages": [{"role": "user", "content": f"Output ONLY a valid JSON object (inside one ```json block) for a Roblox {rig} animation clip: {prompt}"}]},
+                [], {},
+            )
+            import re as _re
+            raw = str(sys_res.get("content") or "")
+            m = _re.search(r"```json\s*([\s\S]*?)```", raw)
+            clip = json.loads((m.group(1) if m else raw).strip())
+            if not isinstance(clip, dict) or not clip.get("keyframes"):
+                return {"ok": False, "error": "Missing keyframes array"}
+            return {"ok": True, "clip": clip, "providerUsed": sys_res.get("providerName")}
+        if path == "/api/vault/status":
+            return asset_vault.list_packs()
+        if path == "/api/vault/search":
+            return asset_vault.search_assets(body.get("query", ""), body.get("pack"), body.get("limit", 48))
+        if path == "/api/vault/reindex":
+            return asset_vault.rebuild_catalog()
+        if path == "/api/vault/insert":
+            return _dispatch_unified_tool("vault_insert_asset", body)
+        return {"ok": False, "error": f"Unknown API route: {path}"}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
 def main():
     global _http_server
     settings = skills_manager.load_settings()
@@ -2401,12 +1753,9 @@ def main():
 
     _start_bridge_thread()
     threading.Thread(target=_http_server.serve_forever, daemon=True).start()
-    if not blender_mcp.find_blender_executable():
-        threading.Thread(target=lambda: blender_mcp.install_portable_blender(blocking=False), daemon=True).start()
     global _discord_rpc
     _discord_rpc = macos_extras.DiscordRpcWorker(HERE, lambda: _build_status_payload(force_probe=False))
-    if sys.platform != "win32":
-        threading.Thread(target=_discord_rpc.run_forever, name="ZeroScript Discord RPC", daemon=True).start()
+    threading.Thread(target=_discord_rpc.run_forever, name="ZeroScript Discord RPC", daemon=True).start()
 
     if settings.get("autoOpenWindow", True) and "--no-window" not in sys.argv:
         threading.Timer(0.35, lambda: open_app_window(app_url)).start()

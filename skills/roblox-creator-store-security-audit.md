@@ -1,11 +1,6 @@
 ---
-id: roblox-creator-store-security-audit
-name: "Roblox Creator Store Security Audit"
-category: "Security & Data"
-tagline: "Audit Roblox Creator Store, Toolbox, inventory, group, universe, package, model, UI, gameplay, plugin-like, and other third-party imported assets for malicious or risky scripts. Us"
-mode: auto
-builtin: true
-enabled: true
+name: roblox-creator-store-security-audit
+description: Audit Roblox Creator Store, Toolbox, inventory, group, universe, package, model, UI, gameplay, plugin-like, and other third-party imported assets for malicious or risky scripts. Use whenever Claude imports, inserts, reviews, or trusts Creator Store assets, especially assets with Scripts, LocalScripts, ModuleScripts, hidden descendants, require calls, HTTP, DataStore, remote creation, obfuscated code, or suspicious names.
 ---
 
 # Roblox Creator Store Security Audit
@@ -100,3 +95,4 @@ Report:
 ## Next
 
 Once an asset is cleared, bring it in through `roblox-asset-pipeline` and check its runtime cost with `roblox-performance-optimization`.
+

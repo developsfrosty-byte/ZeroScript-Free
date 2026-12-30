@@ -1,11 +1,6 @@
 ---
-id: roblox-social-systems
-name: "Roblox Social Systems"
-category: "Roblox Studio"
-tagline: "Design and implement Roblox social systems. Use for parties, clans, groups, friend boosts, gifting, trading, co-op objectives, leaderboards, public celebrations, invites, social re"
-mode: auto
-builtin: true
-enabled: true
+name: roblox-social-systems
+description: Design and implement Roblox social systems. Use for parties, clans, groups, friend boosts, gifting, trading, co-op objectives, leaderboards, public celebrations, invites, social retention, and safe player-to-player value exchange.
 ---
 
 # Roblox Social Systems
@@ -59,3 +54,4 @@ Return:
 ## Next
 
 Secure any player-to-player value exchange (trading, gifting) with `roblox-security-economy`, then verify the social flow with `roblox-playtest-qa`.
+

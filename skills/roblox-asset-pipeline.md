@@ -1,11 +1,6 @@
 ---
-id: roblox-asset-pipeline
-name: "Roblox Asset Pipeline"
-category: "Building"
-tagline: "Plan and execute Roblox asset workflows. Use for Creator Store search, inventory/group/universe assets, inserting assets, generated meshes, generated materials, procedural models, "
-mode: auto
-builtin: true
-enabled: true
+name: roblox-asset-pipeline
+description: Plan and execute Roblox asset workflows. Use for Creator Store search, inventory/group/universe assets, inserting assets, generated meshes, generated materials, procedural models, uploaded images, thumbnails, icons, decals, style consistency, import security audits, and asset performance budgets.
 ---
 
 # Roblox Asset Pipeline

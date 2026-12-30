@@ -1,11 +1,6 @@
 ---
-id: roblox-genre-patterns
-name: "Roblox Genre Patterns"
-category: "Roblox Studio"
-tagline: "Apply Roblox genre-specific design patterns. Use for simulator, tycoon, obby, RPG, adventure, pet collector, tower defense, survival, horror, battlegrounds, roleplay, racing, and h"
-mode: auto
-builtin: true
-enabled: true
+name: roblox-genre-patterns
+description: Apply Roblox genre-specific design patterns. Use for simulator, tycoon, obby, RPG, adventure, pet collector, tower defense, survival, horror, battlegrounds, roleplay, racing, and hybrid genre planning from idea to live ops.
 ---
 
 # Roblox Genre Patterns
@@ -54,3 +49,4 @@ Return:
 ## Next
 
 Fold the chosen patterns into a concept with `roblox-game-ideas`, lock it with `roblox-to-prd`, and shape the first-session flow with `roblox-game-ux`.
+

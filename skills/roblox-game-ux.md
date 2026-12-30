@@ -1,11 +1,6 @@
 ---
-id: roblox-game-ux
-name: "Roblox Game Ux"
-category: "UI & UX"
-tagline: "Design and critique Roblox game UX, HUDs, menus, onboarding, mobile controls, and progression surfaces. Use when making a Roblox experience feel clear, fast, touch-friendly, and re"
-mode: auto
-builtin: true
-enabled: true
+name: roblox-game-ux
+description: Design and critique Roblox game UX, HUDs, menus, onboarding, mobile controls, and progression surfaces. Use when making a Roblox experience feel clear, fast, touch-friendly, and retention-aware.
 ---
 
 # Roblox Game UX
@@ -73,3 +68,4 @@ Iterate with the user until they approve, then set `Status: approved`. A UI slic
 ## Next
 
 Once the design brief is approved, hand it to `roblox-ui-implementation` to build. If the UI is part of a larger feature, slice it with `roblox-to-issues`. Verify the built result with `roblox-mobile-playtest` and `roblox-playtest-qa`.
+

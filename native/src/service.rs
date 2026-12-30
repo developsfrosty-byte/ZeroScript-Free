@@ -1965,6 +1965,80 @@ impl Service {
                     "timeLength": parsed["timeLength"].as_f64().unwrap_or(0.0)
                 }))
             }
+            "/api/sculta/push_studio" => {
+                let info = run_blender_py(
+                    &self.root,
+                    "import json,sys,sculta_engine; d=json.loads(sys.stdin.read() or '{}'); print(json.dumps(sculta_engine.evaluate_sculta(d.get('code',''), name=d.get('name','sculta_model'), strict=False, formats=['glb','obj','svg'])))",
+                    &body,
+                )?;
+                if info["ok"] != true {
+                    return Ok(info);
+                }
+                let luau = info["luau"].as_str().unwrap_or("");
+                let mut exec_args = json!({ "code": luau });
+                let studios_res = self.call("list_roblox_studios", json!({}), 10000).await;
+                if studios_res["ok"] == true {
+                    if let Ok(sval) = serde_json::from_str::<Value>(studios_res["text"].as_str().unwrap_or("{}")) {
+                        if let Some(sid) = sval["studios"].as_array().and_then(|a| a.first()).and_then(|s| s["id"].as_str()) {
+                            exec_args = json!({
+                                "studio_id": sid,
+                                "datamodel_type": "Edit",
+                                "code": luau
+                            });
+                        }
+                    }
+                }
+                let call_res = self.call("execute_luau", exec_args, 60000).await;
+                let ok_call = call_res["ok"] == true;
+                let detail = call_res["text"].as_str().or_else(|| call_res["error"].as_str()).unwrap_or("").to_string();
+                Ok(json!({
+                    "ok": ok_call,
+                    "exports": info["exports"],
+                    "metrics": info["metrics"],
+                    "result": detail,
+                    "error": if ok_call { String::new() } else if detail.is_empty() { "Open a place in Roblox Studio first.".to_string() } else { detail }
+                }))
+            }
+            "/api/anim/push_studio" => {
+                let info = run_blender_py(
+                    &self.root,
+                    "import json,sys,animation_engine; d=json.loads(sys.stdin.read() or '{}'); clip=d.get('clip') or {}; mode=str(d.get('mode') or 'keyframe_sequence').lower(); code=animation_engine.compile_keyframe_sequence_luau(clip, spawn_preview=True) if mode=='keyframe_sequence' else animation_engine.compile_procedural_motor6d_luau(clip); print(json.dumps({'ok':True,'luau':code,'mode':mode}))",
+                    &body,
+                )?;
+                if info["ok"] != true {
+                    return Ok(info);
+                }
+                let luau = info["luau"].as_str().unwrap_or("");
+                let mut exec_args = json!({ "code": luau });
+                let studios_res = self.call("list_roblox_studios", json!({}), 10000).await;
+                if studios_res["ok"] == true {
+                    if let Ok(sval) = serde_json::from_str::<Value>(studios_res["text"].as_str().unwrap_or("{}")) {
+                        if let Some(sid) = sval["studios"].as_array().and_then(|a| a.first()).and_then(|s| s["id"].as_str()) {
+                            exec_args = json!({
+                                "studio_id": sid,
+                                "datamodel_type": "Edit",
+                                "code": luau
+                            });
+                        }
+                    }
+                }
+                let call_res = self.call("execute_luau", exec_args, 60000).await;
+                let ok_call = call_res["ok"] == true;
+                let detail = call_res["text"].as_str().or_else(|| call_res["error"].as_str()).unwrap_or("").to_string();
+                Ok(json!({
+                    "ok": ok_call,
+                    "mode": info["mode"],
+                    "result": detail,
+                    "error": if ok_call { String::new() } else if detail.is_empty() { "Open a place in Roblox Studio first.".to_string() } else { detail }
+                }))
+            }
+            _ if path.starts_with("/api/") => {
+                run_blender_py(
+                    &self.root,
+                    "import json,sys,app; req=json.loads(sys.stdin.read() or '{}'); print(json.dumps(app.native_api_dispatch(req.get('path',''), req.get('body') or {})))",
+                    &json!({"path": path, "body": body}),
+                )
+            }
             _ => Err(format!("Native endpoint not yet implemented: {path}")),
         }
     }

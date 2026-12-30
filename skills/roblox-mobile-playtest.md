@@ -1,11 +1,6 @@
 ---
-id: roblox-mobile-playtest
-name: "Roblox Mobile Playtest"
-category: "Engineering"
-tagline: "Playtest and QA Roblox experiences for mobile and tablet. Use for device simulator checks, touch controls, safe areas, thumb zones, text readability, orientation, HUD overlap, firs"
-mode: auto
-builtin: true
-enabled: true
+name: roblox-mobile-playtest
+description: Playtest and QA Roblox experiences for mobile and tablet. Use for device simulator checks, touch controls, safe areas, thumb zones, text readability, orientation, HUD overlap, first-action friction, and mobile performance verification through Studio MCP.
 ---
 
 # Roblox Mobile Playtest
@@ -53,3 +48,4 @@ Return:
 ## Next
 
 Run the full first-session pass with `roblox-playtest-qa`, and send any defect to `roblox-debugging-bugfix`.
+

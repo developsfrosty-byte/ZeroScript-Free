@@ -1,11 +1,6 @@
 ---
-id: roblox-retention-monetization
-name: "Roblox Retention Monetization"
-category: "LiveOps"
-tagline: "Plan Roblox retention, progression, live ops, and fair monetization systems. Use when designing daily rewards, content pacing, economy, game passes, developer products, cosmetics, "
-mode: auto
-builtin: true
-enabled: true
+name: roblox-retention-monetization
+description: Plan Roblox retention, progression, live ops, and fair monetization systems. Use when designing daily rewards, content pacing, economy, game passes, developer products, cosmetics, events, or anti-pay-to-win strategy.
 ---
 
 # Roblox Retention And Monetization
@@ -69,3 +64,4 @@ When planning a retention or monetization system, include:
 ## Next
 
 Sequence the retention and event work with `roblox-liveops-roadmap`, and track its impact with `roblox-analytics-instrumentation`.
+

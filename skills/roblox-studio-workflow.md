@@ -1,11 +1,6 @@
 ---
-id: roblox-studio-workflow
-name: "Roblox Studio Workflow"
-category: "Engineering"
-tagline: "Use Roblox Studio MCP safely and productively from Claude. Use when connecting to Studio, inspecting a Roblox place, editing scripts or instances, inserting assets, generating mode"
-mode: auto
-builtin: true
-enabled: true
+name: roblox-studio-workflow
+description: Use Roblox Studio MCP safely and productively from Claude. Use when connecting to Studio, inspecting a Roblox place, editing scripts or instances, inserting assets, generating models/materials, or playtesting through MCP tools.
 ---
 
 # Roblox Studio Workflow

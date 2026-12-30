@@ -1,11 +1,6 @@
 ---
-id: roblox-localization-accessibility
-name: "Roblox Localization Accessibility"
-category: "UI & UX"
-tagline: "Improve Roblox localization and accessibility readiness. Use for UI text scaling, language-ready copy, icon clarity, color contrast, younger-player comprehension, readable HUDs, in"
-mode: auto
-builtin: true
-enabled: true
+name: roblox-localization-accessibility
+description: Improve Roblox localization and accessibility readiness. Use for UI text scaling, language-ready copy, icon clarity, color contrast, younger-player comprehension, readable HUDs, input accessibility, and reducing text-heavy onboarding.
 ---
 
 # Roblox Localization Accessibility
@@ -52,3 +47,4 @@ Return:
 ## Next
 
 Verify readability and input across devices with `roblox-mobile-playtest` and `roblox-playtest-qa`.
+

@@ -1,11 +1,6 @@
 ---
-id: roblox-game-ideas
-name: "Roblox Game Ideas"
-category: "Roblox Studio"
-tagline: "Generate or evaluate Roblox game ideas using retention, social, monetization, mobile-first, and first-session best practices. Use when pitching concepts, choosing a game direction,"
-mode: auto
-builtin: true
-enabled: true
+name: roblox-game-ideas
+description: Generate or evaluate Roblox game ideas using retention, social, monetization, mobile-first, and first-session best practices. Use when pitching concepts, choosing a game direction, or improving a core loop.
 ---
 
 # Roblox Game Ideas
@@ -81,3 +76,4 @@ Avoid concepts that depend on forced cutscenes, long tutorials, desktop-only con
 ## Next
 
 When the concept survives grilling, lock it into a spec with `roblox-to-prd`, then break it into playtestable slices with `roblox-to-issues`. To apply proven mechanics for the chosen genre, use `roblox-genre-patterns`; to shape the first-session flow, use `roblox-game-ux`.
+

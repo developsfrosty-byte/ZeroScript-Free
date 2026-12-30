@@ -1,11 +1,6 @@
 ---
-id: roblox-triage
-name: "Roblox Triage"
-category: "Engineering"
-tagline: "Triage Roblox game slices and bug reports through a small state machine so only fully-specified, playtestable work gets built. Use when the user wants to review incoming slices or "
-mode: auto
-builtin: true
-enabled: true
+name: roblox-triage
+description: Triage Roblox game slices and bug reports through a small state machine so only fully-specified, playtestable work gets built. Use when the user wants to review incoming slices or bugs, decide what to build next, prepare a slice for building, mark work ready, or manage the roadmap/issue workflow. Keeps Claude from picking up vague, half-specified work and building the wrong thing.
 ---
 
 # Roblox Triage

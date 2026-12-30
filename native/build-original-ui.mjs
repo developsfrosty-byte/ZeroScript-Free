@@ -9,7 +9,7 @@ const output = path.join(native, 'frontend/dist');
 fs.rmSync(output, { recursive: true, force: true });
 fs.mkdirSync(output, { recursive: true });
 
-for (const name of ['index.html', 'styles.css', 'logos.js', 'app.js', 'ui-font.woff2', 'doomsday-background.webp', 'THIRD-PARTY-LICENSES.txt', 'INTER-LICENSE.txt']) {
+for (const name of ['index.html', 'styles.css', 'logos.js', 'sculta-studio.js', 'animation-studio.js', 'app.js', 'brand.svg', 'brand.png', 'ui-font.woff2', 'doomsday-background.webp', 'THIRD-PARTY-LICENSES.txt', 'INTER-LICENSE.txt']) {
   const source = path.join(root, 'app_ui', name);
   if (fs.existsSync(source)) fs.copyFileSync(source, path.join(output, name));
 }

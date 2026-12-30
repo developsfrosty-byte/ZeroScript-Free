@@ -12,27 +12,33 @@ SKILLS_DIR = os.path.join(HERE, "skills")
 SETTINGS_PATH = os.path.join(HERE, "app_settings.json")
 
 BUILTIN_ORDER = {
-    "ui-craftsmanship": 0,
-    "ui-reference-accessibility": 1,
-    "building-architecture": 2,
-    "blender-3d-roblox-builds": 3,
-    "maps-biomes-atmosphere": 4,
-    "game-recreation-1to1": 5,
-    "animations-rigging-procedural": 6,
-    "creatures-facial-state-machines": 7,
-    "camera-movement-physics": 8,
-    "cutscenes-cinematics": 9,
-    "combat-vfx-gamefeel": 10,
-    "luau-architecture-networking": 11,
-    "security-datastore-trading": 12,
-    "npc-ai-pathfinding": 13,
-    "pets-quests-lobbies": 14,
-    "lighting-atmosphere-audio": 15,
-    "economy-progression-loops": 16,
-    "performance-optimization": 17,
+    "claude-opus-5-6-autonomous-engineering": 0,
+    "claude-fable-5-2-full-game-vibe-engine": 1,
+    "sculta-3d-cad-roblox-pipeline": 2,
+    "animation-studio-motor6d-choreography": 3,
+    "ui-craftsmanship": 4,
+    "ui-reference-accessibility": 5,
+    "building-architecture": 6,
+    "blender-3d-roblox-builds": 7,
+    "maps-biomes-atmosphere": 8,
+    "game-recreation-1to1": 9,
+    "animations-rigging-procedural": 10,
+    "creatures-facial-state-machines": 11,
+    "camera-movement-physics": 12,
+    "cutscenes-cinematics": 13,
+    "combat-vfx-gamefeel": 14,
+    "luau-architecture-networking": 15,
+    "security-datastore-trading": 16,
+    "npc-ai-pathfinding": 17,
+    "pets-quests-lobbies": 18,
+    "lighting-atmosphere-audio": 19,
+    "economy-progression-loops": 20,
+    "performance-optimization": 21,
 }
 
 VALID_CATEGORIES = (
+    "Autonomous Core",
+    "3D & Sculta",
     "UI",
     "Building",
     "Game Cloning",
@@ -46,13 +52,19 @@ VALID_CATEGORIES = (
     "Custom",
 )
 VALID_MODES = ("auto", "always")
-VALID_UI_THEMES = ("obsidian", "midnight", "doomsday", "christmas", "light")
+VALID_UI_THEMES = ("obsidian", "midnight", "claude", "doomsday", "christmas", "light")
 VALID_REASONING_LEVELS = ("instant", "low", "medium", "high", "max")
 VALID_ACCENTS = ("doomsday", "indigo", "cyan", "emerald", "amber", "crimson", "prism", "rose")
 VALID_GLASS_STYLES = ("liquid", "frosted", "crystal")
 VALID_BACKDROPS = ("sunset", "aurora", "ocean", "midnight")
 
 SKILL_PRESETS = [
+    {
+        "id": "opus-fable-max",
+        "name": "Opus 5.6 + Fable 5.2 Ultimate Stack",
+        "desc": "Flagship training pack combining Opus 5.6 Autonomous Engineering, Fable 5.2 Full-Game Vibe Engine, Sculta 3D CAD, Animation Studio & all core AAA playbooks.",
+        "skills": list(BUILTIN_ORDER.keys()),
+    },
     {
         "id": "all-rounder",
         "name": "Full AAA Stack",

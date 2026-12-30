@@ -1,11 +1,6 @@
 ---
-id: roblox-combat-systems
-name: "Roblox Combat Systems"
-category: "Gameplay"
-tagline: "Design, implement, and review Roblox combat systems. Use for melee, ranged, abilities, cooldowns, hit detection, damage validation, status effects, enemy AI hooks, combat UI, balan"
-mode: auto
-builtin: true
-enabled: true
+name: roblox-combat-systems
+description: Design, implement, and review Roblox combat systems. Use for melee, ranged, abilities, cooldowns, hit detection, damage validation, status effects, enemy AI hooks, combat UI, balance knobs, VFX/SFX, and exploit-resistant remotes.
 ---
 
 # Roblox Combat Systems
@@ -63,3 +58,4 @@ Return:
 ## Next
 
 Validate every combat remote and damage path with `roblox-security-economy`, add impact with `roblox-animation-audio-feedback`, and verify with `roblox-playtest-qa` and `roblox-mobile-playtest`.
+

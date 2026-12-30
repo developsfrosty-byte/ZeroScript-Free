@@ -1,11 +1,6 @@
 ---
-id: roblox-quest-progression-systems
-name: "Roblox Quest Progression Systems"
-category: "Roblox Studio"
-tagline: "Design and implement Roblox quests, achievements, collections, unlocks, prestige, daily/weekly goals, progression pacing, reward claims, and objective tracking. Use for short-term "
-mode: auto
-builtin: true
-enabled: true
+name: roblox-quest-progression-systems
+description: Design and implement Roblox quests, achievements, collections, unlocks, prestige, daily/weekly goals, progression pacing, reward claims, and objective tracking. Use for short-term and long-term goals tied to retention.
 ---
 
 # Roblox Quest Progression Systems
@@ -58,3 +53,4 @@ Return:
 ## Next
 
 Tune the reward pacing with `roblox-economy-balancing`, persist progress with `roblox-datastore-persistence`, and verify claims cannot be spoofed with `roblox-security-economy`.
+

@@ -1,11 +1,6 @@
 ---
-id: roblox-world-level-design
-name: "Roblox World Level Design"
-category: "Building"
-tagline: "Design Roblox worlds, levels, hubs, zones, biomes, obbies, arenas, and exploration spaces. Use for spatial layout, landmarks, player flow, spawn design, objective placement, onboar"
-mode: auto
-builtin: true
-enabled: true
+name: roblox-world-level-design
+description: Design Roblox worlds, levels, hubs, zones, biomes, obbies, arenas, and exploration spaces. Use for spatial layout, landmarks, player flow, spawn design, objective placement, onboarding paths, traversal, sightlines, social spaces, performance-aware world layout, and guiding players without text.
 ---
 
 # Roblox World Level Design

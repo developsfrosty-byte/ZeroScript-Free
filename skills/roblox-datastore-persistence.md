@@ -1,11 +1,6 @@
 ---
-id: roblox-datastore-persistence
-name: "Roblox Datastore Persistence"
-category: "Security & Data"
-tagline: "Design, implement, and review Roblox DataStore persistence. Use for save/load schemas, migrations, autosave, retries, player leave saves, server shutdown saves, rollback-safe state"
-mode: auto
-builtin: true
-enabled: true
+name: roblox-datastore-persistence
+description: Design, implement, and review Roblox DataStore persistence. Use for save/load schemas, migrations, autosave, retries, player leave saves, server shutdown saves, rollback-safe state, profile locking, and data-loss debugging.
 ---
 
 # Roblox DataStore Persistence
@@ -64,3 +59,4 @@ Return:
 ## Next
 
 Harden the save path against exploits with `roblox-security-economy`, then verify saves survive rejoin and shutdown with `roblox-playtest-qa`.
+

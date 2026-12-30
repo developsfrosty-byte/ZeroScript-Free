@@ -1,11 +1,6 @@
 ---
-id: roblox-community-ops
-name: "Roblox Community Ops"
-category: "LiveOps"
-tagline: "Manage Roblox community operations. Use for player feedback triage, bug reports, feature requests, moderation concerns, sentiment review, update communication, community-to-roadmap"
-mode: auto
-builtin: true
-enabled: true
+name: roblox-community-ops
+description: Manage Roblox community operations. Use for player feedback triage, bug reports, feature requests, moderation concerns, sentiment review, update communication, community-to-roadmap conversion, and long-term player trust.
 ---
 
 # Roblox Community Ops
@@ -69,3 +64,4 @@ Return:
 ## Next
 
 Convert triaged feedback into work with `roblox-triage` and `roblox-to-issues`, and fold recurring themes into the plan with `roblox-liveops-roadmap`.
+

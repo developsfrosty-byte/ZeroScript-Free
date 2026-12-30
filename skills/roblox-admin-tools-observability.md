@@ -1,11 +1,6 @@
 ---
-id: roblox-admin-tools-observability
-name: "Roblox Admin Tools Observability"
-category: "Security & Data"
-tagline: "Design Roblox admin tools and observability systems. Use for safe grant/revoke tools, moderation commands, audit logs, live diagnostics, economy inspection, player support, operati"
-mode: auto
-builtin: true
-enabled: true
+name: roblox-admin-tools-observability
+description: Design Roblox admin tools and observability systems. Use for safe grant/revoke tools, moderation commands, audit logs, live diagnostics, economy inspection, player support, operational dashboards, and abuse-resistant admin workflows.
 ---
 
 # Roblox Admin Tools Observability
@@ -59,3 +54,4 @@ Return:
 ## Next
 
 Wire admin and ops signals into `roblox-analytics-instrumentation`, and route surfaced player issues through `roblox-community-ops`.
+

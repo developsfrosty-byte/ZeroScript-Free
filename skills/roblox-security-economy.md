@@ -1,11 +1,6 @@
 ---
-id: roblox-security-economy
-name: "Roblox Security Economy"
-category: "LiveOps"
-tagline: "Build and review Roblox security-sensitive economy systems. Use for currency, inventory, DataStores, trading, purchases, rewards, anti-dupe logic, RemoteEvent validation, server au"
-mode: auto
-builtin: true
-enabled: true
+name: roblox-security-economy
+description: Build and review Roblox security-sensitive economy systems. Use for currency, inventory, DataStores, trading, purchases, rewards, anti-dupe logic, RemoteEvent validation, server authority, receipt handling, and exploit-resistant progression.
 ---
 
 # Roblox Security Economy
@@ -70,3 +65,4 @@ Report:
 ## Next
 
 Verify the protected flows in a playtest with `roblox-playtest-qa`, and confirm the save path is safe with `roblox-datastore-persistence`.
+

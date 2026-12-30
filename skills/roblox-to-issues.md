@@ -1,11 +1,6 @@
 ---
-id: roblox-to-issues
-name: "Roblox To Issues"
-category: "Roblox Studio"
-tagline: "Break a Roblox game PRD, roadmap, or plan into small independently-playtestable vertical slices instead of building the whole game at once. Use when the user wants to turn a concep"
-mode: auto
-builtin: true
-enabled: true
+name: roblox-to-issues
+description: Break a Roblox game PRD, roadmap, or plan into small independently-playtestable vertical slices instead of building the whole game at once. Use when the user wants to turn a concept or PRD into buildable tickets, split work into slices, plan what to build next, or stop Claude from trying to build an entire game in one pass. Each slice cuts through client, server, remotes, data, and UI for one small player-facing capability, verified with a Studio playtest.
 ---
 
 # Roblox → Issues (Vertical Slices)

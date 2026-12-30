@@ -1,11 +1,6 @@
 ---
-id: roblox-playtest-qa
-name: "Roblox Playtest Qa"
-category: "Engineering"
-tagline: "Playtest Roblox experiences through Studio MCP with attention to first-session fun, mobile UX, console errors, progression, social hooks, performance, and exploit-sensitive flows."
-mode: auto
-builtin: true
-enabled: true
+name: roblox-playtest-qa
+description: Playtest Roblox experiences through Studio MCP with attention to first-session fun, mobile UX, console errors, progression, social hooks, performance, and exploit-sensitive flows.
 ---
 
 # Roblox Playtest QA
@@ -57,3 +52,4 @@ Do not mark roadmap items complete without human approval, even after a passing 
 ## Next
 
 Send any bug to `roblox-debugging-bugfix` and any performance issue to `roblox-performance-optimization`. If the slice passes, mark it in `roblox-triage` / `ROADMAP.md` and prepare the build with `roblox-release-operations`.
+

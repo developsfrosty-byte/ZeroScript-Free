@@ -1,11 +1,6 @@
 ---
-id: roblox-policy-compliance
-name: "Roblox Policy Compliance"
-category: "Security & Data"
-tagline: "Review Roblox platform policy and compliance risk. Use for Community Standards, advertising rules, Roblox Economy rules, paid random rewards or gacha odds disclosure, maturity and "
-mode: auto
-builtin: true
-enabled: true
+name: roblox-policy-compliance
+description: Review Roblox platform policy and compliance risk. Use for Community Standards, advertising rules, Roblox Economy rules, paid random rewards or gacha odds disclosure, maturity and age labels, IP, privacy, off-platform links, scams, moderation risk, and pre-publish compliance checks.
 ---
 
 # Roblox Policy Compliance

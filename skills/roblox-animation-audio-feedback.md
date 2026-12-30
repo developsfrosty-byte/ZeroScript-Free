@@ -1,11 +1,6 @@
 ---
-id: roblox-animation-audio-feedback
-name: "Roblox Animation Audio Feedback"
-category: "Gameplay"
-tagline: "Improve Roblox feel through animation, audio, VFX, haptics-like feedback, reward juice, movement feel, combat feedback, UI transitions, emotes, and satisfying loop feedback without"
-mode: auto
-builtin: true
-enabled: true
+name: roblox-animation-audio-feedback
+description: Improve Roblox feel through animation, audio, VFX, haptics-like feedback, reward juice, movement feel, combat feedback, UI transitions, emotes, and satisfying loop feedback without hurting mobile performance.
 ---
 
 # Roblox Animation Audio Feedback
@@ -54,3 +49,4 @@ Return:
 ## Next
 
 Confirm the added juice does not hurt mobile frame rate with `roblox-performance-optimization` and `roblox-mobile-playtest`.
+

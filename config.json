@@ -4,6 +4,14 @@
       "command": "launch_studio_mcp.py",
       "args": []
     },
+    "sculta": {
+      "command": "sculta_mcp.py",
+      "args": []
+    },
+    "animation": {
+      "command": "animation_mcp.py",
+      "args": []
+    },
     "blender": {
       "command": "blender_mcp.py",
       "args": []
